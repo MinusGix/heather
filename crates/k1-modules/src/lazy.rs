@@ -1898,6 +1898,7 @@ mod tests {
             library: false,
             entry: false,
             refused: vec![],
+            ..Default::default()
         };
         let base_files = [
             src("a", "fn two → Nat { 2 }", &[]),

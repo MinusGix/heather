@@ -8,7 +8,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Clone)]
+use std::sync::{Arc, OnceLock, RwLock};
+
+#[derive(Clone, Default)]
 pub struct Source {
     pub path: PathBuf,
     pub text: String,
@@ -21,6 +23,16 @@ pub struct Source {
     /// Imports that lead nowhere, and lines among them that can't be read. Only
     /// [discover_every] returns a file that has any.
     pub refused: Vec<(Span, String)>,
+    /// Lazily memoized SHA-256 digest of `text` so callers never hash unchanged text twice.
+    #[doc(hidden)]
+    pub cached_hash: OnceLock<[u8; 32]>,
+}
+
+impl Source {
+    #[inline]
+    pub fn text_hash(&self) -> [u8; 32] {
+        *self.cached_hash.get_or_init(|| super::digest(self.text.as_bytes()))
+    }
 }
 
 struct Frame {
@@ -244,8 +256,117 @@ fn resolve_import_cached(roots: &Roots, path: &Path, names: &[&str], cache: Opti
     Ok(resolved)
 }
 
-fn text(path: &Path, overlays: &BTreeMap<PathBuf, String>) -> std::io::Result<String> {
-    overlays.get(path).map_or_else(|| fs::read_to_string(path), |text| Ok(text.clone()))
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    len: u64,
+    #[cfg(unix)]
+    unix: (i64, i64, i64, i64, u64, u64),
+    #[cfg(not(unix))]
+    modified: Option<std::time::SystemTime>,
+}
+
+impl FileStamp {
+    fn of(meta: &fs::Metadata) -> Self {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            Self {
+                len: meta.len(),
+                unix: (meta.mtime(), meta.mtime_nsec(), meta.ctime(), meta.ctime_nsec(), meta.ino(), meta.dev()),
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            Self { len: meta.len(), modified: meta.modified().ok() }
+        }
+    }
+}
+
+struct CachedDiskSource {
+    stamp: FileStamp,
+    text: String,
+    hash: [u8; 32],
+    raw_imports: Vec<(Vec<String>, Span)>,
+    parse_errors: Vec<(Span, String)>,
+}
+
+static DISK_FILE_CACHE: OnceLock<RwLock<HashMap<PathBuf, Arc<CachedDiskSource>>>> = OnceLock::new();
+
+fn disk_cache() -> &'static RwLock<HashMap<PathBuf, Arc<CachedDiskSource>>> {
+    DISK_FILE_CACHE.get_or_init(|| RwLock::new(HashMap::default()))
+}
+
+fn load_disk_source(path: &Path) -> io::Result<Arc<CachedDiskSource>> {
+    let meta = fs::metadata(path)?;
+    let stamp = FileStamp::of(&meta);
+    if let Ok(guard) = disk_cache().read()
+        && let Some(hit) = guard.get(path)
+        && hit.stamp == stamp
+    {
+        return Ok(Arc::clone(hit));
+    }
+    let text = fs::read_to_string(path)?;
+    let hash = super::digest(text.as_bytes());
+    let (raw_imports, parse_errors) = if text.len() <= u32::MAX as usize {
+        let ast = syntax::parse_imports(&text);
+        let errors = ast.errors.iter().map(|e| (e.span, e.describe(&text))).collect();
+        let mut imports = Vec::new();
+        for &id in &ast.roots {
+            if let Item::Import(parts) = &ast[id].kind.item {
+                let names = parts.iter().map(|n| ast[n.kind].to_owned()).collect();
+                imports.push((names, ast[id].span));
+            }
+        }
+        (imports, errors)
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    let entry = Arc::new(CachedDiskSource { stamp, text, hash, raw_imports, parse_errors });
+    if let Ok(mut guard) = disk_cache().write() {
+        if guard.len() >= 8192 {
+            guard.clear();
+        }
+        guard.insert(path.to_path_buf(), Arc::clone(&entry));
+    }
+    Ok(entry)
+}
+
+fn frame_from_disk(
+    roots: &Roots,
+    path: PathBuf,
+    overlays: &BTreeMap<PathBuf, String>,
+    cache: Option<&CanonCache>,
+) -> Result<Frame, Result<String, io::Error>> {
+    if let Some(overlay) = overlays.get(&path) {
+        return frame_cached(roots, path, overlay.clone(), cache).map_err(Ok);
+    }
+    let cached = load_disk_source(&path).map_err(Err)?;
+    if cached.text.len() > u32::MAX as usize {
+        return Err(Ok(format!("{}: source exceeds 32-bit span limit", path.display())));
+    }
+    let mut refused = cached.parse_errors.clone();
+    let mut pending = Vec::with_capacity(cached.raw_imports.len());
+    for (names_owned, span) in &cached.raw_imports {
+        let names: Vec<&str> = names_owned.iter().map(String::as_str).collect();
+        match resolve_import_cached(roots, &path, &names, cache) {
+            Ok(resolved) => pending.push((resolved, *span)),
+            Err(reason) => refused.push((*span, reason)),
+        }
+    }
+    let name = module_name(roots, &path);
+    Ok(Frame {
+        file: Source {
+            library: roots.in_library(&path),
+            entry: false,
+            path,
+            text: cached.text.clone(),
+            name,
+            imports: Vec::new(),
+            refused,
+            cached_hash: OnceLock::from(cached.hash),
+        },
+        pending: pending.into_iter(),
+    })
 }
 
 fn frame(roots: &Roots, path: PathBuf, text: String) -> Result<Frame, String> {
@@ -259,6 +380,7 @@ fn frame_cached(roots: &Roots, path: PathBuf, text: String, cache: Option<&Canon
             path.display()
         ));
     }
+    let hash = super::digest(text.as_bytes());
     let ast = syntax::parse_imports(&text);
     let mut refused: Vec<_> = ast.errors.iter().map(|e| (e.span, e.describe(&text))).collect();
     let mut pending = Vec::new();
@@ -283,6 +405,7 @@ fn frame_cached(roots: &Roots, path: PathBuf, text: String, cache: Option<&Canon
             name,
             imports: Vec::new(),
             refused,
+            cached_hash: OnceLock::from(hash),
         },
         pending: pending.into_iter(),
     })
@@ -365,20 +488,14 @@ pub fn discover_for_editor(
             }
             None => {}
         }
-        let child_text = match overlays.get(&resolved) {
-            Some(overlay) => overlay.clone(),
-            None => match fs::read_to_string(&resolved) {
-                Ok(t) => t,
-                Err(e) => {
-                    errors.push((span, format!("cannot read {}: {e}", resolved.display())));
-                    continue;
-                }
-            },
-        };
-        let child = match frame(&roots, resolved.clone(), child_text) {
+        let child = match frame_from_disk(&roots, resolved.clone(), overlays, Some(&found.canon)) {
             Ok(frame) => frame,
-            Err(err) => {
+            Err(Ok(err)) => {
                 errors.push((span, err));
+                continue;
+            }
+            Err(Err(e)) => {
+                errors.push((span, format!("cannot read {}: {e}", resolved.display())));
                 continue;
             }
         };
@@ -437,10 +554,14 @@ pub fn discover_every(entries: &[&Path], roots: impl Into<Roots>) -> Result<Vec<
 fn discover_entries(entries: &[&Path], mut found: Search) -> Result<Search, String> {
     let roots = &found.roots;
     let canon = &found.canon;
+    let empty_overlays = BTreeMap::new();
     let frames = super::schedule::map(entries, |entry| {
-        let text = fs::read_to_string(entry).map_err(|e| format!("{}: {e}", entry.display()))?;
         let resolved = canonical_cached(entry, Some(canon)).map_err(|e| format!("{}: {e}", entry.display()))?;
-        let mut f = frame_cached(roots, resolved, text, Some(canon))?;
+        let mut f = match frame_from_disk(roots, resolved, &empty_overlays, Some(canon)) {
+            Ok(f) => f,
+            Err(Ok(msg)) => return Err(msg),
+            Err(Err(e)) => return Err(format!("{}: {e}", entry.display())),
+        };
         f.file.entry = true;
         Ok(f)
     });
@@ -529,7 +650,7 @@ impl Search {
             if next.is_empty() { return }
             let roots = &self.roots;
             let canon = &self.canon;
-            let frames = super::schedule::map(&next, |path| frame_cached(roots, path.clone(), text(path, overlays).ok()?, Some(canon)).ok());
+            let frames = super::schedule::map(&next, |path| frame_from_disk(roots, path.clone(), overlays, Some(canon)).ok());
             next = frames.iter().flatten().flat_map(Frame::paths).collect();
             self.read.extend(frames.into_iter().flatten().map(|frame| (frame.file.path.clone(), frame)));
         }
@@ -581,17 +702,18 @@ impl Search {
                 None => {
                     let child = match self.read.remove(&path) {
                         Some(frame) => frame,
-                        None => {
-                            let text = text(&path, overlays).map_err(|e| {
-                                diagnostic(
+                        None => match frame_from_disk(&self.roots, path.clone(), overlays, Some(&self.canon)) {
+                            Ok(frame) => frame,
+                            Err(Ok(err)) => return Err(err),
+                            Err(Err(e)) => {
+                                return Err(diagnostic(
                                     &label(&top.file.path),
                                     &top.file.text,
                                     span,
                                     &format!("cannot read {}: {e}", path.display()),
-                                )
-                            })?;
-                            frame_cached(&self.roots, path.clone(), text, Some(&self.canon))?
-                        }
+                                ));
+                            }
+                        },
                     };
                     self.accept(&child.file)?;
                     self.visited.insert(path, Some(base + stack.len()));

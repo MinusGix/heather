@@ -181,11 +181,17 @@ struct PackWriter {
     staged: Vec<(PackEntry, bool)>,
 }
 
+#[derive(Debug, Default)]
+struct ValidatedIdx {
+    bytes: Box<[u8]>,
+    count: usize,
+}
+
 /// Shared handle to a cache directory's `segments/` pack store.
 #[derive(Debug)]
 pub(super) struct PackStore {
     dir: PathBuf,
-    idx: RwLock<Box<[u8]>>,
+    idx: RwLock<ValidatedIdx>,
     hot_files: RwLock<HashMap<u64, Arc<PackFile>>>,
     cold_files: RwLock<HashMap<u64, Arc<PackFile>>>,
     cold_lens: RwLock<HashMap<u64, u64>>,
@@ -358,7 +364,7 @@ impl PackStore {
         let idx_bytes = encode_idx(&map)?;
         publish(&idx_path, &idx_bytes)?;
         if let Ok(mut guard) = self.idx.write() {
-            *guard = idx_bytes.into_boxed_slice();
+            *guard = ValidatedIdx { bytes: idx_bytes.into_boxed_slice(), count: map.len() };
         }
         drop(lock);
         Ok(())
@@ -389,7 +395,7 @@ impl PackStore {
         let idx_bytes = encode_idx(&map)?;
         publish(&idx_path, &idx_bytes)?;
         if let Ok(mut guard) = self.idx.write() {
-            *guard = idx_bytes.into_boxed_slice();
+            *guard = ValidatedIdx { bytes: idx_bytes.into_boxed_slice(), count: map.len() };
         }
         drop(lock);
         Ok(())
@@ -410,7 +416,7 @@ impl PackStore {
         let idx_bytes = encode_idx(&map)?;
         publish(&idx_path, &idx_bytes)?;
         if let Ok(mut guard) = self.idx.write() {
-            *guard = idx_bytes.into_boxed_slice();
+            *guard = ValidatedIdx { bytes: idx_bytes.into_boxed_slice(), count: map.len() };
         }
         drop(lock);
         Ok(())
@@ -444,12 +450,12 @@ fn create_pack(dir: &Path, is_hot: bool) -> Result<ActivePack> {
     Err(invalid("cannot allocate pack file"))
 }
 
-fn read_valid_idx(path: &Path) -> Option<Box<[u8]>> {
+fn read_valid_idx(path: &Path) -> Option<ValidatedIdx> {
     let meta = fs::symlink_metadata(path).ok()?;
     if !meta.is_file() || meta.len() > MAX_IDX_BYTES { return None }
     let bytes = fs::read(path).ok()?;
-    validate_idx(&bytes)?;
-    Some(bytes.into_boxed_slice())
+    let count = validate_idx(&bytes)?;
+    Some(ValidatedIdx { bytes: bytes.into_boxed_slice(), count })
 }
 
 fn validate_idx(bytes: &[u8]) -> Option<usize> {
@@ -462,10 +468,10 @@ fn validate_idx(bytes: &[u8]) -> Option<usize> {
     (expected == body.len()).then_some(count)
 }
 
-fn lookup_in_idx(bytes: &[u8], key: Hash, slot: u8) -> Option<PackEntry> {
-    let count = validate_idx(bytes)?;
+fn lookup_in_idx(idx: &ValidatedIdx, key: Hash, slot: u8) -> Option<PackEntry> {
+    let bytes = &idx.bytes;
     let mut lo = 0usize;
-    let mut hi = count;
+    let mut hi = idx.count;
     while lo < hi {
         let mid = lo + (hi - lo) / 2;
         let off = IDX_HEADER + mid * ENTRY_BYTES;
@@ -479,9 +485,9 @@ fn lookup_in_idx(bytes: &[u8], key: Hash, slot: u8) -> Option<PackEntry> {
     None
 }
 
-fn decode_all_idx(bytes: &[u8], out: &mut BTreeMap<(Hash, u8), PackEntry>) {
-    let Some(count) = validate_idx(bytes) else { return };
-    for i in 0..count {
+fn decode_all_idx(idx: &ValidatedIdx, out: &mut BTreeMap<(Hash, u8), PackEntry>) {
+    let bytes = &idx.bytes;
+    for i in 0..idx.count {
         let off = IDX_HEADER + i * ENTRY_BYTES;
         if let Some((slot, entry)) = PackEntry::decode(&bytes[off..off + ENTRY_BYTES]) {
             out.insert((entry.key, slot), entry);
@@ -515,11 +521,12 @@ pub(super) fn live_packs(dir: &Path) -> Result<(HashSet<u64>, HashSet<u64>)> {
         Ok(_) => {}
     }
     let bytes = fs::read(&idx_path)?;
-    if validate_idx(&bytes).is_none() {
+    let Some(count) = validate_idx(&bytes) else {
         return Err(invalid("corrupt segments index"));
-    }
+    };
+    let validated = ValidatedIdx { bytes: bytes.into_boxed_slice(), count };
     let mut map = BTreeMap::new();
-    decode_all_idx(&bytes, &mut map);
+    decode_all_idx(&validated, &mut map);
     for entry in map.values() {
         if entry.hot_pack != 0 { live_hot.insert(entry.hot_pack); }
         if entry.cold_pack != 0 { live_cold.insert(entry.cold_pack); }

@@ -1432,10 +1432,16 @@ struct File<'a> {
     imports: Vec<String>,
     /// Imports that lead nowhere.
     refused: &'a [(s::Span, String)],
+    text_hash: OnceLock<Hash>,
     unit: OnceLock<Unit<'a>>,
 }
 
 impl<'a> File<'a> {
+    #[inline]
+    fn text_hash(&self) -> Hash {
+        *self.text_hash.get_or_init(|| digest(self.source.as_bytes()))
+    }
+
     fn parse(&self) -> Result<&Unit<'a>> {
         if let Some(unit) = self.unit.get() { return Ok(unit) }
         let _phase = trace::phase("parse");
@@ -1447,12 +1453,12 @@ impl<'a> File<'a> {
 }
 impl<'a> std::ops::Index<&str> for Project<'a> {
     type Output = Unit<'a>;
-    fn index(&self, name: &str) -> &Unit<'a> { self.0[name].unit.get().expect("a module is parsed before its users") }
+    fn index(&self, name: &str) -> &Unit<'a> { self.0[name].parse().expect("checked module parses") }
 }
 impl<'a> FromIterator<(String, Unit<'a>)> for Project<'a> {
     fn from_iter<T: IntoIterator<Item = (String, Unit<'a>)>>(units: T) -> Self {
         Self(units.into_iter().map(|(name, unit)| {
-            (name, File { label: unit.label.clone(), library: false, entry: true, source: unit.source, imports: unit.imports.clone(), refused: &[], unit: unit.into() })
+            (name, File { label: unit.label.clone(), library: false, entry: true, source: unit.source, imports: unit.imports.clone(), refused: &[], text_hash: OnceLock::new(), unit: unit.into() })
         }).collect())
     }
 }
@@ -1464,8 +1470,9 @@ trait Sources: Sync {
     fn imports(&self, name: &str) -> &[String];
     fn refused(&self, name: &str) -> &[(s::Span, String)];
     fn unit_opt(&self, name: &str) -> Option<&Unit<'_>>;
+    fn parse(&self, name: &str) -> Result<&Unit<'_>>;
     fn unit(&self, name: &str) -> &Unit<'_> {
-        self.unit_opt(name).expect("a module is parsed before its users")
+        self.parse(name).expect("checked module parses")
     }
 }
 impl Sources for Project<'_> {
@@ -1475,6 +1482,7 @@ impl Sources for Project<'_> {
     fn imports(&self, name: &str) -> &[String] { &self.0[name].imports }
     fn refused(&self, name: &str) -> &[(s::Span, String)] { self.0[name].refused }
     fn unit_opt(&self, name: &str) -> Option<&Unit<'_>> { self.0[name].unit.get() }
+    fn parse(&self, name: &str) -> Result<&Unit<'_>> { self.0[name].parse() }
 }
 
 struct LayeredProject<'b, 'a, 'e> {
@@ -1499,6 +1507,12 @@ impl Sources for LayeredProject<'_, '_, '_> {
     }
     fn unit_opt(&self, name: &str) -> Option<&Unit<'_>> {
         self.extra.0.get(name).map_or_else(|| self.base.expect("known module").unit_opt(name), |f| f.unit.get())
+    }
+    fn parse(&self, name: &str) -> Result<&Unit<'_>> {
+        match self.extra.0.get(name) {
+            Some(f) => { let u: &Unit<'_> = f.parse()?; Ok(u) }
+            None => { let u: &Unit<'_> = self.base.expect("known module").parse(name)?; Ok(u) }
+        }
     }
 }
 
@@ -1678,7 +1692,7 @@ fn import_plan_full<'a>(order: &[String], project: &'a impl Sources, done: &'a i
     for module in order {
         let seg = &done[module.as_str()];
         cap += seg.declarations().len();
-        imports(project.unit(module.as_str()), seg, &mut deps);
+        imports(project.parse(module.as_str())?, seg, &mut deps);
     }
     deps.sort_by_key(|part| part.phase);
     let mut slots = Vec::with_capacity(cap);
@@ -1726,7 +1740,7 @@ fn import_plan<'a>(order: &[String], project: &'a impl Sources, done: &'a impl F
 fn build_one(crew: &Crew, name: &str, project: &impl Sources, done: &impl Finished, pack: &Arc<pack::PackStore>) -> Result<(Segment, bool, bool)> {
     let planning = trace::phase("plan imports");
     let check_tests = project.entry(name);
-    let unit = project.unit(name);
+    let unit = project.parse(name)?;
     let order = import_order(&unit.imports, done);
     // Declaration flags record the local tactic installations seen so far.
     let mut context = KEY.to_vec();
@@ -1910,7 +1924,7 @@ pub fn open<'a>(cache: &Path, sources: &[(&str, &'a str)]) -> Result<Opened<'a>>
     let mut project = Project(BTreeMap::new());
     for &(name, source) in sources {
         let imports = parse_unit(name, source)?.imports;
-        let file = File { label: name.to_owned(), library: false, entry: true, source, imports, refused: &[], unit: OnceLock::new() };
+        let file = File { label: name.to_owned(), library: false, entry: true, source, imports, refused: &[], text_hash: OnceLock::new(), unit: OnceLock::new() };
         if project.0.insert(name.into(), file).is_some() { return Err(invalid(("duplicate", name))) }
     }
     let (build, offers) = build_project_on(cache.into(), &project, None, true, false)?;
@@ -1940,12 +1954,14 @@ impl<'a> From<&'a PathBuf> for Caches<'a> {
 pub fn unchecked(caches: Caches<'_>, files: &[files::Source]) -> usize {
     let own_store = receipt::ReceiptStore::open(&folder::receipts(caches.own));
     let lib_store = (caches.own != caches.library).then(|| receipt::ReceiptStore::open(&folder::receipts(caches.library)));
-    let receipts = schedule::map(files, |file| {
-        let store = lib_store.as_ref().filter(|_| file.library).unwrap_or(&own_store);
-        (digest(file.text.as_bytes()), store.get(&file.name))
-    });
+    if files.iter().any(|f| f.cached_hash.get().is_none()) {
+        let _ = schedule::map(files, files::Source::text_hash);
+    }
     let mut offers = HashMap::default();
-    for (file, (text, old)) in files.iter().zip(receipts) {
+    for file in files {
+        let text = file.text_hash();
+        let store = lib_store.as_ref().filter(|_| file.library).unwrap_or(&own_store);
+        let old = store.get(&file.name);
         let imports: Option<Vec<_>> = file.imports.iter().map(|name| Some((name.as_str(), *offers.get(name.as_str())?))).collect();
         if let (Some(imports), Some(old)) = (imports, old)
             && old.text == text && (!file.entry || old.tests_checked)
@@ -1978,7 +1994,16 @@ fn project(files: &[files::Source]) -> Result<Project<'_>> {
     let cwd = files::current_dir_canon();
     let mut project = Project(BTreeMap::new());
     for file in files {
-        let entry = File { label: files::label_with_cwd(&file.path, cwd.as_deref()), library: file.library, entry: file.entry, source: &file.text, imports: file.imports.clone(), refused: &file.refused, unit: OnceLock::new() };
+        let entry = File {
+            label: files::label_with_cwd(&file.path, cwd.as_deref()),
+            library: file.library,
+            entry: file.entry,
+            source: &file.text,
+            imports: file.imports.clone(),
+            refused: &file.refused,
+            text_hash: file.cached_hash.clone(),
+            unit: OnceLock::new(),
+        };
         if project.0.insert(file.name.clone(), entry).is_some() {
             return Err(invalid(("duplicate module", &file.path)))
         }
@@ -2031,13 +2056,13 @@ fn build_project_on(caches: Caches<'_>, project: &Project<'_>, base: Option<&Ope
             folders.library_receipts().map(receipt::ReceiptStore::open),
         )
     };
-    // A text with a receipt was parsed before. All others are parsed first, on
-    // all cores, since a module needs the texts of its imports.
+    // A text with a receipt was parsed before. Only modules without a matching
+    // receipt are parsed eagerly; settled dependencies parse lazily on demand.
     let files: Vec<_> = project.0.iter().collect();
     let read = schedule::map(&files, |(name, file)| {
         let _job = trace::job("parse", || (*name).clone());
         let reading = trace::phase("read receipts");
-        let text = digest(file.source.as_bytes());
+        let text = file.text_hash();
         let store = lib_store.as_ref().filter(|_| file.library).unwrap_or(&own_store);
         let raw = if trace::rechecks(name) { None } else { store.get(name) };
         let (old, previous) = match raw {
@@ -2046,7 +2071,7 @@ fn build_project_on(caches: Caches<'_>, project: &Project<'_>, base: Option<&Ope
         };
         drop(reading);
         // A worker of `schedule::run` finds an error here once more.
-        if all || old.is_none() { file.parse().map(drop).or_else(|e| if every { Ok(()) } else { Err(e) })?; }
+        if old.is_none() { file.parse().map(drop).or_else(|e| if every { Ok(()) } else { Err(e) })?; }
         Ok((name.as_str(), (text, old, previous)))
     });
     let mut receipts = HashMap::default();

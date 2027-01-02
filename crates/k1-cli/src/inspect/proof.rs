@@ -358,6 +358,7 @@ pub fn verify_certificate(
         library: false,
         entry: true,
         refused: Vec::new(),
+        ..Default::default()
     }];
     let extended = match workspace.extend_checked(&opened, &virtual_files)? {
         Ok(ext) => ext,

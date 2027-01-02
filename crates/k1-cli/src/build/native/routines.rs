@@ -240,7 +240,7 @@ pub(super) fn units(files: &[files::Source], chosen: &[Chosen], split: bool) -> 
         text += "\n";
         text += &declaration(c, split);
 
-        out.push(files::Source { path: name.clone().into(), text, name, imports: imps, library: is_library, entry: false, refused: vec![] });
+        out.push(files::Source { path: name.clone().into(), text, name, imports: imps, library: is_library, entry: false, refused: vec![], ..Default::default() });
     }
     out
 }
@@ -1027,7 +1027,7 @@ fn splitting_preserves_types_supplied_by_a_namespace() {
     let file = files::Source {
         name: "stack".into(), path: "stack.hthr".into(), imports: vec![],
         text: "namespace Stack<A> { fn top(x: A) → A { x } fn count(n: u64) → u64 { n } }".into(),
-        library: false, entry: true, refused: vec![],
+        library: false, entry: true, refused: vec![], ..Default::default()
     };
     let mut all = Vec::new();
     let ast = add_functions(&file, &mut all);

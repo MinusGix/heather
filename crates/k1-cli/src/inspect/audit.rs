@@ -495,6 +495,7 @@ impl<'a> ForeignSession<'a> {
             library: false,
             entry: true,
             refused: Vec::new(),
+            ..Default::default()
         }];
         let extended = match self.workspace.extend_checked(&self.opened, &virtual_files)? {
             Ok(ext) => ext,
@@ -526,6 +527,7 @@ impl<'a> ForeignSession<'a> {
             library: false,
             entry: true,
             refused: Vec::new(),
+            ..Default::default()
         }];
         let extended = match self.workspace.extend_checked(&self.opened, &virtual_files)? {
             Ok(ext) => ext,
