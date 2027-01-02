@@ -6,6 +6,7 @@ from pathlib import Path
 
 import assignment_checks
 import decoder_checks
+import definition_checks
 import expression_checks
 import syntax_checks
 import record_checks
@@ -1946,7 +1947,7 @@ def exercise(tmp):
         if hint not in msg:
             raise ValueError(msg)
     count += len(flags)
-    count += expression_checks.exercise(tmp) + syntax_checks.exercise(tmp)
+    count += expression_checks.exercise(tmp) + syntax_checks.exercise(tmp) + definition_checks.exercise(tmp)
     count += shifted_pops(tmp) + interval_errors(tmp) + decoder_checks.exercise(tmp)
     print(f"Rejected {count} false or unsupported proofs", flush=True)
 

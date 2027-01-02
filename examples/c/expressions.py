@@ -263,17 +263,20 @@ def typedef(text):
     return match[1].encode(), int(match[2])
 
 
-def run(args):
+def proposal(data, typedefs):
+    if len(data) == 1:
+        source, tree = certificate(data[0], typedefs)
+        return source, [tree], "Example::parsed"
+    source, trees = certificate_pair(*data, typedefs)
+    return source, trees, "Change::elaboration"
+
+
+def run(args, generate=proposal):
     out = args.out.resolve()
     require(Path.cwd() == ROOT and out.is_relative_to(ROOT), "run inside the checkout and write beneath its root")
     paths = [args.input] + ([args.same_tree] if args.same_tree else [])
     data = [path.read_bytes() for path in paths]
-    if len(data) == 1:
-        source, tree = certificate(data[0], args.typedef)
-        trees, root = [tree], "Example::parsed"
-    else:
-        source, trees = certificate_pair(*data, args.typedef)
-        root = "Change::elaboration"
+    source, trees, root = generate(data, args.typedef)
     for path, tree in zip(paths, trees, strict=True):
         print(f"{path}  {tree}", flush=True)
     out.mkdir(parents=True)

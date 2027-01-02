@@ -996,6 +996,42 @@ loop. It makes no claim about array bounds or termination. The
 change the declaration type, swap the arguments of a call and reverse
 the arms of a conditional return.
 
+## Compare two complete definitions
+
+Try [a branch](../syntax/branch.c) and [a conditional return](../syntax/conditional.c).
+These files also change the order of `static inline` and spell the
+result type `unsigned` and `unsigned int`. Run from the checkout root
+with the release CLI and `proof_slice` built.
+
+```sh
+python3 examples/c/definitions.py examples/c/syntax/branch.c \
+  --same-tree examples/c/syntax/conditional.c --out target/smaller
+```
+
+Open `target/smaller/client.hthr` at the last two theorems.
+[c_same_definition](same_definition.hthr) requires both files to parse.
+It checks the name, storage, inline marker, visibility, parameter names
+and types, result width and command tree. The grammar represents both
+return forms as one `choose` with two returns. The final theorem says
+the [graph reader](../syntax/parsed.hthr) gives the same answer for
+every common list of imported prototypes. That includes errors. The
+proof of matching syntax alone cannot establish that the function
+loads successfully, terminates or computes the minimum.
+
+Use just one input to check its parser result. Each file must contain
+one definition in the [expanded grammar](../source/grammar.hthr).
+Remove includes, line markers and comments in preprocessing. In
+addition to the [standard type assumptions](../source/expressions.hthr),
+`--typedef T=32` declares an unsigned type of that width. The receipt
+in `report.json` records the source digests, extra assumptions, parsed
+trees and the two replays. The Python [statement](../statements.py) and
+[function](../definitions.py) readers propose proofs. The kernels check
+the source bytes, token boundaries and parser results.
+
+Try changing `<` to `<=`. For these two unsigned arguments both
+versions still compute the minimum, but the command trees differ.
+Proving this change requires reasoning about values.
+
 ## Where does the conversion happen?
 
 Give `a` type `uint32_t` and `b` type `uint64_t`. Return a `uint64_t`.

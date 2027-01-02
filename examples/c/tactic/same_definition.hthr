@@ -1,0 +1,46 @@
+// Compare two successful reads before testing elaboration. A
+// failed lookup in both functions would be insufficient evidence.
+export import self::definition;
+import std::core::option;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+
+namespace C::Source::Syntax {
+    struct SameDefinition(env: Types, local: Option<Bool>, first, second: Text, w: ℕ, id: Text,
+        params: List<Text × Param>, vis: Option<Text>, body: Command) {
+        original: Parsed(env, local, first, w, id, params, vis, body),
+        edited: Parsed(env, local, second, w, id, params, vis, body),
+    }
+
+    theorem SameDefinition::read(
+        { env: Types }, { local: Option<Bool> }, { first, second, id: Text }, { w: ℕ }, { params: List<Text × Param> },
+        { vis: Option<Text> }, { body: Command },
+        p: SameDefinition(env, local, first, second, w, id, params, vis, body),
+        imports: List<Prototype>,
+    ): read_as(env, imports, local, id, first) = read_as(env, imports, local, id, second) {
+        p.original.same(p.edited, imports)
+    }
+}
+
+theorem c_same_definition(
+    { env: C::Source::Types }, { l, r: Option<Bool> }, { x, y, id, j: C::Source::Text }, { w, k: ℕ },
+    { ps, qs: List<C::Source::Text × C::Param> }, { v, u: Option<C::Source::Text> }, { a, b: C::Source::Command },
+    left: C::Source::Syntax::Parsed(env, l, x, w, id, ps, v, a),
+    right: C::Source::Syntax::Parsed(env, r, y, k, j, qs, u, b),
+    storage: OrSay((r = l), "storage class or inline marker changed") := by compute,
+    symbol: OrSay((j = id), "function name changed") := by compute,
+    result: OrSay((k = w), "return width changed") := by compute,
+    args: OrSay((qs = ps), "parameter names or types changed") := by compute,
+    label: OrSay((u = v), "visibility changed") := by compute,
+    commands: OrSay((b = a), "the command trees differ") := by compute,
+): C::Source::Syntax::SameDefinition(env, l, x, y, w, id, ps, v, a) {
+    have same_link: r = l := storage;
+    have same_name: j = id := symbol;
+    have same_result: k = w := result;
+    have same_params: qs = ps := args;
+    have same_attr: u = v := label;
+    have same_body: b = a := commands;
+    rw(same_link, same_name, same_result, same_params, same_attr, same_body) in right;
+    C::Source::Syntax::SameDefinition::mk(left, right)
+}
