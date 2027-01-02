@@ -75,6 +75,17 @@ namespace C::Flow {
         }
     }
 
+    fn RunsIn(
+        { s: Signature },
+        stmt: Statement(s),
+        links: Links(s),
+        args: Args(s),
+        n: ℕ,
+        out: Result<BitVec(s.result), Fault>,
+    ) → Sort {
+        StarN(Step(s := s, links, args), n, initial(stmt), Cursor::stopped(out))
+    }
+
     fn Runs(
         { s: Signature },
         stmt: Statement(s),

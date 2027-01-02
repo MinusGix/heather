@@ -26,10 +26,10 @@ namespace C::Flow {
         }
     }
 
-    theorem agrees(
-        { s: Signature }, stmt: Statement(s), closed: stmt.closed() = true, links: Links(s), args: Args(s),
+    theorem agrees_in(
+        { s: Signature }, stmt: Statement(s), closed: stmt.closed() = true, links: Links(s), args: Args(s), n: ℕ,
         out: Result<BitVec(s.result), Fault>,
-    ): Runs(stmt, links, args, out) ↔ Function::of_body(s, stmt, closed).Linked(links, args, out) {
+    ): RunsIn(stmt, links, args, n, out) ↔ Function::of_body(s, stmt, closed).LinkedIn(links, args, n, out) {
         let f := Function::of_body(s, stmt, closed);
         let a := initial(stmt);
         let b := start(s);
@@ -39,19 +39,28 @@ namespace C::Flow {
             ⟨stmt.size(), Located::whole(f.code), Inr(closed)⟩;
         have init: Related(f, a, b) := ⟨0, covered, Refl()⟩;
         ⟨
-            λ run => {
-                have ⟨n, steps⟩ := run;
+            λ steps => {
                 have ⟨last, path, matched⟩ := LockstepDiagram::runs(src, dst, Related(f), Check::forward(f, links, args),
                     n, a, Cursor::stopped(out), b, init, steps);
                 have same: State::stopped(s := s, out) = last := matched;
-                ⟨n, j(same.symm, λ e _ => StarN(dst, n, b, e), path)⟩
+                j(same.symm, λ e _ => StarN(dst, n, b, e), path)
             },
-            λ run => {
-                have ⟨n, steps⟩ := run;
+            λ steps => {
                 have ⟨last, path, matched⟩ := LockstepDiagram::runs(dst, src, λ b a => Related(f, a, b),
                     Check::backward(f, links, args), n, b, State::stopped(out), a, init, steps);
-                ⟨n, j(at_end(f, last, out, matched), λ e _ => StarN(src, n, a, e), path)⟩
+                j(at_end(f, last, out, matched), λ e _ => StarN(src, n, a, e), path)
             },
+        ⟩
+    }
+
+    theorem agrees(
+        { s: Signature }, stmt: Statement(s), closed: stmt.closed() = true, links: Links(s), args: Args(s),
+        out: Result<BitVec(s.result), Fault>,
+    ): Runs(stmt, links, args, out) ↔ Function::of_body(s, stmt, closed).Linked(links, args, out) {
+        let same := λ (n: ℕ) => agrees_in(stmt, closed, links, args, n, out);
+        ⟨
+            λ run => ⟨run.witness, same(run.witness).mp(run.proof)⟩,
+            λ run => ⟨run.witness, same(run.witness).mpr(run.proof)⟩,
         ⟩
     }
 

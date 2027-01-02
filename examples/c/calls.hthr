@@ -69,6 +69,10 @@ namespace C {
             }
         }
 
+        fn LinkedIn(n: ℕ, out: Result<BitVec(f.sig.result), Fault>) → Sort {
+            StarN(f.LinkedStep(links, args), n, start(f.sig), State::stopped(out))
+        }
+
         fn Linked(out: Result<BitVec(f.sig.result), Fault>) → Sort {
             Star(f.LinkedStep(links, args), start(f.sig), State::stopped(out))
         }
@@ -97,6 +101,16 @@ namespace C {
                 Star::stuck_determined(f.LinkedStep(links, args), f.determined(links, args), start(f.sig),
                     State::stopped(a), State::stopped(b), p, λ _ h => Option::none_ne_some(h), q, λ _ h => Option::none_ne_some(h));
             by ground(same)
+        }
+
+        theorem linked_length(
+            { m, n: ℕ }, { a, b: Result<BitVec(f.sig.result), Fault> },
+            p: f.LinkedIn(links, args, m, a),
+            q: f.LinkedIn(links, args, n, b),
+        ): m = n {
+            StarN::stuck_length(f.LinkedStep(links, args), f.determined(links, args), m, n,
+                start(f.sig), State::stopped(a), State::stopped(b),
+                p, λ _ h => Option::none_ne_some(h), q, λ _ h => Option::none_ne_some(h))
         }
 
         // Preserve a completed call by replacing one or more callees.
