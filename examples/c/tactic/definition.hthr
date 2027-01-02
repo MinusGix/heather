@@ -1,0 +1,49 @@
+// Offer the parser the evidence for each production. Each
+// shortcut relies on the original parser's success or refusal.
+export import examples::c::syntax::parsed;
+export import self::update;
+export import self::tokens;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+
+theorem c_value_param(
+    { env: C::Source::Types }, { t, id: C::Source::Text }, { xs: List<C::Source::Text> }, { w: ℕ },
+    ty: C::Source::Precedence::TypeName(env, [t, ..xs], w),
+    name: C::Source::Precedence::Name(env, id),
+    no: OrSay((t == b"const": Bool) = false, "expected a value parameter") := by compute,
+    non: OrSay(C::Source::Precedence::follows(Some(id)) = true, "the name could extend the type") := by compute,
+): C::Source::Syntax::Argument(C::Source::parameter(env), [t, ..xs] ++ [id], (id, C::Param::word(w))) {
+    C::Source::Syntax::Argument::word(ty, name, no, non)
+}
+
+theorem c_parameters(
+    { env: C::Source::Types }, { t: C::Source::Text }, { ts: List<C::Source::Text> },
+    { xs: List<C::Source::Text × C::Param> },
+    args: C::Source::Syntax::Arguments(C::Source::parameter(env), [t, ..ts], xs),
+    no: OrSay((t == b"void": Bool) = false, "void takes precedence in the parameter list") := by compute,
+): C::Source::Syntax::Parameters(env, [b"(", t, ..ts ++ [b")"]], xs) {
+    C::Source::Syntax::Parameters::present(args, no)
+}
+
+theorem c_unmarked(
+    { env: C::Source::Types }, { id: C::Source::Text },
+    name: C::Source::Precedence::Name(env, id),
+    no: OrSay((id == b"__attribute__": Bool) = false, "expected a visibility attribute") := by compute,
+    stop: OrSay(C::Source::Precedence::follows(Some(id)) = true, "the name could extend the result type") := by compute,
+): C::Source::Syntax::Attribute(id, [], None) {
+    C::Source::Syntax::Attribute::absent(no, stop)
+}
+
+theorem c_definition(
+    { env: C::Source::Types }, { prefix, words: List<C::Source::Text> }, { w: ℕ }, { text, t: C::Source::Text },
+    { params: List<C::Source::Text × C::Param> }, { vis: Option<C::Source::Text> }, { c: C::Source::Command },
+    { local: Option<Bool> },
+    storage: C::Source::Syntax::Storage(prefix, local),
+    p: C::Source::Syntax::Routine(env, words, w, t, params, vis, c),
+    scan: C::Source::tokens.whole(text) = Ok(prefix ++ words),
+): C::Source::Syntax::Parsed(env, local, text, w, t, params, vis, c) {
+    C::Source::Syntax::Parsed::mk(λ imports => c_parsed(scan, p.declared(storage, imports)))
+}

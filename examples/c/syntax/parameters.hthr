@@ -1,0 +1,76 @@
+// For a parameter, the first token distinguishes a const
+// pointer from a value. The first parameter must also survive
+// the separate 'void' alternative of the function grammar.
+export import self::arguments;
+export import examples::c::expr::type_name;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Syntax {
+    fn pointer(env: Types) → Parser<Text, Param> {
+        symbol(b"const").then(word_type(env)).before(symbol(b"*")).map(Param::array)
+    }
+
+    theorem no_pointer(
+        { env: Types }, { t: Text }, { xs: List<Text> },
+        no: (t == b"const": Bool) = false,
+    ): pointer(env).Refuses([t, ..xs]) {
+        Parser::bind_refuses(Parser::bind_refuses(Parser::bind_refuses(Precedence::different(no))))
+    }
+
+    theorem Argument::word(
+        { env: Types }, { t, id: Text }, { xs: List<Text> }, { w: ℕ },
+        ty: Precedence::TypeName(env, [t, ..xs], w),
+        name: Precedence::Name(env, id),
+        no: (t == b"const": Bool) = false, non: Precedence::follows(Some(id)),
+    ): Argument(parameter(env), [t, ..xs] ++ [id], (id, Param::word(w))) {
+        Argument::mk(λ more _ => Parser::bind_reads(u := [t, ..xs], v := [id], a := Param::word(w),
+            Parser::or_second(no_pointer(no), Parser::last_reads(a := w, ty.read(_, non))),
+            Parser::last_reads(a := id, name.read(more))))
+    }
+
+    theorem Argument::array(
+        { env: Types }, { id: Text }, { ts: List<Text> }, { w: ℕ },
+        ty: Precedence::TypeName(env, ts, w),
+        name: Precedence::Name(env, id),
+    ): Argument(parameter(env), ([b"const", ..ts] ++ [b"*"]) ++ [id], (id, Param::array(w))) {
+        Argument::mk(λ more _ => Parser::bind_reads(u := [b"const", ..ts] ++ [b"*"], v := [id], a := Param::array(w),
+            Parser::or_first(Parser::last_reads(a := w,
+                Parser::before_reads(u := [b"const", ..ts], v := [b"*"],
+                    Parser::then_reads(u := [b"const"], v := ts, Parser::exact_reads, ty.read(_, Refl())),
+                    Parser::exact_reads))),
+            Parser::last_reads(a := id, name.read(more))))
+    }
+
+    fn parameters(env: Types) → Parser<Text, List<Text × Param>> {
+        let empty: Parser<Text, List<Text × Param>> := symbol(b"void").map(λ _ => []);
+        grouped(empty.or(parameter(env).separated(symbol(b","))))
+    }
+
+    struct Parameters(env: Types, words: List<Text>, xs: List<Text × Param>) {
+        read: (more: List<Text>) → parameters(env).Reads(words, xs, more),
+    }
+
+    theorem Parameters::void({ env: Types }): Parameters(env, [b"(", b"void", b")"], []) {
+        Parameters::mk(λ _ => Precedence::group(words := [b"void"],
+            Parser::or_first(Parser::last_reads(a := b"void", Parser::exact_reads))))
+    }
+
+    theorem Parameters::empty({ env: Types }, no: width(env, b")") = None): Parameters(env, [b"(", b")"], []) {
+        Parameters::mk(λ _ => Precedence::group(words := [],
+            Parser::or_second(Parser::bind_refuses(Precedence::different(Refl())),
+                Parser::or_second(Parser::bind_refuses(Parser::bind_refuses(
+                    Parser::or_refuses(no_pointer(Refl()), Parser::bind_refuses(Precedence::no_type(no)))
+                )),
+                    Parser::pure_reads))))
+    }
+
+    theorem Parameters::present(
+        { env: Types }, { t: Text }, { ts: List<Text> }, { xs: List<Text × Param> },
+        args: Arguments(parameter(env), [t, ..ts], xs),
+        no: (t == b"void": Bool) = false,
+    ): Parameters(env, [b"(", t, ..ts ++ [b")"]], xs) {
+        Parameters::mk(λ more => Precedence::group(words := [t, ..ts],
+            Parser::or_second(Parser::bind_refuses(Precedence::different(no)), args.read(more))))
+    }
+}

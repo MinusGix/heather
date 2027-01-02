@@ -1,0 +1,71 @@
+// Factor source parsing out of the graph check. In particular,
+// changing an import prototype cannot change the scanned tokens.
+// Matching parses preserve failed elaborations as well as successes.
+export import self::storage;
+import std::core::option;
+import std::core::bool;
+import std::data::list::list;
+import std::data::list::equal;
+
+namespace C::Source::Syntax {
+    fn read_as(env: Types, imports: List<Prototype>, local: Option<Bool>, id, text: Text) → Option<Function> {
+        match local {
+            None => read_in(env, imports, id, text),
+            Some(hint) => read_internal(env, imports, hint, id, text),
+        }
+    }
+
+    struct Parsed(env: Types, local: Option<Bool>, text: Text, w: ℕ, id: Text,
+        params: List<Text × Param>, vis: Option<Text>, body: Command) {
+        scan: (imports: List<Prototype>) →
+            whole_text(reader(env, imports, local), text) = Some(Definition::mk(w, id, params, imports, vis, body)),
+    }
+
+    theorem picked<A>({ test: Bool }, { item: Option<A> }, yes: test = true): (if test { item } else { None }) = item {
+        rw(yes);
+        Refl()
+    }
+
+    theorem Parsed::analyze(
+        { env: Types }, { text, id: Text }, { w: ℕ }, { params: List<Text × Param> }, { vis: Option<Text> },
+        { body: Command },
+        p: Parsed(env, None, text, w, id, params, vis, body),
+        imports: List<Prototype>,
+    ): analyze_in(env, imports, id, text) = Definition::mk(w, id, params, imports, vis, body).elaborate() {
+        have seen: parse(env, imports, text) = Some(Definition::mk(w, id, params, imports, vis, body)) :=
+            p.scan(imports);
+        have same: (id == id: Bool) = true := Reflects::eq_true(_, same_lists(id, id), Refl());
+        rw(analyze_in, seen);
+        rw(Option::bind_ret_l);
+        picked(same)
+    }
+
+    namespace Parsed({ env: Types }, { local: Option<Bool> }, { text, id: Text }, { w: ℕ },
+        { params: List<Text × Param> }, { vis: Option<Text> }, { body: Command },
+        p: Parsed(env, local, text, w, id, params, vis, body)) {
+        theorem graph(imports: List<Prototype>):
+            read_as(env, imports, local, id, text) =
+            Definition::mk(w, id, params, imports, vis, body).elaborate().map(Body::graph)
+        {
+            match local {
+                None => { rw(read_as, read_in, p.analyze(imports)); Refl() },
+                Some(hint) => {
+                    have seen: whole_text(internal(env, imports, hint), text) =
+                        Some(Definition::mk(w, id, params, imports, vis, body)) := p.scan(imports);
+                    have same: (id == id: Bool) = true := Reflects::eq_true(_, same_lists(id, id), Refl());
+                    rw(read_as, read_internal, seen);
+                    rw(Option::bind_ret_l);
+                    picked(same)
+                },
+            }
+        }
+
+        theorem same(
+            { other: Text },
+            q: Parsed(env, local, other, w, id, params, vis, body),
+            imports: List<Prototype>,
+        ): read_as(env, imports, local, id, text) = read_as(env, imports, local, id, other) {
+            p.graph(imports).trans(q.graph(imports).symm)
+        }
+    }
+}

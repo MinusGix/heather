@@ -1,0 +1,55 @@
+// Source::read_in and Source::read_internal select different parsers.
+// Keep the storage and inline prefix as part of the checked input.
+export import self::routine;
+export import examples::c::source::read;
+import std::core::option;
+import std::data::list::list;
+import std::core::result;
+
+namespace C::Source::Syntax {
+    fn reader(env: Types, imports: List<Prototype>, local: Option<Bool>) → Parser<Text, Definition> {
+        match local {
+            None => function(env, imports),
+            Some(hint) => internal(env, imports, hint),
+        }
+    }
+
+    struct Storage(words: List<Text>, local: Option<Bool>) {
+        start: (env: Types) → (imports: List<Prototype>) → (xs: List<Text>) → (d: Definition) →
+            function(env, imports).Reads(xs, d, []) → reader(env, imports, local).Reads(words ++ xs, d, []),
+    }
+
+    theorem Storage::external: Storage([], None) {
+        Storage::mk(λ _ _ _ _ p => p)
+    }
+
+    theorem Storage::local: Storage([b"static"], Some(false)) {
+        Storage::mk(λ _ _ xs _ p =>
+            Parser::then_reads(u := [b"static"], v := xs, Parser::exact_reads, p))
+    }
+
+    theorem Storage::static_inline: Storage([b"static", b"inline"], Some(true)) {
+        Storage::mk(λ _ _ xs _ p =>
+            Parser::then_reads(u := [b"static", b"inline"], v := xs, Parser::or_first(
+                Parser::then_reads(u := [b"static"], v := [b"inline"], Parser::exact_reads, Parser::exact_reads)
+            ), p))
+    }
+
+    theorem Storage::inline_static: Storage([b"inline", b"static"], Some(true)) {
+        Storage::mk(λ _ _ xs _ p =>
+            Parser::then_reads(u := [b"inline", b"static"], v := xs, Parser::or_second(
+                Parser::bind_refuses(Precedence::different(Refl())),
+                Parser::then_reads(u := [b"inline"], v := [b"static"], Parser::exact_reads, Parser::exact_reads),
+            ), p))
+    }
+
+    theorem Routine::declared(
+        { env: Types }, { prefix, words: List<Text> }, { w: ℕ }, { t: Text }, { params: List<Text × Param> },
+        { vis: Option<Text> }, { c: Command }, { local: Option<Bool> },
+        p: Routine(env, words, w, t, params, vis, c),
+        storage: Storage(prefix, local),
+        imports: List<Prototype>,
+    ): reader(env, imports, local).whole(prefix ++ words) = Ok(Definition::mk(w, t, params, imports, vis, c)) {
+        Parser::whole_reads(storage.start(env, imports, words, _, p.read(imports, [])))
+    }
+}

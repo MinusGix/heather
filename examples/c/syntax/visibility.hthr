@@ -1,0 +1,73 @@
+// Keep the visibility string in the parsed definition. Skipping
+// the attribute requires the parser to refuse its opening token.
+export import examples::c::expr::type_name;
+import examples::c::source::grammar;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Syntax {
+    fn mode → Parser<Text, Text> {
+        symbol(b"hidden").or(symbol(b"default")).or(symbol(b"internal")).or(symbol(b"protected"))
+    }
+
+    struct Mode(t: Text) {
+        read: (more: List<Text>) → mode.Reads([t], t, more),
+    }
+
+    theorem Mode::hidden: Mode(b"hidden") {
+        Mode::mk(λ _ => Parser::or_first(Parser::or_first(Parser::or_first(Parser::exact_reads))))
+    }
+
+    theorem Mode::external: Mode(b"default") {
+        Mode::mk(λ _ => Parser::or_first(Parser::or_first(Parser::or_second(
+            Precedence::different(Refl()), Parser::exact_reads,
+        ))))
+    }
+
+    theorem Mode::internal: Mode(b"internal") {
+        Mode::mk(λ _ => Parser::or_first(Parser::or_second(Parser::or_refuses(
+            Precedence::different(Refl()), Precedence::different(Refl()),
+        ), Parser::exact_reads)))
+    }
+
+    theorem Mode::protected: Mode(b"protected") {
+        Mode::mk(λ _ => Parser::or_second(Parser::or_refuses(Parser::or_refuses(
+            Precedence::different(Refl()), Precedence::different(Refl()),
+        ),
+            Precedence::different(Refl())), Parser::exact_reads))
+    }
+
+    struct Attribute(id: Text, words: List<Text>, value: Option<Text>) {
+        stop: (more: List<Text>) → Precedence::follows((words ++ [id, ..more]).get(0)),
+        read: (more: List<Text>) → visibility.optional().Reads(words, value, [id, ..more]),
+    }
+
+    theorem Attribute::absent(
+        { id: Text },
+        no: (id == b"__attribute__": Bool) = false, stop: Precedence::follows(Some(id)),
+    ): Attribute(id, [], None) {
+        Attribute::mk(λ _ => stop, λ _ => Parser::or_second(
+            Parser::bind_refuses(Parser::bind_refuses(Precedence::different(no))), Parser::pure_reads,
+        ))
+    }
+
+    fn annotation(t: Text) → List<Text> {
+        [b"__attribute__", b"(", b"(", b"visibility", b"(", [34], t, [34], b")", b")", b")"]
+    }
+
+    theorem Attribute::present({ id, t: Text }, m: Mode(t)): Attribute(id, annotation(t), Some(t)) {
+        Attribute::mk(λ _ => Refl(), λ more => {
+            have quoted: symbol([34]).then(mode).before(symbol([34])).Reads(
+                [[34], t, [34]], t, [b")", b")", b")", id, ..more],
+            ) :=
+                Parser::before_reads(u := [[34], t], v := [[34]],
+                    Parser::then_reads(u := [[34]], v := [t], Parser::exact_reads, m.read(_)), Parser::exact_reads);
+            Parser::or_first(Parser::last_reads(a := t, Parser::then_reads(u := [b"__attribute__"],
+                v := [b"(", b"(", b"visibility", b"(", [34], t, [34], b")", b")", b")"], Parser::exact_reads,
+                Precedence::group(words := [b"(", b"visibility", b"(", [34], t, [34], b")", b")"],
+                    Precedence::group(words := [b"visibility", b"(", [34], t, [34], b")"],
+                        Parser::then_reads(u := [b"visibility"], v := [b"(", [34], t, [34], b")"],
+                            Parser::exact_reads, Precedence::group(words := [[34], t, [34]], quoted)))))))
+        })
+    }
+}

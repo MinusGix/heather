@@ -1,0 +1,47 @@
+// A certificate for one function can be reused with different
+// imported prototypes. The parser records those prototypes unchanged.
+export import self::parameters;
+export import self::visibility;
+export import self::block;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Syntax {
+    struct Routine(env: Types, words: List<Text>, ty: ℕ, id: Text, params: List<Text × Param>,
+        vis: Option<Text>, body: Command) {
+        read: (imports: List<Prototype>) → (more: List<Text>) →
+            function(env, imports).Reads(words, Definition::mk(ty, id, params, imports, vis, body), more),
+    }
+
+    theorem Routine::check(
+        { env: Types }, { ts, vs, args, xs: List<Text> }, { w: ℕ }, { t: Text }, { params: List<Text × Param> },
+        { vis: Option<Text> }, { c: Command },
+        ty: Precedence::TypeName(env, ts, w),
+        id: Precedence::Name(env, t),
+        attr: Attribute(t, vs, vis),
+        ps: Parameters(env, args, params),
+        body: Block(env, xs, c),
+    ): Routine(env, ts ++ (vs ++ [t, ..args ++ xs]), w, t, params, vis, Command::block(c)) {
+        Routine::mk(λ imports more => {
+            have a: word_type(env).Reads(ts, w, (vs ++ [t, ..args ++ xs]) ++ more) := {
+                rw(append_assoc);
+                ty.read(_, attr.stop(_))
+            };
+            Parser::bind_reads(u := ts, v := vs ++ [t, ..args ++ xs], a := w, a,
+                Parser::bind_reads(u := vs, v := [t, ..args ++ xs], a := vis,
+                    attr.read(_), Parser::bind_reads(u := [t], v := args ++ xs, a := t,
+                        id.read(_), Parser::bind_reads(u := args, v := xs, a := params,
+                            ps.read(_), Parser::last_reads(a := Command::block(c), body.outer(more))))))
+        })
+    }
+
+    theorem Routine::whole(
+        { env: Types }, { words: List<Text> }, { w: ℕ }, { t: Text }, { params: List<Text × Param> },
+        { vis: Option<Text> }, { c: Command },
+        p: Routine(env, words, w, t, params, vis, c),
+        imports: List<Prototype>,
+    ): function(env, imports).whole(words) = Ok(Definition::mk(w, t, params, imports, vis, c)) {
+        Parser::whole_reads(p.read(imports, []))
+    }
+}
