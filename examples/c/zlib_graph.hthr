@@ -50,7 +50,7 @@ namespace C {
                 ),
                 Statement::choose(
                     Test::less(64, Expr::local(64, HList::In::of_get(0)), Expr::param(64, HList::In::of_get(0))),
-                    Statement::ret(Expr::literal(64, 18446744073709551615)),
+                    Statement::ret(Expr::literal(64, BitVec::all_ones)),
                     Statement::ret(Expr::local(64, HList::In::of_get(0))),
                 ),
             ),
@@ -77,7 +77,7 @@ namespace C {
                             Expr::local(64, HList::In::of_get(0)),
                         ),
                     ),
-                    Statement::ret(Expr::literal(64, 18446744073709551615)),
+                    Statement::ret(Expr::literal(64, BitVec::all_ones)),
                     Statement::ret(Expr::local(64, HList::In::of_get(0))),
                 ),
             ),

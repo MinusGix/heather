@@ -26,9 +26,11 @@ class Proposal:
         """Use plain integers for repeated byte comparisons during replay."""
         return (f"({list(word)}, {list(after)})" for word, after in self.parts)
 
-    def declarations(self, name, *, codes=False, plain=False):
+    def declarations(self, name, *, codes=False, plain=False, suffix="", text=None):
         """Generate inside a C namespace, alongside Expanded::<name>."""
         require(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name), "invalid source label")
+        require(re.fullmatch(r"[0-9]*", suffix), "invalid source suffix")
+        text = text or "Expanded::" + name
         codes = codes or plain
         values = self.codes() if codes else (f"({quote(w)}, {quote(after)})" for w, after in self.parts)
         parts = ",\n            ".join(values)
@@ -38,16 +40,16 @@ class Proposal:
         if plain:
             tactic, reader = "c_tokens", "Source::tokens"
         words = ", ".join(quote(w) for w, _ in self.parts)
-        return f"""    fn pieces → {kind} {{
+        return f"""    fn pieces{suffix} → {kind} {{
         [
             {parts}
         ]
     }}
 
-    fn tokens → List<Source::Text> {{ [{words}] }}
+    fn tokens{suffix} → List<Source::Text> {{ [{words}] }}
 
-    theorem scanned: {reader}.whole(Expanded::{name}) = Ok(tokens) {{
-        by {tactic}(pieces, {quote(self.leading)})
+    theorem scanned{suffix}: {reader}.whole({text}) = Ok(tokens{suffix}) {{
+        by {tactic}(pieces{suffix}, {quote(self.leading)})
     }}"""
 
     def clear(self):

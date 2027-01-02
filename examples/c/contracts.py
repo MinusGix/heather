@@ -35,6 +35,13 @@ CONTRACTS = {
 }
 
 
+ORDERS = ("minimum", "maximum")
+
+
+def proof_mode(key):
+    return "function" if key in ORDERS else CONTRACTS[key].mode
+
+
 def environment(types):
     extra = "".join(f'(b"{name}", {bits}), ' for name, bits in types)
     return f"[{extra}..Source::standard]" if extra else "Source::standard"
@@ -53,7 +60,7 @@ def subject(detail):
             f'        Contract::Input::mk({env}, b"{name}", Expanded::{name})\n    }}')
 
 
-def verification(key, target, detail, definition=b""):
+def verification(key, target, detail, definition=b"", *, parsed=False):
     """Keep the new proof and the original rule in different namespaces."""
     rule = CONTRACTS[key]
     name = detail["function"]
@@ -61,7 +68,7 @@ def verification(key, target, detail, definition=b""):
     # With GCC there is no independent Clang graph. Check the literal
     # source against the rule directly. Unfolding .get on the computed
     # graph again here would repeat a full parse during conversion.
-    hypotheses = "Refl()" if "gcc" in detail else f"Parsed::{name}"
+    hypotheses = "Refl()" if "gcc" in detail and not parsed else f"Parsed::{name}"
     subjects = [subject(detail)]
     if key == "find_byte" and re.search(rb"\bif\s*\(", definition):
         # A hint for the choice of theorem. The early-return rule checks
@@ -73,7 +80,7 @@ def verification(key, target, detail, definition=b""):
             raise Unsupported("the compressBound proof requires the local definition of compressBound_z")
         subjects.append(subject(detail["dependencies"]["compressBound_z"]))
         inputs += ", Subject::compressBound_z"
-        hypotheses += ", Refl(), Refl()" if "gcc" in detail else ", Parsed::compressBound_z, Refl()"
+        hypotheses += ", Refl(), Refl()" if "gcc" in detail and not parsed else ", Parsed::compressBound_z, Refl()"
         if target in ("windows", "mingw"):
             rule = Contract("zlib", "LLP64", "narrow")
     elif key == "write_be32" and detail["mode"] == "word_copy":

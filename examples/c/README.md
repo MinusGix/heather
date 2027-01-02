@@ -270,6 +270,60 @@ local calls for the `compressBound` proof by also selecting
 driver's external declarations. Check the surrounding declarations,
 linkage and target before applying a result to a real program.
 
+## Replay the imported function in both kernels
+
+The complete first-match proof can start at the file on disk. Run this
+from the repository root with Clang on the path.
+
+```sh
+cargo build --release -p heather-k1-cli --bin heather
+cargo build --release -p heather-k1-modules --example proof_slice
+python3 examples/c/read.py bench/programs/find_byte/find_byte.c find_byte \
+  --both --load target/read-first --prove-as find_byte
+python3 examples/c/read.py examples/c/select/inclusive.c smaller \
+  --both --load target/read-minimum --prove-as minimum
+```
+
+The first contract includes the short-circuit condition. At `i == n`
+the [branch proof](search.hthr) uses only the failed bound test. At an
+earlier index it must prove that the byte exists and that comparing the
+promoted operands agrees with the byte comparison. The second example
+proves a [two-argument result](select/extremum.hthr) with no loop.
+For an edit that changes the comparison, see
+[two definitions with the same result](tactic/README.md#prove-the-same-result-with-a-different-test).
+
+`--both` adds two requirements to `--load`.
+
+1. The [function proof](function_proof.py) for the unsigned reader
+   checks the selected [typedef declarations](tactic/headers.hthr) in
+   order, tokenizes each definition and
+   [infers the typed statement](tactic/translate.hthr). On the Clang
+   path the emitted graph must agree with the one read from the AST.
+   With `--database … --gcc-info` Heather constructs the graph directly.
+   The statement proof also works on the actual definition of a local
+   callee when the loader selects it. Other readers use their usual
+   import equations.
+2. After replaying the full file in the arena, `proof_slice` follows
+   every selected `Parsed` theorem, the contract when requested and
+   their dependencies. Both kernels must replay `loaded/proof.k1` with
+   zero axioms, unfinished entries or blocked dependents. The reference
+   budget is 40 million steps per declaration. A failure to finish
+   leaves the status `unchecked`. See `checked.proof` in `receipt.json`
+   for the roots, proof hash and separate replay times on success.
+
+Try `python3 examples/c/loader_checks.py --mingw` with Clang, GCC and
+MinGW GCC installed. Omit `--mingw` to skip the cross GCC. The same
+macro and two typedefs yield a 64-bit minimum on Linux and a 32-bit
+minimum on Windows. The test deliberately disables Clang on both GCC
+paths. It also tries to change the nominal type while keeping its width
+on Linux, and to pass a reversed selection as a minimum.
+
+The compiler commands, the choice of intervals in `expanded.i`,
+the target model and the correspondence between those intervals and
+the build are external inputs. The proofs start at the quoted bytes.
+They concern the accepted fragment and its execution model. They do
+not validate the preprocessor or the generated machine code.
+
 ## Reuse a proof on the definition you just loaded
 
 If you expect this function to behave like one of the proved examples,
@@ -290,6 +344,7 @@ unrolling the loop to a fixed bound.
 
 | Value for `--prove-as` | Proof required of the loaded source |
 | --- | --- |
+| [`minimum`, `maximum`](select/extremum.hthr) | Exact unsigned extremum of two arguments of the same width, including ties. |
 | [`find_byte`, `lower_bound`](contract/search.hthr) | First match or the partition point in a sorted prefix. |
 | [`checksum`, `sum`, `dot`, `fnv1a`, `count_bits`](contract/folds.hthr) | Agreement with the existing Heather function at the indicated widths. |
 | [`compressBound_z`, `compressBound`, `gz_intmax`](contract/zlib.hthr) | Saturating size, the wrapper with either callee on LP64 or LLP64, or the constant 2147483647. The wrapper needs `compressBound_z` in the same translation unit. |

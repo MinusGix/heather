@@ -7,7 +7,7 @@ scope and computes the program. There is no Clang tree on this route.
 import re
 
 from compile_commands import Unsupported
-from contracts import CONTRACTS
+from contracts import ORDERS, proof_mode
 from file_scope import preceding
 from gcc_info import catalogue
 from leaves import definition, offsets
@@ -93,7 +93,7 @@ def fragment(detail, body, mode):
     return result
 
 
-def load(path, job, target, std, name, mode, contract, receipt):
+def load(path, job, target, std, name, mode, contract, receipt, *, both=False):
     """Read one GCC expansion. All proposed programs come from the Heather reader."""
     if mode == "driver" or contract == "copy_find":
         raise Unsupported("the GCC catalogue reader does not select a driver's external prototypes")
@@ -103,7 +103,7 @@ def load(path, job, target, std, name, mode, contract, receipt):
                             "main_definitions": len(functions)}
     detail, body = select(receipt, expanded, functions, name, target)
     if contract:
-        required = CONTRACTS[contract].mode
+        required = proof_mode(contract)
         if mode and mode != required:
             raise Unsupported(f"the {contract} proof needs the {required} reader")
         mode = required
@@ -122,8 +122,14 @@ def load(path, job, target, std, name, mode, contract, receipt):
         callee = "compressBound_z"
         inner, source = select(receipt, expanded, functions, callee, target)
         inner.update(mode="function", imports=[])
-        pieces.extend(fragment(inner, source, "function"))
+        if not both:
+            pieces.extend(fragment(inner, source, "function"))
         detail.update(imports=[callee], dependencies={callee: inner})
+    if mode == "function" and (both or contract in ORDERS):
+        import function_proof
+        graph = function_proof.module(detail, expanded, target, contract)
+        receipt.update(detail)
+        return graph, expanded
     pieces.extend(fragment(detail, body, mode))
     graph = render("// GCC selected the definition. Heather computes the import from the quoted ranges.",
                    "\n".join(f"import {item};" for item in uses), pieces,

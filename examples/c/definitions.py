@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import subprocess
 
+from contracts import ORDERS
 from expressions import PREFIX, run, typedef
 from k1 import require
 from read import source_text
@@ -23,7 +24,6 @@ TYPING = """import examples::c::tactic::translate;
 import examples::c::syntax::subject;
 """
 EXTREMUM = "import examples::c::select::extremum;\n"
-ORDERS = ("minimum", "maximum")
 MODES = {b"default": "external", b"hidden": "hidden", b"internal": "internal", b"protected": "protected"}
 
 
@@ -116,7 +116,7 @@ class Function(Statements):
 def component(r, d, label, text, env, *, expanded="", tail=""):
     """Supply the expression reader with the same bytes and types as the public claim."""
     require(re.fullmatch(r"[A-Z][A-Za-z_0-9]*", label), "expected a capitalized namespace")
-    scan = r.scan.declarations("sample", plain=True).replace("Expanded::sample", text)
+    scan = r.scan.declarations("sample", plain=True, text=text)
     return f"""
 namespace {PREFIX}::{label} {{
     fn types → Types {{ {env} }}

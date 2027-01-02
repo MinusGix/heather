@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 from clang_index import Index
 from compile_commands import Compilation, DIALECTS, Unsupported, profile
-from contracts import CONTRACTS, environment, types_for, verification
+from contracts import CONTRACTS, ORDERS, environment, proof_mode, types_for, verification
 from obstacles import Attempts, Obstacle, explain, refuse
 from shapes import features
 from typedefs import Declarations
@@ -110,7 +110,10 @@ def arguments(items):
 
 
 def literal(w, n):
-    return Word(w, Call("Expr::literal", (w, n)))
+    # A cast of -1 is a common limit. Keep its value at the width of the
+    # destination, so a graph comparison never expands 2^64 - 1 as a numeral.
+    value = "BitVec::all_ones" if n == (1 << w) - 1 else n
+    return Word(w, Call("Expr::literal", (w, value)))
 
 
 def binary(node, w, op, a, b, signed=False):
@@ -697,10 +700,11 @@ def source_read(name, imports=(), types=(), *, header=None, local=None):
     return f"Source::read({args})"
 
 
-def source_match(name, imports=(), types=(), alias=None, *, header=None, local=None):
+def source_match(name, imports=(), types=(), alias=None, *, header=None, local=None, proof="Refl()"):
     ident = alias or name
     read = source_read(name, imports, types, header=header, local=local)
-    return f"    theorem Parsed::{ident}: {read} = Some(Imported::{ident}) {{ Refl() }}"
+    body = f"\n        {proof}\n    " if len(proof) > 60 else f" {proof} "
+    return f"    theorem Parsed::{ident}: {read} = Some(Imported::{ident}) {{{body}}}"
 
 
 def source_proof(name, data, imports=(), types=()):
@@ -715,14 +719,20 @@ def assumptions(data, widths):
     return {t: widths[t] for word in sorted(names) if (t := word.decode()) in widths and t not in fixed}
 
 
-def program_proofs(bodies, receipt, expanded, widths, headers=None):
-    """Quote the definition of every callee before the caller."""
-    proofs = []
+def program_inputs(bodies, receipt, expanded, widths):
+    """Record the selected bytes and types of every callee before the caller."""
     for key in bodies:
         detail = receipt if key == receipt["function"] else receipt["dependencies"][key]
         data = expanded[slice(*detail["definition"])]
         detail["definition_sha256"] = sha256(data)
         detail["typedefs"] = assumptions(data, widths)
+        yield key, detail, data
+
+
+def program_proofs(bodies, receipt, expanded, widths, headers=None):
+    """Quote the definition of every callee before the caller."""
+    proofs = []
+    for key, detail, data in program_inputs(bodies, receipt, expanded, widths):
         if headers:
             proofs.append(headers.header(detail, data))
         proofs.append(source_text(key, data))
@@ -863,18 +873,24 @@ def module(functions, proofs=(), imported=None, request=None, *, headers=False):
                   uses, [*functions, *proofs], request)
 
 
-def load(tree, target, name, expanded, mode, contract=None, *, scalar_policy=None):
+def load(tree, target, name, expanded, mode, contract=None, *, scalar_policy=None, both=False):
     """Require a checked reading of the selected bytes in every mode."""
     if contract:
-        if mode and mode != CONTRACTS[contract].mode:
-            raise Unsupported(f"the {contract} proof needs the {CONTRACTS[contract].mode} reader")
-        mode = CONTRACTS[contract].mode
+        required = proof_mode(contract)
+        if mode and mode != required:
+            raise Unsupported(f"the {contract} proof needs the {required} reader")
+        mode = required
     reader = Reader(tree, target, type_source=expanded)
     if mode in ("procedure", "driver"):
         return reader.memory(name, expanded, mode, contract)
     detail = {"mode": "function"}
     try:
         bodies = reader.program(name, detail)
+        if both or contract in ORDERS:
+            import function_proof
+            for _, item, data in program_inputs(bodies, detail, expanded, reader.widths):
+                reader.headers.annotate(item, data)
+            return function_proof.module(detail, expanded, target, contract, bodies), detail
         proofs = program_proofs(bodies, detail, expanded, reader.widths, reader.headers)
         request = (contract, target, detail, expanded[slice(*detail["definition"])]) if contract else None
         return module(bodies.values(), proofs, request=request, headers=True), detail
@@ -893,7 +909,21 @@ def load(tree, target, name, expanded, mode, contract=None, *, scalar_policy=Non
             raise Attempts([("function", Obstacle.snapshot(refused)), *other.errors]) from None
 
 
-def save_checked(directory, graph, expanded, receipt):
+def obligations(detail):
+    if "obligations" in detail:
+        return detail["obligations"]
+    name, claim = detail["function"], detail.get("contract")
+    scalar = detail["mode"] == "scalar"
+    namespace = "C::Candidate" if (claim and not scalar) or "gcc" in detail else "C"
+    roots = [f"{namespace}::Parsed::{name}"]
+    if scalar:
+        roots.append(f"{namespace}::Symbol::{name}")
+    if claim:
+        roots.append(claim.get("theorem", claim["statement"]))
+    return roots
+
+
+def save_checked(directory, graph, expanded, receipt, *, both=False):
     """No success marker survives an incomplete check or replay."""
     from k1 import check
 
@@ -902,11 +932,19 @@ def save_checked(directory, graph, expanded, receipt):
     wire = directory / "loaded.k1"
     metadata = directory / "receipt.json"
     path.write_text(graph)
+    if both:
+        receipt["obligations"] = obligations(receipt)
     (directory / "expanded.i").write_bytes(expanded)
     receipt.update({"graph_sha256": sha256(path.read_bytes()), "status": "unchecked"})
     metadata.write_text(json.dumps(receipt, indent=2) + "\n")
     try:
-        checked = check(path, wire=wire, seconds=600)
+        checked = check(path, wire=wire, seconds=600, arena_fuel=3_000_000_000 if both else 100_000_000)
+        if both:
+            from rapid import slice_proof
+            proof = slice_proof(path, wire, receipt["obligations"], allow_partial=False, ref_fuel=40_000_000)
+            checked["proof"] = proof
+        if graph.encode() != path.read_bytes() or expanded != (directory / "expanded.i").read_bytes():
+            raise Unsupported("saved inputs changed while checking")
     except subprocess.CalledProcessError as e:
         if e.stdout:
             print(e.stdout, file=sys.stderr)
@@ -922,6 +960,8 @@ def save_checked(directory, graph, expanded, receipt):
     status = "contract checked" if "contract" in receipt else "import checked"
     receipt.update({"status": status, "checked": checked, "wire_sha256": sha256(wire.read_bytes())})
     metadata.write_text(json.dumps(receipt, indent=2) + "\n")
+    if both:
+        print(f'Both kernels replayed {proof["ref"]["entries"]} entries for {", ".join(proof["roots"])}.')
     label = receipt["mode"].replace("_", " ")
     print(f"Checked {label} {receipt['function']} against the expanded C. See {path}.")
     if "contract" in receipt:
@@ -938,7 +978,9 @@ def main():
     cli.add_argument("--list", action="store_true", help="show candidates and the first obstacle for each refusal")
     cli.add_argument("--load", type=Path, metavar="DIR",
                      help="check one import and arena replay, save the inputs and evidence in a new directory")
-    cli.add_argument("--prove-as", choices=[*CONTRACTS, "defined"],
+    cli.add_argument("--both", action="store_true",
+                     help="with --load, also require both kernels to replay the import and any contract")
+    cli.add_argument("--prove-as", choices=[*CONTRACTS, *ORDERS, "defined"],
                      help="with --load, require a proof of this source contract on the imported definition")
     cli.add_argument("--target", choices=TARGETS, help="default: linux")
     cli.add_argument("--std", choices=DIALECTS, help="default: c17")
@@ -970,6 +1012,8 @@ def main():
         cli.error("--source-proof, --procedure and --driver require a function")
     if args.load and (args.list or args.receipt or args.save_input):
         cli.error("--load takes a function and already saves its receipt and expanded input")
+    if args.both and not args.load:
+        cli.error("--both requires --load DIR")
     if args.prove_as and not args.load:
         cli.error("--prove-as requires --load DIR")
     if args.prove_as == "defined":
@@ -1020,10 +1064,11 @@ def main():
         receipt = {} if args.receipt or args.load or mode or args.scalar else None
         if args.gcc_info:
             import gcc_load
-            graph, expanded = gcc_load.load(args.source, build, target, std, args.function, mode, args.prove_as, receipt)
+            graph, expanded = gcc_load.load(args.source, build, target, std, args.function, mode, args.prove_as,
+                                            receipt, both=args.both)
             if receipt.get("parse_diagnostics"):
                 print(receipt["parse_diagnostics"], file=sys.stderr)
-            save_checked(args.load, graph, expanded, receipt)
+            save_checked(args.load, graph, expanded, receipt, both=args.both)
             return
         if args.scalar:
             import scalar_source
@@ -1051,7 +1096,8 @@ def main():
                 if args.load or mode:
                     from scalar_source import overflow
                     policy = overflow(build.argv) if build else "strict"
-                    graph, detail = load(tree, target, args.function, expanded, mode, args.prove_as, scalar_policy=policy)
+                    graph, detail = load(tree, target, args.function, expanded, mode, args.prove_as,
+                                         scalar_policy=policy, both=args.both)
                     receipt.update(detail)
                 elif args.list:
                     rows = Reader(tree, target).inventory(expanded)
@@ -1070,7 +1116,7 @@ def main():
                     receipt["selection"] = {"function": args.function, "declarations": len(tree.ranges),
                                             "reads": tree.reads}
         if args.load:
-            save_checked(args.load, graph, expanded, receipt)
+            save_checked(args.load, graph, expanded, receipt, both=args.both)
             return
         if args.list:
             if receipt is not None:
@@ -1091,7 +1137,7 @@ def main():
             args.receipt.write_text(json.dumps(receipt, indent=2) + "\n")
     except (Attempts, Obstacle) as e:
         sys.exit(f"{args.source}: {explain(e, args.function, expanded)}")
-    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as e:
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.TimeoutExpired) as e:
         sys.exit(f"{args.source}: {e}")
 
 

@@ -26,7 +26,7 @@ namespace C {
                             Expr::local(64, HList::In::of_get(0)),
                         ),
                     ),
-                    Statement::ret(Expr::literal(32, 4294967295)),
+                    Statement::ret(Expr::literal(32, BitVec::all_ones)),
                     Statement::ret(Expr::convert(64, 32, Expr::local(64, HList::In::of_get(0)))),
                 ),
             ),

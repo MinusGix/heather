@@ -46,7 +46,17 @@ def slice_proof(path, wire, roots, allow_partial, *, ref_fuel=200_000_000):
     for mode, args in [("arena", ["--arena", "--fuel", "3000000000"]), ("ref", ["--fuel", str(ref_fuel)])]:
         if mode == "ref" and allow_partial:
             args.append("--partial")
-        checked = json.loads(heather("replay", "--json", *args, proof, capture=True, seconds=600))
+        try:
+            checked = json.loads(heather("replay", "--json", *args, proof, capture=True, seconds=600))
+        except subprocess.CalledProcessError as error:
+            # Even a strict refusal reports the first exhausted declarations.
+            # Point at them rather than blaming clients whose imports failed.
+            if error.stdout and error.stdout.lstrip().startswith("{"):
+                failure = json.loads(error.stdout)
+                blockers = [names[i] for i in failure.get("unfinished", []) if 0 <= i < len(names)]
+                if blockers:
+                    raise RuntimeError(f"{mode} replay incomplete at {', '.join(blockers)}") from error
+            raise
         require(checked["mode"] == mode and checked["entries"] == len(names) and not checked["axioms"], checked)
         incomplete = checked["unfinished"] + checked["dependent"]
         if incomplete:

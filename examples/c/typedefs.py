@@ -76,10 +76,14 @@ class Declarations:
                 node = self.known[previous]
         return sorted(found.values(), key=lambda d: d["span"][0])
 
-    def header(self, detail, data):
+    def annotate(self, detail, data):
         start = detail.get("with_prototypes", detail["definition"])[0]
         records = self.select(start, data)
         detail["type_source"] = {"model": self.model, "declarations": records}
+        return records
+
+    def header(self, detail, data):
+        records = self.annotate(detail, data)
         return (f'    fn Header::{detail["function"]} → Source::Typedef::Header(DataModel::{self.model},\n'
                 f'        {lines(records)})\n    {{\n'
                 f'        {scope(records)}\n    }}')
