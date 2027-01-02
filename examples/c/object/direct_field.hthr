@@ -1,0 +1,115 @@
+// Check direct forward fields with a natural address equation.
+// The ELF addend is minus four. COFF uses a zero initial field
+// and subtracts four in its relocation rule. Neither calculation
+// needs to reduce a 64-bit subtraction on two concrete addresses.
+export import self::ordered;
+import self::octets;
+import std::core::option;
+import std::data::bitvec::ring;
+import std::data::bitvec::resize;
+import std::data::bitvec::sint;
+import std::data::bitvec::sresize;
+import std::data::bytes;
+import std::data::list::list;
+import std::data::list::window;
+import std::num::nat;
+import std::word;
+import x86::Base::Bits;
+
+namespace C::Object::Reloc {
+    theorem carry(
+        n, k, digit: ℕ, xs: List<ℕ>,
+        low: k + digit = 256,
+        high: 1 + Octets::little(xs) = 256 ^ n,
+    ): k + Octets::little([digit, ..xs]) = 256 ^ Succ(n) {
+        have shift := cong_fn(λ x => x * 256, high);
+        rw(add_mul_distr, mul_left_one) in shift;
+        rw(Octets::little, -add_assoc, low);
+        shift
+    }
+
+    theorem ones(n: ℕ): 1 + Octets::little(List::replicate(n, 255)) = 256 ^ n {
+        match n {
+            0 => Refl(),
+            k + 1 with (ih) => carry(k, 1, 255, List::replicate(k, 255), Refl(), ih),
+        }
+    }
+
+    // Keep the same eight digits as the ELF reader. Their sum with
+    // four is exactly one more than the greatest 64-bit word.
+    fn minus_four → ℕ { Octets::little([252, 255, 255, 255, 255, 255, 255, 255]) }
+
+    theorem wrap: 4 + minus_four = 2 ^ 64 {
+        have digits: 4 + minus_four = 256 ^ 8 := carry(7, 4, 252, List::replicate(7, 255), Refl(), ones(7));
+        have base: 256 = 2 ^ 8 := Refl();
+        rw(base) in digits;
+        digits.trans(pow_mul(2, 8, 8).symm)
+    }
+
+    theorem elf_four: (4: u64) + bv(minus_four, 64) = 0 {
+        have p := BitVec::of_nat_add(64, 4, minus_four).symm;
+        rw(wrap) in p;
+        p.trans(BitVec::of_nat_pow_two(64)).trans(BitVec::of_nat_zero(64).symm)
+    }
+
+    theorem Field::elf(f: Field, elf: f.addend = Some(bv(minus_four, 64))): (4: u64) + f.adjustment(0) = 0 {
+        rw(Field::adjustment, elf);
+        elf_four
+    }
+
+    theorem Field::coff(f: Field, coff: f.addend = None): (4: u64) + f.adjustment(0) = 0 {
+        have zero: (0: u64) - 4 = BitVec::neg(bv(4, 64)) := {
+            rw(BitVec::sub_eq_add_neg, BitVec::zero_add)
+        };
+        rw(Field::adjustment, coff);
+        have step: (4: u64) + (0 - 4) = 0 := { rw(zero); BitVec::add_neg(bv(4, 64)) };
+        step
+    }
+
+    theorem widen(n: ℕ, fits: n < 2 ^ 31): Bits::sext(64, bv(n, 32)) = bv(n, 64) {
+        let x := bv(n, 32);
+        have sign: x.sign_bit() = false := BitVec::of_nat_sign_clear(31, n, fits);
+        have span: BitVec::widen_bits(64, 32, x, false).to_nat() + 0 = x.to_nat() + 0 :=
+            BitVec::widen_bits_to_nat(x, 64, false, by decide);
+        rw(plus_zero_right, plus_zero_right) in span;
+        have lo: x.to_nat() = n := BitVec::to_nat_of_nat(32, n, by omega);
+        have hi: bv(n, 64).to_nat() = n := BitVec::to_nat_of_nat(64, n, by omega);
+        have result: x.sresize(64) = bv(n, 64) := {
+            rw(BitVec::sresize, sign);
+            BitVec::to_nat_inj(span.trans(lo).trans(hi.symm))
+        };
+        result
+    }
+
+    theorem Field::relative(
+        f: Field, base, dest, n: ℕ,
+        adjust: (4: u64) + f.adjustment(0) = 0,
+        location: dest = base + f.at + n + 4,
+    ): f.displacement(bv(base, 64), bv(dest, 64), 0) = bv(n, 64) {
+        let place := f.place(bv(base, 64));
+        have address: bv(dest, 64) = place + bv(n, 64) + 4 := {
+            rw(location, bv, BitVec::of_nat_add, BitVec::of_nat_add, BitVec::of_nat_add);
+            Refl()
+        };
+        rw(Field::displacement, address, BitVec::add_assoc(_, bv(4, 64), _), adjust, BitVec::add_zero);
+        have drop: (place + bv(n, 64)) - place = bv(n, 64) := {
+            rw(BitVec::add_comm);
+            BitVec::add_sub_cancel(bv(n, 64), place)
+        };
+        drop
+    }
+
+    theorem Field::direct(
+        f: Field, base: ℕ, book: Addresses, dest, n: ℕ,
+        lookup: book(f.symbol, f.via) = Some(bv(dest, 64)),
+        adjust: (4: u64) + f.adjustment(0) = 0,
+        location: dest = base + f.at + n + 4,
+        fits: n < 2 ^ 31,
+    ): f.word(bv(base, 64), book, 0) = Some(bv(n, 32)) {
+        have narrow: Bits::zext(32, bv(n, 64)) = bv(n, 32) := BitVec::of_nat_narrowed(32, 64, by decide, n);
+        have same: bv(n, 64).eq_bit(bv(n, 64)) = true := same_self(bv(n, 64).to_nat());
+        rw(Field::word, lookup, Option::bind_ret_l, f.relative(base, dest, n, adjust, location),
+            narrow, widen(n, fits), same);
+        Refl()
+    }
+}

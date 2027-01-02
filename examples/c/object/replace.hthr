@@ -1,0 +1,45 @@
+// Replay an ordered list of direct calls or jumps. Each step
+// consumes an unchanged prefix and a four-byte zero field.
+export import self::direct_field;
+import std::core::bool;
+import std::core::option;
+import std::data::bitvec::nat;
+import std::data::bytes;
+import std::data::list::list;
+import std::data::list::window;
+import std::num;
+import std::order::sorted;
+import std::word;
+import x86::Base::Bits;
+
+namespace C::Object::Reloc {
+    theorem replace(
+        { text: u64 }, { book: Addresses }, { f: Field }, { tail: List<Field> }, { start: ℕ },
+        { before, image: List<u8> }, n: ℕ, gap: ℕ, digits, rest: List<u8>,
+        here: f.at = start + gap,
+        clear: before.slice(gap, 4) = Some([0, 0, 0, 0]),
+        word: f.word(text, book, 0) = Some(bv(n, 32)),
+        small: n < 2^32,
+        encode: Bytes::write_le(4)(n) = digits,
+        next: apply_fields(text, book, tail, f.at + 4, before.drop(gap + 4)) = Some(rest),
+        result: before.take(gap) ++ (digits ++ rest) = image,
+    ): apply_fields(text, book, [f, ..tail], start, before) = Some(image) {
+        have ok: Nat::le_bool(start, f.at) = true := leb_true(by omega);
+        have offset: f.at - start = gap := by omega;
+        have zero: Bytes::read_le(4)([0, 0, 0, 0]) = Some((0, [])) := Refl();
+        have natural: bv(n, 32).to_nat() = n := BitVec::to_nat_of_nat(32, n, small);
+        rw(apply_fields, ok, Option::bind_ret_l, offset, clear, Option::bind_ret_l,
+            zero, Option::bind_ret_l, word, Option::bind_ret_l, next, Option::bind_ret_l,
+            natural, encode, result);
+        Refl()
+    }
+
+    theorem in_order(
+        text: u64, book: Addresses, xs, sorted: List<Field>, start: ℕ, before, after: List<u8>,
+        order: xs.sort_by(λ r => r.at) = sorted,
+        run: apply_fields(text, book, sorted, start, before) = Some(after),
+    ): relocate(text, book, xs, start, before) = Some(after) {
+        rw(relocate, order);
+        run
+    }
+}
