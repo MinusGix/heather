@@ -83,11 +83,66 @@ namespace C::Bound {
         clip(n, outcome(n.resize(64)), saturates(n.resize(64)))
     }
 
-    // A shared input on which the platforms give different answers.
-    theorem at_u32_max:
-        Exported::LP64::compressBound.returns((4294967295, ()), Ok(4296278153))
-            ∧ Exported::LLP64::compressBound.returns((4294967295, ()), Ok(4294967295))
+    // 4296278153. Each term is kept as a power of two to make the
+    // evaluation independent of the size of unary numerals.
+    fn limit_result → ℕ { 2 ^ 32 + 2 ^ 20 + 2 ^ 18 + 2 ^ 7 + 9 }
+
+    theorem distribute(a, b, c, d: ℕ): a + (b + c + d + 13) = a + 1 + (b + 1) + (c + 1) + (d + 1) + 9 {
+        by omega
+    }
+
+    theorem shifted_sum(a, b, c, d: ℕ):
+        Source::Limit::maximum(a) + (Source::Limit::maximum(b) + Source::Limit::maximum(c) + Source::Limit::maximum(d) + 13)
+        = 2 ^ a + 2 ^ b + 2 ^ c + 2 ^ d + 9
     {
-        ⟨lp64(4294967295), llp64(4294967295)⟩
+        rw(-Source::Limit::next(a), -Source::Limit::next(b), -Source::Limit::next(c), -Source::Limit::next(d));
+        distribute(_, _, _, _)
+    }
+
+    theorem limit_value: formula(Source::Limit::maximum(32)) = limit_result {
+        rw(formula, overhead);
+        rw(Source::Limit::shift(32, 20, 12, Refl()), Source::Limit::shift(32, 18, 14, Refl()), Source::Limit::shift(32, 7, 25, Refl()));
+        shifted_sum(32, 20, 18, 7)
+    }
+
+    theorem limit_bounds(w: ℕ, large: 6 <= w):
+        2 ^ w <= formula(Source::Limit::maximum(w)) ∧ formula(Source::Limit::maximum(w)) < 2 ^ Succ(w)
+    {
+        let n := 2 ^ w - 1;
+        have positive := pow_two_pos(w);
+        have bits: w = 2 + (w - 2) := by omega;
+        have fits: n < 2 ^ w := by omega;
+        have enough: ∀ a: ℕ, a < 2 ^ w → overhead(a) < 2 ^ w := { rw(bits); λ a h => space(a, w - 2, h, by omega) };
+        have small := enough(n, fits);
+        have some: 1 <= overhead(n) := { rw(overhead); by omega };
+        have exact: formula(Source::Limit::maximum(w)) = n + overhead(n) := Refl();
+        have double: 2 ^ Succ(w) = 2 ^ w + 2 ^ w := pow_two_succ_add(w);
+        rw(exact, double);
+        ⟨by omega, by omega⟩
+    }
+
+    // At UINT32_MAX the LP64 result still fits. The LLP64 wrapper saturates.
+    theorem at_u32_max:
+        Exported::LP64::compressBound.returns((BitVec::all_ones(n := 32).resize(64), ()), Ok(BitVec::of_nat(limit_result)))
+            ∧ Exported::LLP64::compressBound.returns((BitVec::all_ones, ()), Ok(BitVec::all_ones))
+    {
+        let x: u32 := BitVec::all_ones;
+        have ⟨over, fits⟩ := limit_bounds(32, by omega);
+        have room := lt_of_lt_of_le(fits, pow_le_pow_r(2, Succ(32), 64, by omega, by omega));
+        have size: x.resize(64).to_nat() = Source::Limit::maximum(32) :=
+            BitVec::resize_to_nat(32, 64, by omega, x).trans(Source::Limit::last(32));
+        have full: narrow(x) = BitVec::all_ones := {
+            rw(narrow, Source::Limit::last(32));
+            Saturation::full(32, _, over)
+        };
+        have large: outcome(x.resize(64)) = BitVec::of_nat(limit_result) := {
+            rw(outcome, size, Saturation::room(64, _, room), limit_value);
+            Refl()
+        };
+        have lo := llp64(x);
+        have hi := lp64(x.resize(64));
+        rw(full) in lo;
+        rw(large) in hi;
+        ⟨hi, lo⟩
     }
 }

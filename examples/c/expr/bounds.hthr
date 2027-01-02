@@ -14,4 +14,24 @@ namespace C::Source::Limit {
     theorem all(w: ℕ): BitVec::of_nat(maximum(w), n := w) = BitVec::all_ones {
         cong_fn(λ v => BitVec::of_nat(v, n := w), last(w).symm).trans(BitVec::of_nat_to_nat(_))
     }
+
+    theorem next(w: ℕ): maximum(w) + 1 = 2 ^ w {
+        have positive := pow_two_pos(w);
+        rw(maximum);
+        by omega
+    }
+
+    // A right shift of the largest (k + d)-bit word gives the largest k-bit word.
+    theorem shift(w, k, d: ℕ, bits: w = k + d): maximum(w) / (2 ^ d) = maximum(k) {
+        rw(bits);
+        have low := pow_two_pos(d);
+        have more := next(k);
+        have parts: maximum(k) * (2 ^ d) + (2 ^ d - 1) = maximum(k + d) := {
+            have whole := pow_add(2, k, d);
+            rw(-more, add_mul_distr, mul_left_one) in whole;
+            have e := cong_fn(λ n => n - 1, whole);
+            (by omega: maximum(k) * (2 ^ d) + (2 ^ d - 1) = (maximum(k) * (2 ^ d) + 2 ^ d) - 1).trans(e.symm)
+        };
+        div_mod_unique(2 ^ d, _, _, parts, by omega).left
+    }
 }
