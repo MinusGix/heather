@@ -1,0 +1,39 @@
+// Compose fragments through their actual intermediate heaps. The
+// caller may read values written by the first fragment. A failure of
+// either fragment must be matched on the other side as well.
+export import self::outcomes;
+import std::core::option;
+
+namespace C::Store::Writes {
+    theorem SameOutcome::right(
+        { a, b: Option<Pointers::Heap> },
+        h: SameOutcome(a, b),
+        { m: Pointers::Heap },
+        yes: a = Some(m),
+    ): ∃ n: Pointers::Heap, b = Some(n) ∧ Pointers::Equal(m, n) {
+        match v: b {
+            None => Option::none_ne_some(h.failed.mpr(v).symm.trans(yes)),
+            Some(n) => ⟨n, Refl(), h.cells(m, n, yes, v)⟩,
+        }
+    }
+
+    theorem SameOutcome::bind(
+        { a, b: Option<Pointers::Heap> },
+        first: SameOutcome(a, b),
+        f, g: Pointers::Heap → Option<Pointers::Heap>,
+        next: (m, n: Pointers::Heap) → Pointers::Equal(m, n) → SameOutcome(f(m), g(n)),
+    ): SameOutcome(a.bind(f), b.bind(g)) {
+        match a generalizing (first) {
+            None => {
+                have stop := first.failed.mp(Refl());
+                rw(stop);
+                SameOutcome::mk(⟨λ h => h, λ h => h⟩, λ _ _ no _ => Option::none_ne_some(no))
+            },
+            Some(m) => {
+                have ⟨n, ok, same⟩ := first.right(Refl());
+                rw(ok, Option::bind_ret_l, Option::bind_ret_l);
+                next(m, n, same)
+            },
+        }
+    }
+}

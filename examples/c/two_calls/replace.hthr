@@ -1,0 +1,40 @@
+// Use one actual return to justify a different source implementation.
+// The reference heap need not be definitionally identical. The memory
+// representation depends on each live cell separately.
+export import self::property;
+export import examples::c::record::replacement;
+import std::core::option;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Transfer::Layout({ s: Store::Space }, map: Layout(s)) {
+    theorem equivalent(
+        { m, n: Store::Pointers::Heap }, { raw: Bytewise },
+        same: Store::Pointers::Equal(m, n),
+        h: map.RepresentsPointers(m, raw),
+    ): map.RepresentsPointers(n, raw) {
+        λ p live x at => { rw(Store::Pointers::project, -same(p)) in at; h(p, live, x, at) }
+    }
+}
+
+namespace C::Source::Records::Forward {
+    fn Also(model: DataModel, src, label: Text, first, second: Named::Invocation, one, two: Text) → Property {
+        λ s map m out w =>
+            ∃ history: Agrees(model, src, label, first, second, one, two, s, m, out),
+            map.RepresentsPointers(history.other, w.mem)
+    }
+
+    theorem Built::replace(
+        { input, file, src, label: Text }, { f: Interface }, { r: Object::TwoCalls::Routine },
+        { text: Object::Fragment }, { entry: ℕ }, { first, second: Named::Invocation }, { left, right: Named::Binary },
+        { saved: Questions }, h: Built(input, file, src, label, f, r, text, entry, first, second, left, right, saved),
+        { one, two: Text },
+        change: Replacement(Call::model(r.form.abi()), src, label, first, second, one, two),
+    ): h.Ensures(Also(Call::model(r.form.abi()), src, label, first, second, one, two)) {
+        h.establish(_, λ _ _ map _ _ _ _ _ done => {
+            have agree := change.after(done.calls, done.machine.joined.before.source().success,
+                done.machine.joined.after.source().success);
+            ⟨agree, map.equivalent(agree.cells, done.machine.joined.after.memory)⟩
+        })
+    }
+}

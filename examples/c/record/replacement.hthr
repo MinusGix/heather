@@ -1,0 +1,101 @@
+// Replace either implementation with another complete C file. Both
+// choices have to load and agree on the outcome of each individual
+// function. The second calls see the actual first results, which need
+// only agree pointwise, including pointer fragments and unknown bytes.
+export import self::forward;
+export import examples::c::writes::bind;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Records {
+    theorem Revision::step(
+        { model: DataModel }, { src, dst: Text },
+        r: Revision(model, src, dst),
+        a: Args, s: Store::Space, { m, n: Store::Pointers::Heap },
+        same: Store::Pointers::Equal(m, n),
+    ): Store::Writes::SameOutcome(run(model, src, a, [], [], s, m), run(model, dst, a, [], [], s, n)) {
+        have ⟨left, right⟩ := r.loads(a);
+        rw(run, left, right, Option::bind_ret_l, Option::bind_ret_l, append_nil, append_nil);
+        r.same(a).result(s, same)
+    }
+
+    fn unchanged(
+        { model: DataModel },
+        { src: Text },
+        { h: Header },
+        { f: Interface },
+        p: Program(src, h, f),
+        ok: h.resolve(model) = Some(f),
+    ) → Revision(model, src, src) {
+        Revision::mk(h, f, ok, p, p, λ a => Store::Writes::Equivalent::same(p.actions(a)))
+    }
+
+    fn Named::Invocation::using(first: Named::Invocation, src: Text) → Named::Invocation {
+        Named::Invocation::mk(src, first.args, first.id, first.fields)
+    }
+
+    namespace Forward {
+        fn execute(
+            model: DataModel,
+            first, second: Named::Invocation,
+            s: Store::Space,
+            m: Store::Pointers::Heap,
+        ) → Option<Store::Pointers::Heap> {
+            let mid <- run(model, first.src, first.args, [], [], s, m);
+            run(model, second.src, second.args, [], [], s, mid)
+        }
+
+        struct Replacement(model: DataModel, src, label: Text, first, second: Named::Invocation, one, two: Text) {
+            alternate: Calls(model, src, label, first.using(one), second.using(two)),
+            left: Revision(model, first.src, one),
+            right: Revision(model, second.src, two),
+        }
+
+        struct Agrees(model: DataModel, src, label: Text, first, second: Named::Invocation, one, two: Text,
+            s: Store::Space, m, out: Store::Pointers::Heap) {
+            original: Calls(model, src, label, first, second),
+            alternate: Calls(model, src, label, first.using(one), second.using(two)),
+            actual: execute(model, first, second, s, m) = Some(out),
+            other: Store::Pointers::Heap,
+            success: execute(model, first.using(one), second.using(two), s, m) = Some(other),
+            cells: Store::Pointers::Equal(out, other),
+        }
+
+        namespace Replacement({ model: DataModel }, { src, label: Text }, { first, second: Named::Invocation },
+            { one, two: Text }, change: Replacement(model, src, label, first, second, one, two)) {
+            theorem compare(
+                s: Store::Space, { m, n: Store::Pointers::Heap },
+                same: Store::Pointers::Equal(m, n),
+            ): Store::Writes::SameOutcome(execute(model, first, second, s, m),
+                execute(model, first.using(one), second.using(two), s, n))
+            {
+                change.left.step(first.args, s, same).bind(
+                    λ u => run(model, second.src, second.args, [], [], s, u),
+                    λ u => run(model, two, second.args, [], [], s, u),
+                    λ _ _ equal => change.right.step(second.args, s, equal),
+                )
+            }
+
+            theorem after(
+                { s: Store::Space }, { m, mid, out: Store::Pointers::Heap },
+                calls: Calls(model, src, label, first, second),
+                left: run(model, first.src, first.args, [], [], s, m) = Some(mid),
+                right: run(model, second.src, second.args, [], [], s, mid) = Some(out),
+            ): Agrees(model, src, label, first, second, one, two, s, m, out) {
+                have done: execute(model, first, second, s, m) = Some(out) := {
+                    rw(execute, left, Option::bind_ret_l);
+                    right
+                };
+                have ⟨other, yes, cells⟩ := change.compare(s, m := m, n := m, λ _ => Refl()).right(done);
+                Agrees::mk(calls, change.alternate, done, other, yes, cells)
+            }
+
+            theorem source(
+                { s: Store::Space }, { m: Store::Pointers::Heap }, { saved: Questions },
+                initial: Run(model, src, label, first, second, saved, s, m),
+            ): Agrees(model, src, label, first, second, one, two, s, m, initial.result.run.second.out) {
+                change.after(initial.calls, initial.result.run.first.success, initial.result.run.second.success)
+            }
+        }
+    }
+}
