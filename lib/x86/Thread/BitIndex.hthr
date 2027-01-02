@@ -66,7 +66,7 @@ namespace BitString {
         cong_fn(λ x => x - bv(1, 64), ShiftMask::mask_plus_one(64, places(sz)).symm).trans(BitVec::add_sub_cancel(m, bv(1, 64)))
     }
 
-    theorem word_mask(sz: Size): Bits::ofNat(64, sz.bytes()).neg() = BitVec::low_mask(places(sz)).complement() {
+    theorem word_mask(sz: Size): -Bits::ofNat(64, sz.bytes()) = BitVec::low_mask(places(sz)).complement() {
         rw(span(sz).symm);
         ShiftMask::neg_mask(64, places(sz))
     }

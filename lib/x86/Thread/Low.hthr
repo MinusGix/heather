@@ -35,7 +35,7 @@ namespace Low {
 
     theorem of_nat(la: Linear, h: la.to_nat() < 2 ^ 47): Low(la) { rw(limit.symm) in h; leb_true(h) }
 
-    theorem above_zero(la: Linear, h: Low(la), k: ℕ, above: 47 <= k): la.shift_right(k) = bv(0, 64) {
+    theorem above_zero(la: Linear, h: Low(la), k: ℕ, above: 47 <= k): la >> k = bv(0, 64) {
         have bound: la.to_nat() < bv(2 ^ 47, 64).to_nat() := le_of_leb(h);
         rw(limit) in bound;
         have below := lt_of_lt_of_le(bound, pow_le_pow_r(2, 47, k, by decide, above));
