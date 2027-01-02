@@ -425,14 +425,16 @@ pub fn discover(entry: &Path, root: Option<&Path>, text: String) -> Result<Vec<S
 }
 
 /// Several entries as one list. Each file is read once.
-pub fn discover_all(entries: &[&Path], roots: impl Into<Roots>) -> Result<Vec<Source>, String> { discover_entries(entries, Search::new(roots.into())?) }
+pub fn discover_all(entries: &[&Path], roots: impl Into<Roots>) -> Result<Vec<Source>, String> {
+    Ok(Search::start(entries, roots)?.into_files())
+}
 
 /// The same, also with files that have an import that leads nowhere.
 pub fn discover_every(entries: &[&Path], roots: impl Into<Roots>) -> Result<Vec<Source>, String> {
-    discover_entries(entries, Search { every: true, ..Search::new(roots.into())? })
+    Ok(discover_entries(entries, Search { every: true, ..Search::new(roots.into())? })?.into_files())
 }
 
-fn discover_entries(entries: &[&Path], mut found: Search) -> Result<Vec<Source>, String> {
+fn discover_entries(entries: &[&Path], mut found: Search) -> Result<Search, String> {
     let roots = &found.roots;
     let canon = &found.canon;
     let frames = super::schedule::map(entries, |entry| {
@@ -458,10 +460,12 @@ fn discover_entries(entries: &[&Path], mut found: Search) -> Result<Vec<Source>,
         // Another entry may have imported it.
         if let Some(frame) = found.read.remove(&path) { found.visit(frame)? }
     }
-    first.map_or(Ok(found.order), Err)
+    first.map_or(Ok(found), Err)
 }
 
-struct Search {
+/// One search in import order. A build can inspect its files before
+/// choosing more entries. Start a new search to see edits.
+pub struct Search {
     roots: Roots,
     /// Go on after a file with imports that lead nowhere.
     every: bool,
@@ -476,6 +480,24 @@ struct Search {
 }
 
 impl Search {
+    pub fn start(entries: &[&Path], roots: impl Into<Roots>) -> Result<Self, String> {
+        discover_entries(entries, Self::new(roots.into())?)
+    }
+
+    pub fn files(&self) -> &[Source] { &self.order }
+    pub fn into_files(self) -> Vec<Source> { self.order }
+
+    /// As if `entry` had been last in the original list. An earlier
+    /// import can itself become an entry. Keep its text and position.
+    pub fn with_entry(mut self, entry: &Path) -> Result<Self, String> {
+        let path = canonical_cached(entry, Some(&self.canon)).map_err(|e| format!("{}: {e}", entry.display()))?;
+        if let Some(file) = self.order.iter_mut().find(|f| f.path == path) {
+            file.entry = true;
+            return Ok(self)
+        }
+        discover_entries(&[entry], self)
+    }
+
     fn new(roots: Roots) -> Result<Self, String> {
         Ok(Self {
             roots: roots.canonical()?,
