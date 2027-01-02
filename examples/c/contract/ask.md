@@ -36,6 +36,39 @@ unsigned constants in decimal or hex, parentheses, and `+ - * ^ |` with
 C precedence. The formula uses unsigned result-width arithmetic, widening
 the element `x` if needed. The C definition goes through its own type checker.
 
+## Replace the C function
+
+Use `replace FILE` instead of a formula. Keep the same name, array element
+width, result width and 64-bit count. Each edit is compared with the
+original, so you can keep editing the same file and ask again.
+
+```sh
+python3 examples/c/fold_ask.py target/my-score --out target/compare-score \
+  --ask 'replace examples/c/syntax/rearranged.c' \
+  --ask 'replace examples/c/syntax/weighted.c'
+```
+
+| Replacement | Conclusion checked about the two C definitions |
+| --- | --- |
+| [Accumulate in a different order](../syntax/rearranged.c) | `Agree` gives one common, unique return for every array and matching length. |
+| [Multiply the new byte too](../syntax/weighted.c) | `Disagree` gives unique returns 232 and 264 on `[1]` and rules out `Agree`. |
+
+[Both theorems](pair.hthr) concern two separate parses of actual expanded
+C. The [editor](../fold_replacement.py) takes a fresh snapshot of the
+replacement and uses Clang on the original target and language dialect.
+For a custom build, supply a preprocessed `.i` file. The editor does not
+repeat database flags or assume two compiler versions have the same
+preprocessor. The report names the compiler and records the raw and
+expanded snapshots for every submitted edit. The saved baseline can also
+come from the GCC reader.
+
+A failed loop check leaves **Unproved**. Try changing `i++` to `i += 2`.
+The [equation tactic](../tactic/expect.hthr) reports “increment the index
+by one and repeat the test”. Even when an update looks different on a
+sample, the editor needs a proof that both C loops implement their
+recurrences before it can claim a disagreement. Changing the signature
+or using an expression outside the supported grammar leaves **Invalid**.
+
 ## What each answer means
 
 | Answer | Evidence |

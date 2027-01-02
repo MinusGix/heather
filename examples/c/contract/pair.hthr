@@ -1,0 +1,52 @@
+// Two C inputs may have different names, headers and implementations.
+// What agrees is their behavior on the same word array and length.
+export import self::revise;
+import std::data::list::list;
+import std::core::option;
+import std::core::result;
+
+namespace C::Contract::Folds {
+    fn Agree(p, q: Input, w, r: ℕ) → Sort {
+        ∀ xs: List<BitVec(w)>, ∀ n: u64, n.to_nat() = xs.len() → ∃ v: BitVec(r),
+            p.Only(signature(w, r), (), (xs, n, ()), v)
+                ∧ q.Only(signature(w, r), (), (xs, n, ()), v)
+    }
+
+    fn Disagree(p, q: Input, { w, r: ℕ }, xs: List<BitVec(w)>, n: u64, a, b: BitVec(r)) → Sort {
+        n.to_nat() = xs.len()
+            ∧ p.Only(signature(w, r), (), (xs, n, ()), a)
+            ∧ q.Only(signature(w, r), (), (xs, n, ()), b)
+            ∧ ¬(a = b)
+            ∧ ¬Agree(p, q, w, r)
+    }
+}
+
+namespace C::Contract::Folds(
+    { p, q: Input }, { w, r: ℕ }, { seed, start: BitVec(r) },
+    { step, op: BitVec(r) → BitVec(w) → BitVec(r) },
+    original: Folds(p, w, r, seed, step), changed: Folds(q, w, r, start, op),
+) {
+    theorem agree(
+        first: seed = start,
+        same: ∀ acc: BitVec(r), ∀ x: BitVec(w), step(acc, x) = op(acc, x),
+    ): Agree(p, q, w, r) {
+        have updated := revise(original, start, op, first, same);
+        λ xs n count => ⟨xs.foldl(op, start), updated(xs, n, count), changed(xs, n, count)⟩
+    }
+
+    theorem disagree(
+        xs: List<BitVec(w)>, n: u64, a, b: BitVec(r),
+        count: n.to_nat() = xs.len(),
+        left: xs.foldl(step, seed) = a,
+        right: xs.foldl(op, start) = b,
+        ne: ¬(a = b),
+    ): Disagree(p, q, xs, n, a, b) {
+        have ⟨_, found, calc, diff, _⟩ := refute(original, start, op, xs, n, a, b, count, left, right, ne);
+        have other := changed(xs, n, count);
+        rw(calc) in other;
+        ⟨count, found, other, diff, λ h => {
+            have ⟨v, f, g⟩ := h(xs, n, count);
+            diff(Input::unique(found, f).trans(Input::unique(g, other)))
+        }⟩
+    }
+}

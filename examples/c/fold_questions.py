@@ -5,16 +5,14 @@ from itertools import product
 
 from compile_commands import Unsupported
 from fold_digits import OPS, Calculation, digits
-from fold_proof import literal, number, parse_step, render
+from fold_proof import FOLD_IMPORTS, literal, number, parse_step, render
+from function_proof import SOURCE_IMPORTS
 
-HEADER = """import self::loaded;
-import examples::c::contract::revise;
+IMPORTS = SOURCE_IMPORTS + FOLD_IMPORTS + "\n"
+HEADER = IMPORTS + """import self::loaded;
+import examples::c::contract::pair;
 import examples::c::digits::read;
-import std::tactic::arith::word;
 import std::core::bool;
-import std::data::list::list;
-import std::core::result;
-import std::core::option;
 """
 
 
@@ -81,19 +79,34 @@ namespace C::Candidate::Previous {{
         seed, comma, step = line.partition(",")
         if not comma:
             raise Unsupported("give the seed and update separated by a comma")
-        rule = Rule.parse(seed, step, self.r)
+        return self.compare(Rule.parse(seed, step, self.r), index)
+
+    def compare(self, rule, index, *, replacement=False):
         ns = f"C::Candidate::Question{index}"
         body = f"\nnamespace {ns} {{\n{rule.definitions(self.w, self.r)}\n\n"
         prefix = "Contract::Folds"
         dst = f"Subject::{self.name}"
         w, r = self.w, self.r
+        if replacement:
+            other = f"C::Revision{index}"
+            source = f"{other}::Subject::{self.name}"
+            body += f"""    theorem checked: {prefix}({source}, {w}, {r}, start, update) {{
+        {other}::verified
+    }}
+
+"""
+            sources, args = f"{dst}, {source}", "Previous::known, checked"
+        else:
+            sources, args = f"{dst}, start, update", "Previous::known, start, update"
         example = self.witness(rule)
         if example:
             xs = example["xs"]
             a, b = (digits(example[label], r // 4) for label in ("actual", "proposed"))
-            values = f"{xs}, {len(xs)}, Digits::word({r}, {a}), Digits::word({r}, {b})"
-            body += f"""    theorem counter: {prefix}::Refuted({dst}, start, update, {values}) {{
-        {prefix}::refute(Previous::known, start, update, {values}, Refl(),
+            values = f"({xs}: List<u{w}>), {len(xs)}, Digits::word({r}, {a}), Digits::word({r}, {b})"
+            claim = "Disagree" if replacement else "Refuted"
+            apply = "disagree" if replacement else "refute"
+            body += f"""    theorem counter: {prefix}::{claim}({sources}, {values}) {{
+        {prefix}::{apply}({args}, {values}, Refl(),
             {Calculation(w, r).fold(self.old, xs)},
             {Calculation(w, r).fold(rule, xs)},
             Digits::different({r}, {a}, {b}, Refl(), Refl(), Refl(), Refl(), Refl()))
@@ -101,13 +114,17 @@ namespace C::Candidate::Previous {{
 }}
 """
             return body, ns + "::counter", example
+        if replacement:
+            goal, apply = f"{prefix}::Agree({sources}, {w}, {r})", "agree"
+        else:
+            goal, apply = f"{prefix}({dst}, {w}, {r}, start, update)", "revise"
         body += f"""    theorem same(acc: u{r}, x: u{w}): Previous::update(acc, x) = update(acc, x) {{
         rw(Previous::update, update);
         by ring
     }}
 
-    theorem holds: {prefix}({dst}, {w}, {r}, start, update) {{
-        {prefix}::revise(Previous::known, start, update, Refl(), same)
+    theorem holds: {goal} {{
+        {prefix}::{apply}({args}, Refl(), same)
     }}
 }}
 """

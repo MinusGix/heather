@@ -1,0 +1,7 @@
+// Check an equation after its arguments are in scope and say which
+// obligation was left open. Works on a named proposition such as Step
+// whenever it reduces to an equality.
+import std::tactic::say;
+import std::text::string;
+
+theorem c_expect<A>(why: String, { x, y: A }, check: OrSay((x = y), why) := by compute): x = y { check }

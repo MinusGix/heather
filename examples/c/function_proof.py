@@ -10,6 +10,8 @@ from read import source_match, source_text
 from spelling import propose, quote
 from typedefs import KINDS, lines
 
+SOURCE_IMPORTS = IMPORTS + TYPING + "import examples::c::tactic::headers;\n"
+
 
 def widths(header):
     """Propose unsigned widths from the actual declaration fragments, including GCC's."""
@@ -87,6 +89,8 @@ def certify(item, data, label, space, clang_body, order):
         raise Unsupported(f"no statement certificate for {name}: {error}") from error
     if d.name != name.encode():
         raise Unsupported(f"wrong name in the selected bytes for {name}")
+    if clang_body is None:
+        item["result_bits"] = d.width
 
     local = item.get("inline", False) if item.get("storage") == "static" else None
     ports = ", ".join(f'{space}::Imported::{k}.prototype(b"{k}")' for k in item["imports"])
@@ -115,10 +119,19 @@ def certify(item, data, label, space, clang_body, order):
 
 
 def module(detail, expanded, target, contract, bodies=None):
+    imports, code = parts(detail, expanded, target, contract, bodies)
+    return "// Checked against the quoted typedefs and definitions.\n" + imports + code
+
+
+def parts(detail, expanded, target, contract, bodies, *, revision=None):
     """Check each dependency before using its prototype in the caller."""
     gcc = bodies is None
     space = "C::Candidate" if contract or gcc else "C"
-    includes = IMPORTS + TYPING + "import examples::c::tactic::headers;\n"
+    prefix = ""
+    if revision is not None:
+        prefix = f"Revision{revision}"
+        space = f"C::{prefix}"
+    includes = SOURCE_IMPORTS
     order = contract if contract in ORDERS else None
     name = detail["function"]
     details = {**detail["dependencies"], name: detail}
@@ -129,7 +142,7 @@ def module(detail, expanded, target, contract, bodies=None):
     for i, key in enumerate(keys):
         item = details[key]
         data = expanded[slice(*item["definition"])]
-        part, d, label = certify(item, data, f"Checked{i}", space, None if gcc else bodies[key],
+        part, d, label = certify(item, data, f"{prefix}Checked{i}", space, None if gcc else bodies[key],
                                  order if key == name else None)
         code += part
         roots.append(f"{space}::Parsed::{key}")
@@ -141,7 +154,7 @@ def module(detail, expanded, target, contract, bodies=None):
         code += section(space, [f"    theorem verified: {statement} {{ {label}::correct }}"])
     elif isinstance(contract, Fold) or contract in (INFER_FOLD, "fnv1a"):
         from fold_proof import verification as fold_verification
-        use, results = fold_verification(contract, detail, d)
+        use, results = fold_verification(contract, detail, d, space)
         includes += use + "\n"
         code += section(space, results)
     elif contract:
@@ -151,4 +164,4 @@ def module(detail, expanded, target, contract, bodies=None):
     if contract:
         roots.append(detail["contract"]["theorem"])
     detail["obligations"] = roots
-    return "// Checked against the quoted typedefs and definitions.\n" + includes + code
+    return includes, code

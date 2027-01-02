@@ -51,6 +51,7 @@ def exercise(tmp, cross):
         require((c["element_bits"], c["accumulator_bits"]) == (8, 32), c)
         if "--gcc-info" in flags:
             require("gcc_info" in info and "clang_version" not in info, info)
+            require(info["result_bits"] == c["accumulator_bits"], info)
         auto = loaded(tmp / f"auto{i}", unit, "score", "fold", "--infer-fold", *flags)
         require(auto["contract"] == dict(c, inferred=True), auto["contract"])
         for p in ["loaded.hthr", "loaded.k1", "loaded/proof.k1"]:
@@ -62,17 +63,17 @@ def exercise(tmp, cross):
         require((c["seed"], c["step"]) == ("0", "acc + x"), c)
     info = loaded(tmp / "fnv1a-fold", source("fnv1a"), "fnv1a", "fold", "--infer-fold")
     require(info["contract"]["step"] == "(acc ^ x) * 0x100000001b3", info["contract"])
-    refused(tmp / "seed", unit, ("--fold", "8", SCORE[2]), "Refl()")
+    refused(tmp / "seed", unit, ("--fold", "8", SCORE[2]), "initialize the accumulator")
     loaded(tmp / "rearranged", unit, "score", "fold", "--fold", "7", "32 * acc + (x + acc)")
     refused(tmp / "formula", unit, ("--fold", "7", "(acc + x) * 33"), "ring failed")
-    for name, before, after in [
-        ("test", "j < count", "j <= count"),
-        ("stride", "j++", "j += 2"),
-        ("return", "return value;", "return value + 1;"),
+    for name, before, after, reason in [
+        ("test", "j < count", "j <= count", "index is below the length"),
+        ("stride", "j++", "j += 2", "increment the index by one"),
+        ("return", "return value;", "return value + 1;", "return the accumulator"),
     ]:
         changed = tmp / f"{name}.c"
         src = unit.read_text()
         require(src.count(before) == 1, before)
         changed.write_text(src.replace(before, after))
-        refused(tmp / name, changed, ("--infer-fold",), "Refl()")
+        refused(tmp / name, changed, ("--infer-fold",), reason)
     print("Refused a changed seed, calculation, loop guard, stride and return value.")

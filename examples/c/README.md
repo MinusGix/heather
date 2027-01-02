@@ -402,6 +402,8 @@ python3 examples/c/fold_ask.py target/read-score --out target/score-answers \
 
 This command exits 1 because one proposal is false. Omit `--ask` to ask
 interactively, then press Ctrl-D to export and replay the proofs.
+You can also [replace the C definition](contract/ask.md#replace-the-c-function)
+in the same session with `replace examples/c/syntax/rearranged.c`.
 
 For `--both --prove-as fnv1a` the selected result in both kernels is the
 same byte recurrence as above. There is also a separate theorem relating it

@@ -36,7 +36,9 @@ def ask(folder, out, queries):
 
 def exercise(tmp):
     score = tmp / "score-questions"
-    ask(tmp / "score0", score, {
+    different_loop = tmp / "different.c"
+    different_loop.write_text((HERE / "syntax/score.c").read_text().replace("33", "32").replace("j++", "j += 2"))
+    rows = ask(tmp / "score0", score, {
         "7, acc * 33 + x": "proved",
         "8, acc * 33 + x": ([], 7, 8),
         "7, (acc + x) * 33": ([1], 232, 264),
@@ -45,7 +47,16 @@ def exercise(tmp):
         "7, acc / x": "invalid",
         "7, (x | 0) + acc * 33 - (x ^ x)": "proved",
         "7, 32 * acc + (x + acc)": "proved",
+        f"replace {HERE / 'syntax/rearranged.c'}": "proved",
+        f"replace {HERE / 'syntax/weighted.c'}": ([1], 232, 264),
+        f"replace {different_loop}": "unproved",
+        "7, x + 33 * acc": "proved",
     })
+    require("increment the index by one" in rows[-2]["reason"], rows[-2]["reason"])
+    for row in rows[-4:-1]:
+        info = row["replacement"]
+        require(info["function"] == "score" and info["contract"]["inferred"], info)
+        require(len(info["copies"]) == 2, info)
     ask(tmp / "sum-fold", tmp / "sum-questions", {
         "0, x": ([1, 0], 1, 0),
         "0, acc - x": ([1], 1, 2 ** 64 - 1),

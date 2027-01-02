@@ -10,6 +10,9 @@ NUMBER = r"0[xX][a-fA-F0-9]+|0|[1-9][0-9]*"
 TOKEN = re.compile(rf"{NUMBER}|acc|x|[-+()*|^]|\s+")
 PRECEDENCE = {"|": 1, "^": 2, "+": 3, "-": 3, "*": 4}
 FNV1A = Fold("0xcbf29ce484222325", "(acc ^ x) * 0x100000001b3")
+FOLD_IMPORTS = """import examples::c::contract::folding;
+import examples::c::tactic::expect;
+import std::tactic::arith::word;"""
 
 
 def number(text, width):
@@ -115,7 +118,7 @@ def infer(definition):
     return Fold(writes[0].rhs[0].decode("ascii"), update)
 
 
-def verification(key, detail, definition):
+def verification(key, detail, definition, space):
     name = detail["function"]
     args, r = definition.arguments, definition.width
     if (len(args) != 2 or args[0].kind != "array" or args[0].width > r
@@ -134,7 +137,7 @@ def verification(key, detail, definition):
     detail["contract"] = {
         "name": "fnv1a" if key == "fnv1a" else "fold", "statement": statement,
         "seed": fold.seed, "step": fold.step, "element_bits": w, "accumulator_bits": r,
-        "rule": "examples/c/contract/folding.hthr", "theorem": "C::Candidate::verified",
+        "rule": "examples/c/contract/folding.hthr", "theorem": f"{space}::verified",
     }
     if key == INFER_FOLD:
         detail["contract"]["inferred"] = True
@@ -151,9 +154,12 @@ def verification(key, detail, definition):
     theorem verified: {statement} {{
         Contract::Folds::from_steps({inputs}, Imported::{name}.code, Parsed::{name},
             λ xs n i acc x h => changed(xs, n, i, acc, x, here := h),
-            λ _ _ => Refl(), λ _ _ _ _ => Refl(), λ _ _ _ _ => Refl(), λ _ _ _ => Refl())
+            λ _ _ => c_expect("initialize the accumulator to the seed and the index to zero"),
+            λ _ _ _ _ => c_expect("continue exactly while the index is below the length"),
+            λ _ _ _ _ => c_expect("increment the index by one and repeat the test"),
+            λ _ _ _ => c_expect("return the accumulator at the end of the loop"))
     }}"""]
-    imports = "import examples::c::contract::folding;\nimport std::tactic::arith::word;"
+    imports = FOLD_IMPORTS
     if key == "fnv1a":
         # Also check the original Heather benchmark. The proof with its
         # large Nat literals is outside the reference-kernel selection.
@@ -161,5 +167,5 @@ def verification(key, detail, definition):
         declarations.append(f"""    theorem benchmark: Contract::Mix(Subject::{name}) {{
         Contract::mix(Subject::{name}, Parsed::{name})
     }}""")
-        detail["contract"]["arena_only"] = "C::Candidate::benchmark"
+        detail["contract"]["arena_only"] = f"{space}::benchmark"
     return imports, declarations

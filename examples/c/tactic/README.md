@@ -1117,6 +1117,13 @@ requires a closed statement and recovers its actual emitted graph.
 
 ## Prove an accumulator update
 
+[Try the update or a replacement C file in a live session](../contract/ask.md).
+The [whole loop](../contract/folding.hthr) still needs initialization, a
+test, a stride and a return. Within those proofs, `c_expect("increment the
+index by one and repeat the test")` uses the equation in the current goal.
+The checker must be able to compute both sides to the same value. On a
+failure the message identifies the missing property at that step.
+
 [The C dot product](../../../bench/programs/dot/dot.c) adds a product to
 `total`. A useful test is passing the same array twice. At index `i` we
 already know `xs[i] = x`. [One lookup fact](calculate_tests.hthr)

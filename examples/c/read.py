@@ -884,6 +884,15 @@ def module(functions, proofs=(), imported=None, request=None, *, headers=False):
                   uses, [*functions, *proofs], request)
 
 
+def program_proposal(reader, name, expanded):
+    """Recover typed bodies and their typedef inputs for the C proof generator."""
+    detail = {"mode": "function"}
+    bodies = reader.program(name, detail)
+    for _, item, data in program_inputs(bodies, detail, expanded, reader.widths):
+        reader.headers.annotate(item, data)
+    return detail, bodies
+
+
 def load(tree, target, name, expanded, mode, contract=None, *, scalar_policy=None, both=False):
     """Require a checked reading of the selected bytes in every mode."""
     if contract:
@@ -894,14 +903,13 @@ def load(tree, target, name, expanded, mode, contract=None, *, scalar_policy=Non
     reader = Reader(tree, target, type_source=expanded, digits=(both or contract in ORDERS) and mode in (None, "function"))
     if mode in ("procedure", "driver"):
         return reader.memory(name, expanded, mode, contract)
-    detail = {"mode": "function"}
     try:
-        bodies = reader.program(name, detail)
         if both or contract in ORDERS:
             import function_proof
-            for _, item, data in program_inputs(bodies, detail, expanded, reader.widths):
-                reader.headers.annotate(item, data)
+            detail, bodies = program_proposal(reader, name, expanded)
             return function_proof.module(detail, expanded, target, contract, bodies), detail
+        detail = {"mode": "function"}
+        bodies = reader.program(name, detail)
         proofs = program_proofs(bodies, detail, expanded, reader.widths, reader.headers)
         request = (contract, target, detail, expanded[slice(*detail["definition"])]) if contract else None
         return module(bodies.values(), proofs, request=request, headers=True), detail
