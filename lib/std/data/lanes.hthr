@@ -272,5 +272,6 @@ theorem Bytes::copy_until_by_same(
         λ i v h there => Refl(),
         round = λ i there out => Lanes::store(out, i, Lanes::load(xs, i, n, le_trans(there, p)), there),
         Rounds::store(Gives::read(n, m, xs, p, one = λ i h => lt_of_lt_of_le(h, p))), 0, out);
-    blocks.symm
+    // copy_until returns the index and buffer it reads out of the final loop state.
+    cong_fn(λ s => (s.fst, s.snd), blocks.symm)
 }
