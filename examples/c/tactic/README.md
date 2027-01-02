@@ -937,6 +937,29 @@ The combined selection including the typed example, the byte search
 and the field path passed both kernels at 40 million per declaration
 (691 entries, no axioms).
 
+## Which if takes the else?
+
+Compare these statements from [the branch proofs](../syntax/branches.hthr).
+
+```c
+if (i < n) if (i != k) return i; else return n;
+if (i < n) { if (i != k) return i; } else return n;
+```
+
+In the first line the second return requires `i < n` and `i == k`.
+In the second line it requires `i >= n`. The two parse proofs use
+the same tests and returns. Only the placement of braces differs.
+
+[Stmt](../syntax/statement.hthr) records whether a final `if`
+can still accept an `else`. A loop passes this property through
+from its body. A [block](../syntax/block.hthr) consumes a closing
+brace. The [c_else rule](statement.hthr) demands that the proposed
+first arm can finish before `else`. Asking it to associate the first
+line with the outer `if` gives `an inner if would consume this else`.
+`c_statement` checks a full input against `Source::command`, including
+the semicolon of a return. These examples establish syntax before any
+facts about values or reachable states are used.
+
 ## When the small kernel spends its budget on a size
 
 Splitting a 128-bit vector into two pointers made a useful test case.

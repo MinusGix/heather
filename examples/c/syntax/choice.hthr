@@ -1,0 +1,76 @@
+// Ordered choice retries only on a refusal. Prove the refusals
+// of the earlier alternatives, including on the closing brace.
+export import self::statement;
+import std::core::bool;
+import std::data::list::list;
+
+namespace C::Source::Syntax {
+    fn keywords(env: Types, p: Parser<Text, Command>) → Parser<Text, Command> {
+        compound(env, p).or(returning(env)).or(branch(env, p)).or(while_loop(env, p)).or(for_loop(env, p))
+    }
+
+    fn special(t: Text) → Bool {
+        t == b"{" || t == b"return" || t == b"if" || t == b"while" || t == b"for"
+    }
+
+    namespace Select({ env: Types }, { p: Parser<Text, Command> }, { xs, more: List<Text> }, { x: Command }) {
+        theorem block(h: compound(env, p).Reads(xs, x, more)): layer(env, p).Reads(xs, x, more) {
+            Parser::or_first(Parser::or_first(Parser::or_first(Parser::or_first(Parser::or_first(h)))))
+        }
+
+        theorem ret(
+            h: returning(env).Reads([b"return", ..xs], x, more),
+        ): layer(env, p).Reads([b"return", ..xs], x, more) {
+            Parser::or_first(Parser::or_first(Parser::or_first(Parser::or_first(Parser::or_second(
+                Parser::bind_refuses(Parser::bind_refuses(Precedence::different(Refl()))), h,
+            )))))
+        }
+
+        theorem decision(h: branch(env, p).Reads([b"if", ..xs], x, more)): layer(env, p).Reads([b"if", ..xs], x, more) {
+            Parser::or_first(Parser::or_first(Parser::or_first(Parser::or_second(Parser::or_refuses(
+                Parser::bind_refuses(Parser::bind_refuses(Precedence::different(Refl()))),
+                Parser::bind_refuses(Parser::bind_refuses(Precedence::different(Refl()))),
+            ), h))))
+        }
+
+        theorem loop(
+            h: while_loop(env, p).Reads([b"while", ..xs], x, more),
+        ): layer(env, p).Reads([b"while", ..xs], x, more) {
+            Parser::or_first(Parser::or_first(Parser::or_second(Parser::or_refuses(Parser::or_refuses(
+                Parser::bind_refuses(Parser::bind_refuses(Precedence::different(Refl()))),
+                Parser::bind_refuses(Parser::bind_refuses(Precedence::different(Refl()))),
+            ),
+                Parser::bind_refuses(Parser::bind_refuses(Precedence::different(Refl())))), h)))
+        }
+
+        theorem counted(
+            h: for_loop(env, p).Reads([b"for", ..xs], x, more),
+        ): layer(env, p).Reads([b"for", ..xs], x, more) {
+            Parser::or_first(Parser::or_second(Parser::or_refuses(Parser::or_refuses(Parser::or_refuses(
+                Parser::bind_refuses(Parser::bind_refuses(Precedence::different(Refl()))),
+                Parser::bind_refuses(Parser::bind_refuses(Precedence::different(Refl()))),
+            ),
+                Parser::bind_refuses(Parser::bind_refuses(Precedence::different(Refl())))),
+                Parser::bind_refuses(Parser::bind_refuses(Precedence::different(Refl())))), h))
+        }
+
+        theorem ordinary({ t: Text }, no: special(t) = false): keywords(env, p).Refuses([t, ..more]) {
+            rw(special) in no;
+            have ⟨earlier, last⟩ := Bool::or_false_split(no);
+            have ⟨three, fourth⟩ := Bool::or_false_split(earlier);
+            have ⟨two, third⟩ := Bool::or_false_split(three);
+            have ⟨first, second⟩ := Bool::or_false_split(two);
+            Parser::or_refuses(Parser::or_refuses(Parser::or_refuses(Parser::or_refuses(
+                Parser::bind_refuses(Parser::bind_refuses(Precedence::different(first))),
+                Parser::bind_refuses(Parser::bind_refuses(Precedence::different(second))),
+            ),
+                Parser::bind_refuses(Parser::bind_refuses(Precedence::different(third)))),
+                Parser::bind_refuses(Parser::bind_refuses(Precedence::different(fourth)))),
+                Parser::bind_refuses(Parser::bind_refuses(Parser::bind_refuses(Precedence::different(last)))))
+        }
+
+        theorem closing: layer(env, p).Refuses([b"}", ..more]) {
+            Parser::or_refuses(ordinary(Refl()), Parser::bind_refuses(Parser::bind_refuses(Precedence::no_name(Refl()))))
+        }
+    }
+}

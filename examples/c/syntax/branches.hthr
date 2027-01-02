@@ -1,0 +1,57 @@
+// Keep the tests and returns fixed. A single pair of braces
+// changes which predicate guards the second return.
+import examples::c::tactic::statement;
+import examples::c::tactic::expression;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Syntax::Branches {
+    theorem i: Precedence::Name(standard, b"i") { by c_name(b"i") }
+
+    theorem n: Precedence::Name(standard, b"n") { by c_name(b"n") }
+
+    theorem k: Precedence::Name(standard, b"k") { by c_name(b"k") }
+
+    fn index → Raw { Raw::variable(b"i") }
+
+    fn limit → Raw { Raw::variable(b"n") }
+
+    fn outer → Raw { Raw::binary(b"<", index, limit) }
+
+    fn inner → Raw { Raw::binary(b"!=", index, Raw::variable(b"k")) }
+
+    theorem first: Precedence::Complete(standard, [b"i", b"<", b"n"], outer) {
+        c_infix(i.variable.direct(i.paren).raise(3).open, b"<", n.variable.direct(n.paren).raise(3)).close.raise(5)
+    }
+
+    theorem second: Precedence::Complete(standard, [b"i", b"!=", b"k"], inner) {
+        c_infix(i.variable.direct(i.paren).raise(4).open, b"!=", k.variable.direct(k.paren).raise(4)).close.raise(4)
+    }
+
+    theorem yes: Stmt(standard, [b"return", b"i", b";"], Command::ret(index), false) {
+        Stmt::ret(i.variable.direct(i.paren).raise(9))
+    }
+
+    theorem no: Stmt(standard, [b"return", b"n", b";"], Command::ret(limit), false) {
+        Stmt::ret(n.variable.direct(n.paren).raise(9))
+    }
+
+    theorem nearest: command(standard).whole([
+        b"if", b"(", b"i", b"<", b"n", b")",
+        b"if", b"(", b"i", b"!=", b"k", b")", b"return", b"i", b";",
+        b"else", b"return", b"n", b";",
+    ]) = Ok(Command::when(outer, Command::choose(inner, Command::ret(index), Command::ret(limit))))
+    {
+        by c_statement(Stmt::when(first, c_else(second, yes, no)))
+    }
+
+    theorem braced: command(standard).whole([
+        b"if", b"(", b"i", b"<", b"n", b")", b"{",
+        b"if", b"(", b"i", b"!=", b"k", b")", b"return", b"i", b";",
+        b"}", b"else", b"return", b"n", b";",
+    ]) = Ok(Command::choose(outer, Command::block(Command::when(inner, Command::ret(index))), Command::ret(limit)))
+    {
+        have body := c_item(Stmt::when(second, yes)).block(Tail::end(Refl()));
+        by c_statement(c_else(first, body.statement, no))
+    }
+}

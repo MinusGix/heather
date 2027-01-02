@@ -1,0 +1,50 @@
+// A return consumes the semicolon. Only the return grammar, not
+// general expressions, admits the two arms of a conditional here.
+export import self::choice;
+import std::data::list::list;
+
+namespace C::Source::Syntax::Stmt {
+    fn arms(env: Types, x: Raw) → Parser<Text, Command> {
+        let yes <- symbol(b"?").then(expression(env));
+        let no <- symbol(b":").then(expression(env));
+        Parser::pure(Command::choose(x, Command::ret(yes), Command::ret(no)))
+    }
+
+    theorem plain(env: Types, x: Raw, more: List<Text>):
+        arms(env, x).or(Parser::pure(Command::ret(x))).before(symbol(b";")).Reads([b";"], Command::ret(x), more)
+    {
+        have skip: arms(env, x).Refuses([b";", ..more]) :=
+            Parser::bind_refuses(Parser::bind_refuses(Precedence::different(Refl())));
+        Parser::before_reads(u := [], v := [b";"], Parser::or_second(skip, Parser::pure_reads), Parser::exact_reads)
+    }
+
+    theorem ret(
+        { env: Types }, { xs: List<Text> }, { x: Raw },
+        p: Precedence::Complete(env, xs, x),
+    ): Stmt(env, [b"return", ..xs ++ [b";"]], Command::ret(x), false) {
+        Stmt::mk(λ _ _ more _ =>
+            Select::ret(xs := xs ++ [b";"], x := Command::ret(x), Parser::bind_reads(u := [b"return", ..xs], v := [b";"], a := x,
+                Parser::then_reads(u := [b"return"], v := xs, Parser::exact_reads, p.prefix([b";", ..more], Refl())),
+                plain(env, x, more))))
+    }
+
+    theorem conditional(
+        { env: Types }, { xs, ys, zs: List<Text> }, { x, y, z: Raw },
+        test: Precedence::Complete(env, xs, x),
+        yes: Precedence::Complete(env, ys, y),
+        no: Precedence::Complete(env, zs, z),
+    ): Stmt(env, [b"return", ..xs ++ ([b"?", ..ys ++ [b":", ..zs]] ++ [b";"])],
+        Command::choose(x, Command::ret(y), Command::ret(z)), false)
+    {
+        Stmt::mk(λ _ _ more _ => {
+            have tail := no.prefix([b";", ..more], Refl());
+            Select::ret(Parser::bind_reads(u := [b"return", ..xs], v := [b"?", ..ys ++ [b":", ..zs]] ++ [b";"], a := x,
+                Parser::then_reads(u := [b"return"], v := xs, Parser::exact_reads, test.prefix(_, Refl())),
+                Parser::before_reads(u := [b"?", ..ys ++ [b":", ..zs]], v := [b";"],
+                    Parser::or_first(Parser::bind_reads(u := [b"?", ..ys], v := [b":", ..zs], a := y,
+                        Parser::then_reads(u := [b"?"], v := ys, Parser::exact_reads, yes.prefix(_, Refl())),
+                        Parser::last_reads(a := z, Parser::then_reads(u := [b":"], v := zs, Parser::exact_reads, tail)))),
+                    Parser::exact_reads)))
+        })
+    }
+}

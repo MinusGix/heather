@@ -1,0 +1,41 @@
+// Certificates name the actual command parser. A pending if at
+// the end of the first arm would bind the proposed else itself.
+export import examples::c::syntax::control;
+export import examples::c::syntax::returns;
+export import examples::c::syntax::block;
+import std::core::result;
+import std::core::option;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+
+theorem c_statement(
+    { env: C::Source::Types }, { xs: List<C::Source::Text> }, { x: C::Source::Command }, { pending: Bool },
+    st: C::Source::Syntax::Stmt(env, xs, x, pending),
+): C::Source::command(env).whole(xs) = Ok(x) {
+    Parser::whole_reads(st.prefix([], C::Source::Syntax::weaker(Refl(), pending)))
+}
+
+theorem c_else(
+    { env: C::Source::Types }, { guard, xs, tail: List<C::Source::Text> }, { x: C::Source::Raw },
+    { y, z: C::Source::Command }, { inner, pending: Bool },
+    cond: C::Source::Precedence::Complete(env, guard, x),
+    yes: C::Source::Syntax::Stmt(env, xs, y, inner),
+    no: C::Source::Syntax::Stmt(env, tail, z, pending),
+    closed: OrSay((inner = false), "an inner if would consume this else") := by compute,
+): C::Source::Syntax::Stmt(env, C::Source::Syntax::header(b"if", guard) ++ (xs ++ [b"else", ..tail]),
+    C::Source::Command::choose(x, y, z), pending)
+{
+    have h: inner = false := closed;
+    rw(h) in yes;
+    C::Source::Syntax::Stmt::choose(cond, yes, no)
+}
+
+theorem c_item(
+    { env: C::Source::Types }, { t: C::Source::Text }, { xs: List<C::Source::Text> }, { x: C::Source::Command },
+    { pending: Bool },
+    st: C::Source::Syntax::Stmt(env, [t, ..xs], x, pending),
+    ordinary: OrSay(C::Source::width(env, t) = None, "a declaration takes precedence here") := by compute,
+): C::Source::Syntax::Item(env, [t, ..xs], x) {
+    st.item(ordinary)
+}

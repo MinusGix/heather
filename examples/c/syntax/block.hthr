@@ -1,0 +1,67 @@
+// Check a nonempty block, consuming exactly one pair of braces.
+// Its declarations and statements share a left fold. No synthetic
+// empty statement is added at the end.
+export import self::context;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::mem;
+import std::tactic::ground;
+
+namespace C::Source::Syntax {
+    struct Tail(env: Types, words: List<Text>, commands: List<Command>) {
+        head: (more: List<Text>) → leaves(true, (words ++ [b"}", ..more]).get(0)),
+        read: (n: ℕ) → words.len() < n → (p: Parser<Text, Command>) → Context(env, n, p)
+            → (more: List<Text>) → item(env, p).many().Reads(words, commands, [b"}", ..more]),
+    }
+
+    theorem Tail::end({ env: Types }, no: width(env, b"}") = None): Tail(env, [], []) {
+        Tail::mk(λ _ => Refl(), λ _ _ _ ctx more =>
+            Parser::many_none(Parser::or_refuses(Parser::bind_refuses(Precedence::no_type(no)), ctx.closes(more))))
+    }
+
+    theorem Item::prepend(
+        { env: Types }, { t: Text }, { xs, ys: List<Text> }, { x: Command }, { rest: List<Command> },
+        first: Item(env, [t, ..xs], x),
+        tail: Tail(env, ys, rest),
+        start: leaves(true, Some(t)),
+    ): Tail(env, [t, ..xs] ++ ys, [x, ..rest]) {
+        Tail::mk(λ _ => start, λ n room p ctx more => {
+            rw(len_append) in room;
+            Parser::many_one(x := t, u := xs, v := ys,
+                first.read(n, by omega, p, ctx, _, tail.head(more)), tail.read(n, by omega, p, ctx, more))
+        })
+    }
+
+    struct Block(env: Types, words: List<Text>, body: Command) {
+        read: (n: ℕ) → words.len() <= n → (p: Parser<Text, Command>) → Context(env, n, p)
+            → (more: List<Text>) → compound(env, p).Reads(words, Command::block(body), more),
+    }
+
+    theorem Item::block(
+        { env: Types }, { xs, ys: List<Text> }, { x: Command }, { rest: List<Command> },
+        first: Item(env, xs, x),
+        tail: Tail(env, ys, rest),
+    ): Block(env, [b"{", ..xs ++ (ys ++ [b"}"])], rest.foldl(Command::seq, x)) {
+        Block::mk(λ n room p ctx more => {
+            rw(List::len, len_append, len_append) in room;
+            have a: item(env, p).Reads(xs, x, (ys ++ [b"}"]) ++ more) := {
+                rw(append_assoc);
+                first.read(n, by omega, p, ctx, _, tail.head(more))
+            };
+            have b := tail.read(n, by omega, p, ctx, more);
+            Parser::bind_reads(u := [b"{", ..xs], v := ys ++ [b"}"], a := x,
+                Parser::then_reads(u := [b"{"], v := xs, Parser::exact_reads, a),
+                Parser::last_reads(a := rest, Parser::before_reads(u := ys, v := [b"}"], b, Parser::exact_reads)))
+        })
+    }
+
+    namespace Block({ env: Types }, { xs: List<Text> }, { body: Command }, p: Block(env, xs, body)) {
+        theorem statement: Stmt(env, xs, Command::block(body), false) {
+            Stmt::mk(λ n room more _ => Select::block(p.read(n, room, _, Context::nested(env, n), more)))
+        }
+
+        theorem outer(more: List<Text>): compound(env, command(env)).Reads(xs, Command::block(body), more) {
+            p.read(xs.len(), le_refl(_), _, Context::full(env, _), more)
+        }
+    }
+}

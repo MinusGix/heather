@@ -1,0 +1,76 @@
+// A statement with an unmatched if cannot finish before an else.
+// Loops propagate the condition from their body. A compound
+// statement will remove it by reading its closing brace.
+export import self::choice;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::mem;
+import std::tactic::ground;
+
+namespace C::Source::Syntax {
+    fn header(keyword: Text, xs: List<Text>) → List<Text> { [keyword, b"(", ..xs ++ [b")"]] }
+
+    theorem test(
+        { env: Types }, { xs: List<Text> }, { x: Raw },
+        p: Precedence::Complete(env, xs, x),
+        keyword: Text, more: List<Text>,
+    ): symbol(keyword).then(grouped(expression(env))).Reads(header(keyword, xs), x, more) {
+        Parser::then_reads(u := [keyword], v := [b"(", ..xs ++ [b")"]], Parser::exact_reads,
+            Precedence::group(p.prefix([b")", ..more], Refl())))
+    }
+
+    theorem no_else({ more: List<Text> }, end: leaves(true, more.get(0))): symbol(b"else").Refuses(more) {
+        Parser::exact_refuses(match more {
+            [] => λ h => impossible_ft(h),
+            [t, .._] => λ h => { rw(same_lists(t, b"else").left(h)) in end; impossible_ft(end) },
+        })
+    }
+
+    namespace Stmt({ env: Types }, { guard: List<Text> }, { x: Raw }, { xs: List<Text> }, { y: Command },
+        { pending: Bool }) {
+        theorem loop(
+            cond: Precedence::Complete(env, guard, x), body: Stmt(env, xs, y, pending),
+        ): Stmt(env, header(b"while", guard) ++ xs, Command::loop(x, y), pending) {
+            Stmt::mk(λ n room more end => {
+                rw(len_append, header, List::len) in room;
+                have action := body.nested(n, by omega, more, end);
+                Select::loop(Parser::bind_reads(u := header(b"while", guard), v := xs, a := x,
+                    test(cond, _, _), Parser::last_reads(a := y, action)))
+            })
+        }
+
+        theorem when(
+            cond: Precedence::Complete(env, guard, x), yes: Stmt(env, xs, y, pending),
+        ): Stmt(env, header(b"if", guard) ++ xs, Command::when(x, y), true) {
+            Stmt::mk(λ n room more end => {
+                rw(len_append, header, List::len) in room;
+                have first := yes.nested(n, by omega, more, weaker(end, pending));
+                Select::decision(Parser::bind_reads(u := header(b"if", guard), v := xs, a := x,
+                    test(cond, _, _), {
+                        rw(-append_nil(xs));
+                        Parser::bind_reads(u := xs, v := [], a := y, first,
+                            Parser::last_reads(a := None,
+                                Parser::or_second(Parser::bind_refuses(Parser::bind_refuses(no_else(end))),
+                                    Parser::pure_reads)))
+                    }))
+            })
+        }
+
+        theorem choose(
+            { tail: List<Text> }, { z: Command },
+            cond: Precedence::Complete(env, guard, x), yes: Stmt(env, xs, y, false),
+            no: Stmt(env, tail, z, pending),
+        ): Stmt(env, header(b"if", guard) ++ (xs ++ [b"else", ..tail]), Command::choose(x, y, z), pending) {
+            Stmt::mk(λ n room more end => {
+                rw(len_append, len_append, List::len, header, List::len) in room;
+                have first := yes.nested(n, by omega, [b"else", ..tail ++ more], Refl());
+                have second := no.nested(n, by omega, more, end);
+                Select::decision(Parser::bind_reads(u := header(b"if", guard), v := xs ++ [b"else", ..tail], a := x,
+                    test(cond, _, _),
+                    Parser::bind_reads(u := xs, v := [b"else", ..tail], a := y, first,
+                        Parser::last_reads(a := Some(z), Parser::or_first(Parser::last_reads(a := z,
+                            Parser::then_reads(u := [b"else"], v := tail, Parser::exact_reads, second)))))))
+            })
+        }
+    }
+}

@@ -1,0 +1,49 @@
+// Statements are recursive like expressions. Here the relevant
+// lookahead is 'else'. A pending if at the right edge must consume
+// it. A block or an ordinary statement can stop in front of it.
+export import examples::c::expr::cast;
+export import examples::c::source::grammar;
+import std::core::option;
+import std::data::list::list;
+import std::num::nat;
+
+namespace C::Source::Syntax {
+    fn layer(env: Types, sub: Parser<Text, Command>) → Parser<Text, Command> {
+        compound(env, sub).or(returning(env)).or(branch(env, sub)).or(while_loop(env, sub)).or(for_loop(env, sub))
+            .or(update(env).before(symbol(b";")))
+    }
+
+    fn inside(env: Types, depth: ℕ) → Parser<Text, Command> { Parser::nested(layer(env), depth) }
+
+    fn leaves(pending: Bool, next: Option<Text>) → Bool {
+        if pending { Precedence::avoids([b"else"], next) } else { true }
+    }
+
+    theorem weaker({ t: Option<Text> }, end: leaves(true, t), pending: Bool): leaves(pending, t) {
+        match pending {
+            false => Refl(),
+            true => end,
+        }
+    }
+
+    struct Stmt(env: Types, words: List<Text>, value: Command, pending: Bool) {
+        read: (n: ℕ) → words.len() <= n → (more: List<Text>) → leaves(pending, more.get(0))
+            → layer(env, inside(env, n)).Reads(words, value, more),
+    }
+
+    namespace Stmt({ env: Types }, { words: List<Text> }, { value: Command }, { pending: Bool },
+        st: Stmt(env, words, value, pending)) {
+        theorem nested(
+            n: ℕ,
+            room: words.len() < n,
+            more: List<Text>,
+            end: leaves(pending, more.get(0)),
+        ): inside(env, n).Reads(words, value, more) {
+            Parser::nested_reads(body := layer(env), n, room, λ k fit => st.read(k, fit, more, end))
+        }
+
+        theorem prefix(more: List<Text>, end: leaves(pending, more.get(0))): command(env).Reads(words, value, more) {
+            Parser::recursive_reads(body := layer(env), λ n room => st.read(n, room, more, end))
+        }
+    }
+}

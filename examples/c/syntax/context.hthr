@@ -1,0 +1,50 @@
+// A block uses the same grammar at the top of a function and
+// inside another statement. Both parsers admit every shorter
+// statement and reject a closing brace without consuming it.
+export import self::choice;
+import std::core::option;
+import std::data::list::list;
+import std::num::nat;
+
+namespace C::Source::Syntax {
+    struct Context(env: Types, n: ℕ, p: Parser<Text, Command>) {
+        accepts: (xs: List<Text>) → (x: Command) → (pending: Bool)
+            → Stmt(env, xs, x, pending)
+                → xs.len() < n
+                → (more: List<Text>) → leaves(pending, more.get(0)) → p.Reads(xs, x, more),
+        closes: (more: List<Text>) → p.Refuses([b"}", ..more]),
+    }
+
+    theorem close_nested(env: Types, n: ℕ, more: List<Text>): inside(env, n).Refuses([b"}", ..more]) {
+        match n {
+            0 => λ _ _ _ => ⟨_, Refl(), Refl()⟩,
+            k + 1 => Select::closing,
+        }
+    }
+
+    theorem Context::nested(env: Types, n: ℕ): Context(env, n, inside(env, n)) {
+        Context::mk(λ _ _ _ st enough more end => st.nested(n, enough, more, end), close_nested(env, n))
+    }
+
+    theorem Context::full(env: Types, n: ℕ): Context(env, n, command(env)) {
+        Context::mk(λ _ _ _ st _ more end => st.prefix(more, end),
+            λ more text begin here => close_nested(env, begin.rest.len() + 1, more, text, begin, here))
+    }
+
+    fn item(env: Types, sub: Parser<Text, Command>) → Parser<Text, Command> { declaration(env).or(sub) }
+
+    struct Item(env: Types, words: List<Text>, c: Command) {
+        read: (n: ℕ) → words.len() < n → (p: Parser<Text, Command>) → Context(env, n, p)
+            → (more: List<Text>) → leaves(true, more.get(0)) → item(env, p).Reads(words, c, more),
+    }
+
+    theorem Stmt::item(
+        { env: Types }, { t: Text }, { xs: List<Text> }, { x: Command }, { pending: Bool },
+        st: Stmt(env, [t, ..xs], x, pending),
+        no: width(env, t) = None,
+    ): Item(env, [t, ..xs], x) {
+        Item::mk(λ n enough p context more end =>
+            Parser::or_second(Parser::bind_refuses(Precedence::no_type(no)),
+                context.accepts(_, _, _, st, enough, more, weaker(end, pending))))
+    }
+}
