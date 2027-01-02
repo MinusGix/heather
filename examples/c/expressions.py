@@ -10,14 +10,14 @@ import subprocess
 from k1 import ROOT, check, require
 from lift_libuv import digest, save
 from rapid import slice_proof
-from read import sha256, source_text
+from read import numeral, sha256, source_text
 from spelling import propose, quote
 
 LEVELS = (b"* /", b"+ -", b">> <<", b"< > <= >=", b"== !=", b"^", b"|", b"&&", b"||")
 OPS = {op: level for level, group in enumerate(LEVELS) for op in group.split()}
 STANDARD = {b"uint8_t": 8, b"uint16_t": 16, b"uint32_t": 32, b"uint64_t": 64, b"size_t": 64, b"z_size_t": 64}
 BUILTIN = b"__builtin_popcountll"
-IMPORTS = """import examples::c::tactic::expression;
+IMPORTS = """import examples::c::tactic::hex;
 import examples::c::tactic::tokens;
 import std::core::result;
 import std::core::option;
@@ -132,7 +132,10 @@ class Reader:
             require(n < 2**63, "decimal integer outside the reader's range")
             width = 32 if n < 2**31 else 64
         signed = str(n < 1 << (width - 1)).lower()
-        tree = f"Raw::number({width}, {signed}, {n})"
+        tree = f"Raw::number({width}, {signed}, {numeral(n)})"
+        if n >= 256 and t[:2] in (b"0x", b"0X"):
+            zeros = [0] * (len(t[2:]) - len(t[2:].lstrip(b"0")))
+            return tree, f"by c_hex({zeros}, {(n.bit_length() - 1) % 4})"
         return tree, f"by c_literal({quote(t)}, {tree})"
 
     def atom(self):

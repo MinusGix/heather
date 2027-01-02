@@ -38,8 +38,14 @@ CONTRACTS = {
 ORDERS = ("minimum", "maximum")
 
 
+@dataclass(frozen=True)
+class Fold:
+    seed: str
+    step: str
+
+
 def proof_mode(key):
-    return "function" if key in ORDERS else CONTRACTS[key].mode
+    return "function" if key in ORDERS or isinstance(key, Fold) else CONTRACTS[key].mode
 
 
 def environment(types):

@@ -9,7 +9,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from check import check_headers, drivers, source
+from check import NAMES, check_headers, drivers, source
 from field_checks import refuses
 from k1 import HERE, ROOT, require
 from read import sha256
@@ -17,7 +17,9 @@ from read import sha256
 
 def loaded(dest, unit, name, claim, *flags):
     args = [sys.executable, HERE / "read.py", unit, name, "--load", dest, "--both", *flags]
-    if claim:
+    if claim == "fold":
+        args.remove("--both")  # The --fold command requests both checkers itself.
+    elif claim:
         args.extend(["--prove-as", claim])
     gcc = "--gcc-info" in flags
     env = {**os.environ, "CLANG": "no-clang-on-this-path"} if gcc else os.environ
@@ -73,10 +75,15 @@ Count select_count(Count x, Count y) { return BEFORE(x,y) ? x : y; }
         width = 64 if target == "linux" else 32
         require("gcc_info" in info and "clang_version" not in info, info)
         require(f"::subject, {width}," in info["contract"]["statement"], info)
-        search = source("find_byte")
-        flags = database(tmp / f"search-build{i}", cc, search)
-        loaded(tmp / f"search{i}", search, "find_byte", "find_byte", *flags)
-    loaded(tmp / "lookup", source("find_byte"), "find_byte", "find_byte")
+        for name in NAMES:
+            program = source(name)
+            flags = database(tmp / f"{name}-build{i}", cc, program)
+            loaded(tmp / f"{name}-gcc{i}", program, name, name, *flags)
+    for name in NAMES:
+        for target in ("linux", "windows"):
+            loaded(tmp / f"{name}-{target}", source(name), name, name, "--target", target)
+    from fold_checks import exercise as folds
+    folds(tmp, cross)
     client = tmp / "client.c"
     client.write_text("""typedef unsigned element;
 static inline element load_at(const element *p, unsigned i) { return p[i]; }

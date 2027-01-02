@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 from clang_index import Index
 from compile_commands import Compilation, DIALECTS, Unsupported, profile
-from contracts import CONTRACTS, ORDERS, environment, proof_mode, types_for, verification
+from contracts import CONTRACTS, ORDERS, Fold, environment, proof_mode, types_for, verification
 from obstacles import Attempts, Obstacle, explain, refuse
 from shapes import features
 from typedefs import Declarations
@@ -109,10 +109,20 @@ def arguments(items):
     return Call("", (*items, "()")) if items else Call("", ())
 
 
-def literal(w, n):
+def numeral(n):
+    """A large value stays in digits when checking a source certificate."""
+    if n < 256:
+        return str(n)
+    return f"Numeral::value(16, {[int(d, 16) for d in format(n, 'x')]})"
+
+
+def literal(w, n, *, digits=False):
     # A cast of -1 is a common limit. Keep its value at the width of the
     # destination, so a graph comparison never expands 2^64 - 1 as a numeral.
-    value = "BitVec::all_ones" if n == (1 << w) - 1 else n
+    if digits and n >= 256:
+        value = Call("BitVec::of_nat", (numeral(n),))
+    else:
+        value = "BitVec::all_ones" if n == (1 << w) - 1 else n
     return Word(w, Call("Expr::literal", (w, value)))
 
 
@@ -130,8 +140,9 @@ def binary(node, w, op, a, b, signed=False):
 class Reader:
     """Index the declarations, ABI and Clang type choices once per translation unit."""
 
-    def __init__(self, tree, target, *, type_source=None):
+    def __init__(self, tree, target, *, type_source=None, digits=False):
         self.target = target
+        self.digits = digits
         long = 64 if target == "linux" else 32
         self.widths = {"unsigned char": 8, "unsigned short": 16, "unsigned int": 32,
                        "unsigned long": long, "unsigned long long": 64}
@@ -311,7 +322,7 @@ class Body:
             w = self.unit.signed[ty] if ty in self.unit.signed else self.unit.width(node)
             if not 0 <= n < 1 << (w - (ty in self.unit.signed)):
                 refuse(node, "literal outside the nonnegative range")
-            return literal(w, n)
+            return literal(w, n, digits=self.unit.digits)
         if kind in ("ImplicitCastExpr", "CStyleCastExpr"):
             child, = children(node, 1)
             cast = node["castKind"]
@@ -880,7 +891,7 @@ def load(tree, target, name, expanded, mode, contract=None, *, scalar_policy=Non
         if mode and mode != required:
             raise Unsupported(f"the {contract} proof needs the {required} reader")
         mode = required
-    reader = Reader(tree, target, type_source=expanded)
+    reader = Reader(tree, target, type_source=expanded, digits=(both or contract in ORDERS) and mode in (None, "function"))
     if mode in ("procedure", "driver"):
         return reader.memory(name, expanded, mode, contract)
     detail = {"mode": "function"}
@@ -967,6 +978,10 @@ def save_checked(directory, graph, expanded, receipt, *, both=False):
     if "contract" in receipt:
         claim = receipt["contract"]
         print(f"Proved {claim['statement']}. See {claim['rule']} for the call assumptions.")
+        if "step" in claim:
+            print(f"Starting at {claim['seed']}, update acc to {claim['step']} in {claim['accumulator_bits']} bits.")
+        if "arena_only" in claim:
+            print(f"Only the arena also checked agreement with the benchmark in {claim['arena_only']}.")
     else:
         print("This checks the import. Behavior still needs a proof.")
 
@@ -980,7 +995,10 @@ def main():
                      help="check one import and arena replay, save the inputs and evidence in a new directory")
     cli.add_argument("--both", action="store_true",
                      help="with --load, also require both kernels to replay the import and any contract")
-    cli.add_argument("--prove-as", choices=[*CONTRACTS, *ORDERS, "defined"],
+    claims = cli.add_mutually_exclusive_group()
+    claims.add_argument("--fold", nargs=2, metavar=("SEED", "STEP"),
+                        help="with --load, prove a left fold over an array in both kernels, e.g. --fold 0 'acc + x'")
+    claims.add_argument("--prove-as", choices=[*CONTRACTS, *ORDERS, "defined"],
                      help="with --load, require a proof of this source contract on the imported definition")
     cli.add_argument("--target", choices=TARGETS, help="default: linux")
     cli.add_argument("--std", choices=DIALECTS, help="default: c17")
@@ -1006,6 +1024,11 @@ def main():
     cli.add_argument("-I", dest="includes", action="append", default=[])
     cli.add_argument("-D", dest="defines", action="append", default=[])
     args = cli.parse_args()
+    if args.fold:
+        if not args.load:
+            cli.error("--fold requires --load DIR")
+        args.prove_as = Fold(*args.fold)
+        args.both = True
     if args.list == bool(args.function):
         cli.error("select one function or use --list")
     if (args.source_proof or args.procedure or args.driver) and args.list:

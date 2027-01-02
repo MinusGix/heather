@@ -38,6 +38,7 @@ class Definition:
     storage: str
     routine: str
     slots: str
+    arguments: tuple[tuple[str, int], ...]
 
     def certificate(self, text):
         return (f"Syntax::Parsed(types, {self.link}, {text}, {self.width}, {quote(self.name)}, "
@@ -74,10 +75,10 @@ class Function(Statements):
         self.expect(b"(")
         if self.accept(b"void"):
             self.expect(b")")
-            return "[]", "Syntax::Parameters::void"
+            return "[]", "Syntax::Parameters::void", ()
         if self.accept(b")"):
-            return "[]", "Syntax::Parameters::empty(Refl())"
-        items = []
+            return "[]", "Syntax::Parameters::empty(Refl())", ()
+        items, arguments = [], []
         while True:
             ptr = self.accept(b"const")
             width, ty = self.word_type()
@@ -85,13 +86,14 @@ class Function(Statements):
                 self.expect(b"*")
             t, name = self.name()
             kind, proof = ("array", "Syntax::Argument::array") if ptr else ("word", "c_value_param")
+            arguments.append((kind, width))
             items.append(Node(f"({quote(t)}, Param::{kind}({width}))", f"{proof}({ty}, {name})"))
             if not self.accept(b","):
                 break
         self.expect(b")")
         first, tail = separated(items)
         values = "[" + ", ".join(x.tree for x in items) + "]"
-        return values, f"c_parameters(Syntax::Argument::first({first}, {tail}))"
+        return values, f"c_parameters(Syntax::Argument::first({first}, {tail}))", tuple(arguments)
 
     def definition(self):
         link, storage = self.storage()
@@ -103,14 +105,14 @@ class Function(Statements):
             vis, attr = f"Some({quote(mode)})", f"Syntax::Attribute::present(Syntax::Mode::{MODES[mode]})"
         else:
             vis, attr = "None", f"c_unmarked({name})"
-        params, ps = self.parameters()
+        params, ps, arguments = self.parameters()
         block = self.block()
         self.end()
         body = f"Command::block({block.tree})"
         goal = f"Syntax::Routine(types, {self.span(start)}, {width}, {quote(word)}, {params}, {vis}, {body})"
         proof = self.fact("routine", goal, f"Syntax::Routine::check({ty}, {name}, {attr}, {ps}, {block.proof})")
         slots = "[" + ", ".join(f"({quote(t)}, {w})" for t, w in self.slots) + "]"
-        return Definition(link, width, word, params, vis, body, storage, proof, slots)
+        return Definition(link, width, word, params, vis, body, storage, proof, slots, arguments)
 
 
 def component(r, d, label, text, env, *, expanded="", tail=""):

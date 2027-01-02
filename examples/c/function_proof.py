@@ -3,7 +3,7 @@
 import re
 
 from compile_commands import Unsupported
-from contracts import ORDERS, verification
+from contracts import Fold, ORDERS, verification
 from definitions import EXTREMUM, IMPORTS, PREFIX, TYPING, Function, component, typed_body
 from expressions import STANDARD, names
 from read import source_match, source_text
@@ -139,6 +139,11 @@ def module(detail, expanded, target, contract, bodies=None):
         detail["contract"] = {"name": order, "statement": statement,
                               "rule": "examples/c/select/extremum.hthr", "theorem": f"{space}::verified"}
         code += section(space, [f"    theorem verified: {statement} {{ {label}::correct }}"])
+    elif isinstance(contract, Fold) or contract == "fnv1a":
+        from fold_proof import verification as fold_verification
+        use, results = fold_verification(contract, detail, d)
+        includes += use + "\n"
+        code += section(space, results)
     elif contract:
         use, results = verification(contract, target, detail, data, parsed=True)
         includes += use + "\n"

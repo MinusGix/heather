@@ -1,0 +1,76 @@
+// A scalar accumulation over xs[0..n). The proof is about the instructions
+// recovered from the definition. The caller chooses a seed and a mathematical
+// function of the accumulator and next element.
+export import self::result;
+export import examples::c::tactic::fetch;
+import examples::c::reduce;
+import std::data::list::list;
+import std::core::result;
+
+namespace C::Contract {
+    fn Folds::signature(w, r: ℕ) → Signature {
+        Signature::mk([Param::array(w), Param::word(64)], [r, 64], r, [])
+    }
+
+    fn Folds(q: Input, w, r: ℕ, seed: BitVec(r), step: BitVec(r) → BitVec(w) → BitVec(r)) → Sort {
+        (xs: List<BitVec(w)>) → (n: u64) → n.to_nat() = xs.len()
+            → q.Only(Folds::signature(w, r), (), (xs, n, ()), xs.foldl(step, seed))
+    }
+
+    namespace Folds {
+        theorem each<A, B>(xs: List<A>, init: B, step: B → A → B):
+            Loop::each(λ x a => step(a, x)).run((xs, init)) = xs.foldl(step, init)
+        {
+            Loop::each_rule(Loop::each(λ x a => step(a, x)), Refl(),
+                λ rest a => rest.foldl(step, a) = xs.foldl(step, init),
+                λ _ _ _ same => same, xs, init, Refl())
+        }
+
+        fn locals({ r: ℕ }, i: u64, t: BitVec(r)) → HList(Local, [r, 64]) {
+            (Some(t), Some(i), ())
+        }
+
+        fn Update(
+            { w, r: ℕ },
+            code: List<Instruction(signature(w, r))>,
+            step: BitVec(r) → BitVec(w) → BitVec(r),
+            xs: List<BitVec(w)>,
+            n, i: u64,
+            t: BitVec(r),
+            x: BitVec(w),
+        ) → Sort {
+            Function::mk(signature(w, r), code).Step((xs, n, ()),
+                State::running(3, locals(i, t)), State::running(4, locals(i, step(t, x))))
+        }
+
+        theorem from_steps(
+            q: Input, w, r: ℕ, seed: BitVec(r), step: BitVec(r) → BitVec(w) → BitVec(r),
+            code: List<Instruction(signature(w, r))>,
+            got: q.Reads(Function::mk(signature(w, r), code)),
+            update: ∀ xs: List<BitVec(w)>, ∀ n, i: u64, ∀ t: BitVec(r), ∀ x: BitVec(w),
+            Tactic::Query::Found(xs.get(i.to_nat()), x) → Update(code, step, xs, n, i, t, x),
+            start: ∀ xs: List<BitVec(w)>, ∀ n: u64,
+            Function::mk(signature(w, r), code).run((xs, n, ()), 2) = State::running(2, locals(0, seed)),
+            guard: ∀ xs: List<BitVec(w)>, ∀ n, i: u64, ∀ t: BitVec(r),
+            Function::mk(signature(w, r), code).Step((xs, n, ()),
+                State::running(2, locals(i, t)), State::running(if i.unsigned_lt_bit(n) { 3 } else { 5 }, locals(i, t))),
+            advance: ∀ xs: List<BitVec(w)>, ∀ n, i: u64, ∀ t: BitVec(r),
+            Function::mk(signature(w, r), code).Step((xs, n, ()),
+                State::running(4, locals(i, t)), State::running(2, locals(i + 1, t))),
+            finish: ∀ xs: List<BitVec(w)>, ∀ n: u64, ∀ t: BitVec(r),
+            Function::mk(signature(w, r), code).Step((xs, n, ()),
+                State::running(5, locals(n, t)), State::stopped(Ok(t))),
+        ): Folds(q, w, r, seed, step) {
+            λ xs n count => {
+                let f := Function::mk(signature(w, r), code);
+                let l := Loop::each(λ x a => step(a, x));
+                have done: f.Ends((xs, n, ()), Ok(l.run((xs, seed)))) :=
+                    reduce(f, (xs, n, ()), λ i t => locals(i, t), xs, n, count, seed, l, Refl(),
+                        start(xs, n), guard(xs, n), advance(xs, n), finish(xs, n),
+                        λ i x t h => update(xs, n, i, t, x, Tactic::Query::Found::mk(h)));
+                rw(each(xs, seed, step)) in done;
+                q.leaf(f, got, (), (xs, n, ()), xs.foldl(step, seed), done)
+            }
+        }
+    }
+}

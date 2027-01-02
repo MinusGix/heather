@@ -314,15 +314,66 @@ For an edit that changes the comparison, see
 Try `python3 examples/c/loader_checks.py --mingw` with Clang, GCC and
 MinGW GCC installed. Omit `--mingw` to skip the cross GCC. The same
 macro and two typedefs yield a 64-bit minimum on Linux and a 32-bit
-minimum on Windows. The test deliberately disables Clang on both GCC
-paths. It also tries to change the nominal type while keeping its width
-on Linux, and to pass a reversed selection as a minimum.
+minimum on Windows. The same four configurations check the first matching
+byte, a sorted partition point, two sums, a dot product, population count,
+FNV-1a and a [user-supplied recurrence](#prove-a-fold-over-an-array). The test deliberately
+disables Clang on both GCC paths. It also tries to change the nominal type
+while keeping its width on Linux, and to pass a reversed selection as a
+minimum.
+
+In [binary search](binary.hthr) the proof that `xs[m]` is in range
+depends on the two changing bounds. The elaborator now shares this
+proof across uses of the loop step. With the original C and Heather
+programs, `agrees` took 16,407,426 reference steps and `divides`
+17,948,331 in a local replay. Previously both exceeded the 40 million
+step budget. Agreement requires a valid prefix. The partition theorem
+also assumes that prefix is sorted.
 
 The compiler commands, the choice of intervals in `expanded.i`,
 the target model and the correspondence between those intervals and
 the build are external inputs. The proofs start at the quoted bytes.
 They concern the accepted fragment and its execution model. They do
 not validate the preprocessor or the generated machine code.
+
+## Prove a fold over an array
+
+For [`score.c`](syntax/score.c), say how each byte should affect the running
+score. You can change the names of the C variables. In the claim `acc` always
+means the previous score and `x` means the next element.
+
+```sh
+python3 examples/c/read.py examples/c/syntax/score.c score \
+  --load target/read-score --fold 7 'acc * 33 + x'
+python3 examples/c/read.py bench/programs/sum/sum.c sum \
+  --load target/read-sum --fold 0 'acc + x'
+python3 examples/c/read.py bench/programs/fnv1a/fnv1a.c fnv1a \
+  --load target/read-mix --fold 0xcbf29ce484222325 '(acc ^ x) * 0x100000001b3'
+```
+
+`--fold` requests both kernels automatically. For every list `xs` whose length
+equals the 64-bit count, [`Contract::Folds`](contract/folding.hthr) proves the
+only result of the selected C function is `xs.foldl(combine, initial)`.
+That includes zero iterations. The first example uses 32-bit arithmetic,
+the other two use 64 bits. Each `x` is zero-extended to the return width.
+Constants must fit that width. Parentheses and binary `* + - ^ |` use C
+precedence. The claim language has no implicit signed arithmetic, casts or
+calls. The C expression still undergoes the reader's promotions and conversions.
+
+The proof checks two initializations, the unsigned `i < n` guard, one
+[accumulator update](tactic/README.md#prove-an-accumulator-update), the
+increment by one and the final return. A [common loop proof](reduce.hthr)
+accounts for every read and for the index fitting even on the last increment.
+Try `--fold 7 '(acc + x) * 33'` in a fresh directory. The proposed
+calculation fails at the update. [Other controls](fold_checks.py) change
+the seed, guard, stride and return. A different loop shape or even a
+mathematically equivalent formula can require a separate proof.
+
+For `--both --prove-as fnv1a` the selected result in both kernels is the
+same byte recurrence as above. There is also a separate theorem relating it
+to the existing [Heather implementation](../../bench/programs/fnv1a/fnv1a.hthr).
+That theorem uses the benchmark's large natural literals and is checked in
+the full arena replay only. The receipt identifies it as `arena_only`.
+The two-kernel recurrence uses [symbolic digits](expr/hex.hthr) throughout.
 
 ## Reuse a proof on the definition you just loaded
 
