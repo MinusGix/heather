@@ -1,0 +1,72 @@
+// A row can contain an unreduced value. A displayed result cannot.
+// Bounds on the digits give a canonical representative at this width.
+export import self::word;
+import std::word;
+import std::data::list::list;
+import std::core::condition;
+import std::core::bool;
+import std::data::list::mem;
+
+namespace C::Digits {
+    fn valid(ds: List<ℕ>) → Bool { ds.all(λ d => Nat::le_bool(Succ(d), 16)) }
+
+    theorem upper(ds: List<ℕ>, ok: valid(ds)): value(ds) < 2 ^ (ds.len() * 4) {
+        match ds {
+            [] => lt_succ_self(0),
+            [d, ..tail] with (ih) => {
+                have ⟨a, b⟩ := Bool::and_true_split(ok);
+                have lo: d < 16 := le_of_leb(a);
+                have hi := ih(b);
+                have e: [d, ..tail].len() * 4 = tail.len() * 4 + 4 := { rw(List::len); by omega };
+                have four: 2 ^ 4 = 16 := Refl();
+                rw(value, e, pow_add(2, tail.len() * 4, 4), four);
+                by omega
+            },
+        }
+    }
+
+    theorem read(n: ℕ, ds: List<ℕ>, width: ds.len() * 4 = n, ok: valid(ds)): word(n, ds).to_nat() = value(ds) {
+        BitVec::to_nat_of_nat(n, value(ds), { rw(-width); upper(ds, ok) })
+    }
+
+    theorem split(a, b, x, y: ℕ, lo: a < 16, hi: b < 16, e: a + 16 * x = b + 16 * y): a = b ∧ x = y {
+        ⟨by omega, by omega⟩
+    }
+
+    theorem injective(
+        xs, ys: List<ℕ>,
+        size: xs.len() = ys.len(),
+        lhs: valid(xs), rhs: valid(ys),
+        e: value(xs) = value(ys),
+    ): xs = ys {
+        match xs generalizing (ys) {
+            [] => match ys {
+                [] => Refl(),
+                [_, ..right] => false_elim(succ_ne_zero(right.len(), size.symm)),
+            },
+            [a, ..left] with (ih) => match ys {
+                [] => false_elim(succ_ne_zero(left.len(), size)),
+                [b, ..right] => {
+                    have ⟨u, v⟩ := Bool::and_true_split(lhs);
+                    have ⟨s, t⟩ := Bool::and_true_split(rhs);
+                    have ⟨first, more⟩ := split(a, b, value(left), value(right), le_of_leb(u), le_of_leb(s), e);
+                    rw(List::len) in size;
+                    cong_cons(first, ih(right, by omega, v, t, more))
+                },
+            },
+        }
+    }
+
+    theorem different(
+        n: ℕ, xs, ys: List<ℕ>,
+        a: xs.len() * 4 = n,
+        b: ys.len() * 4 = n,
+        left: valid(xs), right: valid(ys),
+        ne: List::eq_bit_by(Nat::dec_eq, xs, ys) = false,
+    ): ¬(word(n, xs) = word(n, ys)) {
+        λ h => {
+            have e := read(n, xs, a, left).symm.trans(cong_fn(λ t => t.to_nat(), h)).trans(read(n, ys, b, right));
+            List::eq_bit_by_reflects(Nat::dec_eq, xs, ys).right(ne, injective(xs, ys, by omega, left, right, e))
+        }
+    }
+}

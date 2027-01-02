@@ -1,0 +1,95 @@
+// Bitwise operations on words can be checked four bits at a time.
+export import self::distinct;
+import std::word;
+import std::core::bool;
+import std::data::list::list;
+import std::data::bitvec::concat;
+
+namespace C::Digits {
+    fn nibble(d: ℕ) → BitVec(4) { BitVec::of_nat(d) }
+
+    theorem join(
+        n, d: ℕ, ds: List<ℕ>,
+        width: ds.len() * 4 = n,
+        ok: valid([d, ..ds]),
+    ): word(4 + n, [d, ..ds]) = nibble(d).concat(word(n, ds)) {
+        have ⟨u, v⟩ := Bool::and_true_split(ok);
+        have total: [d, ..ds].len() * 4 = 4 + n := { rw(List::len); by omega };
+        have lo: nibble(d).to_nat() = d := BitVec::to_nat_of_nat(4, d, le_of_leb(u));
+        have e: doubled(value(ds), 4) = 16 * value(ds) := Refl();
+        BitVec::to_nat_inj({
+            rw(read(4 + n, [d, ..ds], total, ok), BitVec::to_nat_concat(4, n, nibble(d), word(n, ds)),
+                lo, read(n, ds, width, v), e);
+            Refl()
+        })
+    }
+
+    theorem concat({ n, m: ℕ }, f: Bool → Bool → Bool, x, y: BitVec(n), a, b: BitVec(m)):
+        BitVec::zip_with(f, x.concat(a), y.concat(b)) = BitVec::zip_with(f, x, y).concat(BitVec::zip_with(f, a, b))
+    {
+        match x generalizing (y) {
+            BNil => { rw(-BitVec::rebuild_eq(y)); Refl() },
+            BCons(k, bit, tail) with (ih) => {
+                rw(-BitVec::cons_head_tail(y));
+                cong_fn(BCons(k + m, f(bit, y.head_bit())), ih(y.tail_bits()))
+            },
+        }
+    }
+
+    fn maps(f: Bool → Bool → Bool, xs, ys, ds: List<ℕ>) → Bool {
+        match ds generalizing (xs, ys) {
+            [] => true,
+            [d, ..tail] => Nat::eq_bool(BitVec::zip_with(f, nibble(digit(xs)), nibble(digit(ys))).to_nat(), d)
+                && maps(f, rest(xs), rest(ys), tail),
+        }
+    }
+
+    theorem mapped(
+        f: Bool → Bool → Bool, n: ℕ, xs, ys, ds: List<ℕ>,
+        a: xs.len() * 4 = n,
+        b: ys.len() * 4 = n,
+        c: ds.len() * 4 = n,
+        left: valid(xs), right: valid(ys), result: valid(ds),
+        h: maps(f, xs, ys, ds),
+    ): BitVec::zip_with(f, word(n, xs), word(n, ys)) = word(n, ds) {
+        match ds generalizing (n, xs, ys) {
+            [] => {
+                rw(List::len) in c;
+                rw(-c);
+                Refl()
+            },
+            [d, ..tail] with (ih) => match xs {
+                [] => {
+                    rw(List::len) in a;
+                    rw(List::len) in c;
+                    false_elim(by omega)
+                },
+                [x, ..p] => match ys {
+                    [] => {
+                        rw(List::len) in b;
+                        rw(List::len) in c;
+                        false_elim(by omega)
+                    },
+                    [y, ..q] => {
+                        have ⟨_, l⟩ := Bool::and_true_split(left);
+                        have ⟨_, r⟩ := Bool::and_true_split(right);
+                        have ⟨v, z⟩ := Bool::and_true_split(result);
+                        have ⟨s, t⟩ := Bool::and_true_split(h);
+                        rw(List::len) in a;
+                        rw(List::len) in b;
+                        rw(List::len) in c;
+                        have m: n = 4 + tail.len() * 4 := by omega;
+                        have u: p.len() * 4 = tail.len() * 4 := by omega;
+                        have w: q.len() * 4 = tail.len() * 4 := by omega;
+                        have first: BitVec::zip_with(f, nibble(x), nibble(y)) = nibble(d) :=
+                            BitVec::to_nat_inj(same_sound(s).trans(BitVec::to_nat_of_nat(4, d, le_of_leb(v)).symm));
+                        have more := ih(tail.len() * 4, p, q, u, w, Refl(), l, r, z, t);
+                        rw(m, join(_, x, p, u, left), join(_, y, q, w, right), join(_, d, tail, Refl(), result),
+                            concat(f, nibble(x), nibble(y), word(_, p), word(_, q)), first, more);
+                        Refl()
+                    },
+                },
+            },
+        }
+    }
+}

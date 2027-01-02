@@ -1,0 +1,61 @@
+// Project a certificate onto the machine word. Only the low digits
+// survive, so the lemmas apply equally to wrapping and non-wrapping arithmetic.
+export import self::multiply;
+import examples::c::source::numeral;
+import std::word;
+import std::data::list::list;
+import std::data::bitvec::ring;
+
+namespace C::Digits {
+    fn word(n: ℕ, ds: List<ℕ>) → BitVec(n) { BitVec::of_nat(value(ds)) }
+
+    theorem reversed(ds: List<ℕ>): Numeral::value(16, ds.rev()) = value(ds) {
+        match ds {
+            [] => Refl(),
+            [d, ..tail] with (ih) => {
+                have e := foldl_append(tail.rev(), [d], λ a b => a * 16 + b, 0);
+                have step: Numeral::value(16, [d, ..tail].rev()) = Numeral::value(16, tail.rev()) * 16 + d := e;
+                rw(step, ih, value);
+                by ring
+            },
+        }
+    }
+
+    theorem forget(n, x: ℕ, ds: List<ℕ>, width: ds.len() * 4 = n, low: Low(ds, x)): BitVec::of_nat(x) = word(n, ds) {
+        have ⟨q, h⟩ := low;
+        rw(width, mul_comm(2 ^ n, q)) in h;
+        rw(h);
+        BitVec::of_nat_modeq(n, _, value(ds), add_mul_mod(value(ds), 2 ^ n, q, pow_two_pos(n)))
+    }
+
+    theorem times(
+        n: ℕ, xs, ys, ds: List<ℕ>, rs: List<Row>,
+        width: ds.len() * 4 = n,
+        ok: table(xs, ys, [], ds, rs),
+    ): word(n, xs) * word(n, ys) = word(n, ds) {
+        have low := product(xs, ys, [], ds, rs, ok);
+        have z: value(xs) * value(ys) + value([]) = value(xs) * value(ys) := { rw(value); by omega };
+        rw(z) in low;
+        BitVec::of_nat_mul(n, value(xs), value(ys)).symm.trans(forget(n, _, ds, width, low))
+    }
+
+    theorem plus(
+        n: ℕ, xs, ys, ds, carries: List<ℕ>,
+        width: ds.len() * 4 = n,
+        ok: row(1, 0, xs, ys, ds, carries),
+    ): word(n, xs) + word(n, ys) = word(n, ds) {
+        have low := checked(1, 0, xs, ys, ds, carries, ok);
+        have z: 1 * value(xs) + value(ys) + 0 = value(xs) + value(ys) := by omega;
+        rw(z) in low;
+        BitVec::of_nat_add(n, value(xs), value(ys)).symm.trans(forget(n, _, ds, width, low))
+    }
+
+    theorem minus(
+        n: ℕ, xs, ys, ds, carries: List<ℕ>,
+        width: xs.len() * 4 = n,
+        ok: row(1, 0, ds, ys, xs, carries),
+    ): word(n, xs) - word(n, ys) = word(n, ds) {
+        rw(plus(n, ds, ys, xs, carries, width, ok).symm);
+        BitVec::add_sub_cancel(word(n, ds), word(n, ys))
+    }
+}

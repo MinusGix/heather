@@ -1,0 +1,73 @@
+// In (d + 16 * x) * y + z the low digit comes entirely from d * y + z.
+// Feed the other digits of that row into x * y at the next position.
+export import self::column;
+import std::word;
+import std::data::list::list;
+import std::core::bool;
+import std::tactic::arith::ring;
+
+namespace C::Digits {
+    struct Row {
+        upper: List<ℕ>,
+        carries: List<ℕ>,
+    }
+
+    fn front(rs: List<Row>) → Row {
+        match rs {
+            [] => Row::mk([], []),
+            [r, .._] => r,
+        }
+    }
+
+    fn later(rs: List<Row>) → List<Row> {
+        match rs {
+            [] => [],
+            [_, ..tail] => tail,
+        }
+    }
+
+    fn table(xs, ys, add, ds: List<ℕ>, rs: List<Row>) → Bool {
+        match ds generalizing (xs, add, rs) {
+            [] => true,
+            [d, ..tail] => Nat::eq_bool(front(rs).upper.len(), tail.len())
+                && (row(digit(xs), 0, ys, add, [d, ..front(rs).upper], front(rs).carries)
+                    && table(rest(xs), ys, front(rs).upper, tail, later(rs))),
+        }
+    }
+
+    theorem combine(
+        a, x, y, z, d: ℕ, mid, ds: List<ℕ>,
+        same: mid.len() = ds.len(),
+        first: Low([d, ..mid], a * y + z + 0),
+        tail: Low(ds, x * y + value(mid)),
+    ): Low([d, ..ds], (a + 16 * x) * y + z) {
+        have ⟨q, h⟩ := first;
+        have ⟨p, t⟩ := tail;
+        have left: [d, ..mid].len() * 4 = ds.len() * 4 + 4 := { rw(List::len, same); by omega };
+        have right: [d, ..ds].len() * 4 = ds.len() * 4 + 4 := { rw(List::len); by omega };
+        have eq: (a + 16 * x) * y + z = (a * y + z + 0) + 16 * (x * y) := by ring;
+        have four: 2 ^ 4 = 16 := Refl();
+        have f: value([d, ..mid]) = d + 16 * value(mid) := Refl();
+        have g: value([d, ..ds]) = d + 16 * value(ds) := Refl();
+        have e: d + 16 * (x * y + value(mid)) = d + 16 * (value(ds) + 2 ^ (ds.len() * 4) * p) := by rw(t);
+        ⟨p + q, { rw(eq, h, f, g, left, right, pow_add(2, ds.len() * 4, 4), four); by ring(e) }⟩
+    }
+
+    theorem product(
+        xs, ys, add, ds: List<ℕ>, rs: List<Row>,
+        ok: table(xs, ys, add, ds, rs),
+    ): Low(ds, value(xs) * value(ys) + value(add)) {
+        match ds generalizing (xs, add, rs) {
+            [] => start(_),
+            [d, ..tail] with (ih) => {
+                have ⟨size, both⟩ := Bool::and_true_split(ok);
+                have ⟨now, later_ok⟩ := Bool::and_true_split(both);
+                rw(parts(xs));
+                combine(digit(xs), value(rest(xs)), value(ys), value(add), d, front(rs).upper, tail,
+                    same_sound(size),
+                    checked(digit(xs), 0, ys, add, [d, ..front(rs).upper], front(rs).carries, now),
+                    ih(rest(xs), front(rs).upper, later(rs), later_ok))
+            },
+        }
+    }
+}

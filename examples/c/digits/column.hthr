@@ -1,0 +1,80 @@
+// A certificate for one row of multiplication with an addend.
+// The least significant digit comes first. The carry beyond the last
+// requested digit may have any size. It disappears at the word boundary.
+import std::word;
+import std::tactic::arith::ring;
+import std::data::list::list;
+import std::core::bool;
+
+namespace C::Digits {
+    fn digit(ds: List<ℕ>) → ℕ {
+        match ds {
+            [] => 0,
+            [d, .._] => d,
+        }
+    }
+
+    fn rest(ds: List<ℕ>) → List<ℕ> {
+        match ds {
+            [] => [],
+            [_, ..tail] => tail,
+        }
+    }
+
+    fn value(ds: List<ℕ>) → ℕ {
+        match ds {
+            [] => 0,
+            [d, ..tail] => d + 16 * value(tail),
+        }
+    }
+
+    theorem parts(ds: List<ℕ>): value(ds) = digit(ds) + 16 * value(rest(ds)) {
+        match ds {
+            [] => Refl(),
+            [_, .._] => Refl(),
+        }
+    }
+
+    fn Low(ds: List<ℕ>, x: ℕ) → Sort { ∃ q: ℕ, x = value(ds) + 2 ^ (ds.len() * 4) * q }
+
+    theorem start(x: ℕ): Low([], x) { ⟨x, mul_left_one(x).symm⟩ }
+
+    theorem next(d, x, y: ℕ, ds: List<ℕ>, eq: x = d + 16 * y, low: Low(ds, y)): Low([d, ..ds], x) {
+        have ⟨q, h⟩ := low;
+        have width: [d, ..ds].len() * 4 = ds.len() * 4 + 4 := { rw(List::len); by omega };
+        have step: 2 ^ 4 = 16 := Refl();
+        ⟨q, { rw(width, pow_add(2, ds.len() * 4, 4), step, eq, h, value); by ring }⟩
+    }
+
+    fn row(m, c: ℕ, xs, ys, ds, carries: List<ℕ>) → Bool {
+        match ds generalizing (c, xs, ys, carries) {
+            [] => true,
+            [d, ..tail] => Nat::eq_bool(m * digit(xs) + digit(ys) + c, d + 16 * digit(carries))
+                && row(m, digit(carries), rest(xs), rest(ys), tail, rest(carries)),
+        }
+    }
+
+    theorem shift(m, c, a, b, x, y, d, k: ℕ, h: m * a + b + c = d + 16 * k):
+        m * (a + 16 * x) + (b + 16 * y) + c = d + 16 * (m * x + y + k)
+    {
+        have e: m * (a + 16 * x) + (b + 16 * y) + c = (m * a + b + c) + 16 * (m * x + y) := by ring;
+        rw(e, h);
+        by ring
+    }
+
+    theorem checked(
+        m, c: ℕ, xs, ys, ds, carries: List<ℕ>,
+        h: row(m, c, xs, ys, ds, carries),
+    ): Low(ds, m * value(xs) + value(ys) + c) {
+        match ds generalizing (c, xs, ys, carries) {
+            [] => start(_),
+            [d, ..tail] with (ih) => {
+                have ⟨head, more⟩ := Bool::and_true_split(h);
+                have e :=
+                    shift(m, c, digit(xs), digit(ys), value(rest(xs)), value(rest(ys)), d, digit(carries), same_sound(head));
+                rw(parts(xs).symm, parts(ys).symm) in e;
+                next(d, _, _, tail, e, ih(digit(carries), rest(xs), rest(ys), rest(carries), more))
+            },
+        }
+    }
+}

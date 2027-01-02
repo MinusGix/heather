@@ -1,0 +1,44 @@
+// Relate a displayed hexadecimal numeral to the little-endian digits
+// consumed by the checks, including any high zeroes used for padding.
+export import self::bits;
+import examples::c::source::numeral;
+import std::word;
+import std::data::list::list;
+
+namespace C::Digits {
+    fn trim(ds: List<ℕ>) → List<ℕ> {
+        match ds {
+            [] => [],
+            [d, ..tail] => match d {
+                0 => trim(tail),
+                _ + 1 => [d, ..tail],
+            },
+        }
+    }
+
+    theorem trimmed(ds: List<ℕ>): Numeral::value(16, trim(ds)) = Numeral::value(16, ds) {
+        match ds {
+            [] => Refl(),
+            [d, ..tail] with (ih) => match d {
+                0 => ih,
+                _ + 1 => Refl(),
+            },
+        }
+    }
+
+    theorem literal(n: ℕ, ds: List<ℕ>): BitVec::of_nat(Numeral::value(16, trim(ds.rev()))) = word(n, ds) {
+        cong_fn(λ m => BitVec::of_nat(m), trimmed(ds.rev()).trans(reversed(ds)))
+    }
+
+    theorem small(n, v: ℕ, ds: List<ℕ>, same: v = Numeral::value(16, trim(ds.rev()))): BitVec::of_nat(v) = word(n, ds) {
+        cong_fn(λ m => BitVec::of_nat(m), same).trans(literal(n, ds))
+    }
+
+    theorem extend(
+        w, n, v: ℕ, ds: List<ℕ>,
+        fits: v < 2 ^ w,
+        same: v = Numeral::value(16, trim(ds.rev())),
+    ): BitVec::of_nat(v, n := w).resize(n) = word(n, ds) {
+        cong_fn(λ m => BitVec::of_nat(m), BitVec::to_nat_of_nat(w, v, fits)).trans(small(n, v, ds, same))
+    }
+}
