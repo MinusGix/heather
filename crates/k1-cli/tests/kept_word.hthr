@@ -1,0 +1,27 @@
+import std::word;
+import std::loop;
+
+fn place(xs: List<u32>, key: u32, n: u64, fits: n.to_nat() <= xs.len()) → u64 {
+    let mut lo := 0;
+    let mut hi := n;
+    while lo < hi {
+        let m := lo + (hi - lo) / 2;
+        if xs[m] < key {
+            lo := m + 1;
+        } else {
+            hi := m;
+        }
+    }
+    lo
+}
+
+theorem place_fits(xs: List<u32>, key: u32, n: u64, fits: n.to_nat() <= xs.len()): place(xs, key, n, fits) <= n {
+    rw(place);
+    apply Loop::keeps(place::loop(xs, key, n, fits), λ now => now.lo <= now.hi);
+    ?round := λ now more so_far => {
+        let (lo, hi) := now;
+        let m := lo + (hi - lo) / 2;
+        if less: _ { (by omega: m + 1 <= hi) } else { (by omega: lo <= m) }
+    };
+    ?end := λ now over so_far => (by omega: now.lo <= n);
+}

@@ -80,7 +80,7 @@ pub(crate) struct Lifter {
     /// (`MkSquash`, `SEq`, `Empty`, `SEmpty`, `Unit`) may be newly lifted without
     /// changing the enclosing expression's definitional equality.
     only_irrelevant: bool,
-    /// If set, do not create new lifts whose pruned context uses any index `>= max`.
+    /// Only at irrelevant sites may a new lift capture a binder at or past this index.
     max_ctx: Option<usize>,
     /// Active `Lam` / `Pi` / `Sigma` domains, outermost first.
     ctx: Vec<K>,
@@ -157,8 +157,8 @@ impl Lifter {
     /// remain pointer-equal to `l_ty`. When `packed` is true (`state.width() > 1`
     /// or early-return loop), direct proof arguments of the top-level `Loop::*`
     /// call (such as `less`) are lifted normally, while inner subterms inside
-    /// `P`/`test`/`step`/`cond` only lift if they do not depend on the packed
-    /// state binders (`>= outer_uses`).
+    /// `P`/`test`/`step`/`cond` may depend on the packed state binders
+    /// (`>= outer_uses`) only at irrelevant sites.
     pub(crate) fn lift_loop_def(
         &mut self,
         module: &Module,
@@ -408,8 +408,8 @@ impl Lifter {
         }
         // At the top-level `Loop::*` call: allow lifting direct proof arguments
         // (such as `Loop::repeat`'s `less`) freely (`self.max_ctx = None`). When
-        // `packed` is true, also restrict recursive walks into non-proof arguments
-        // (`P`, `test`, `step`, `cond`, etc.) to `Some(outer_uses)`.
+        // `packed` is true, mark the start of the state binders for walks into
+        // non-proof arguments (`P`, `test`, `step`, `cond`, etc.).
         let nested_max_ctx = packed.then_some(outer_uses);
         let (head, args) = unwind_app(db, expr);
         if !args.is_empty()
@@ -1111,7 +1111,14 @@ impl Lifter {
         if self.create && !self.in_loop && hint.is_none() && kept.len() > MAX_FN_LIFT_CTX {
             return Ok(None);
         }
-        if self.create && let Some(limit) = self.max_ctx && kept.iter().any(|&p| p >= limit) {
+        // The loop equation unpacks the state. Its copy of a relevant term
+        // must still match the one in the loop definition. For a squashed
+        // index bound the two proofs are interchangeable, so we can abstract
+        // over the state once instead of copying the proof at every read.
+        if self.create && !irrelevant_site
+            && let Some(limit) = self.max_ctx
+            && kept.iter().any(|&p| p >= limit)
+        {
             return Ok(None);
         }
 

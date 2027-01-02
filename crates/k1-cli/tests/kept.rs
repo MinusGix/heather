@@ -9,6 +9,30 @@ fn loops_keep_what_their_proofs_need() {
     assert!(ok, "{text}");
 }
 
+/// A bounds proof depends on both words of the state. Copying the proof
+/// at each read used up 40 million steps in `place_fits` and 250 million
+/// in the generated equation. Check the entire module at the CLI default.
+#[test]
+fn a_word_search_shares_its_index_proof() {
+    use heather_k1_modules::{build_files, files, reference_where};
+    use std::path::Path;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+    let entry = root.join("crates/k1-cli/tests/kept_word.hthr");
+    let sources = files::discover_all(&[&entry], &root.join("lib")).unwrap();
+    let module = &sources.iter().find(|s| s.path == entry).unwrap().name;
+    let build = build_files(&root.join("target/k1-cache"), &sources).unwrap();
+    let linked = build.link(build.batches.iter().flatten().map(String::as_str)).unwrap();
+    let here = |id: u32| &linked.symbols[id as usize].module == module;
+    for name in ["place_fits", "place::loop_eq"] {
+        assert!(linked.symbols.iter().any(|s| &s.module == module && s.name == name));
+    }
+    let report = reference_where(&linked.decls, 100_000_000, here).unwrap();
+    let unfinished: Vec<_> = report.unfinished.iter().chain(&report.dependent)
+        .filter(|&&id| here(id)).map(|&id| &linked.symbols[id as usize].name).collect();
+    assert!(unfinished.is_empty(), "{unfinished:?}");
+}
+
 /// The search of `kept.hthr`, with another line before the test and another end.
 macro_rules! SEARCH { ($before:literal, $high:literal) => { concat!("fn search(xs: List<u32>, key: u32) → ℕ {
     let mut lo := 0;
