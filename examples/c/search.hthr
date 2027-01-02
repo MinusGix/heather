@@ -1,6 +1,7 @@
 // Relate the actual C loop to the benchmark's existing Heather function.
 import self::machine;
 import self::loaded;
+import self::first::guard;
 import bench::programs::find_byte::find_byte;
 import bench::programs::find_in_lanes::find_in_lanes;
 import std::core::relation::transition;
@@ -15,13 +16,13 @@ namespace C::Search {
         Imported::find_byte.Step((xs, n, c, ()), at_pc(1, i), at_pc(if i < n && xs[i] != c { 2 } else { 3 }, i))
     {
         if inside: i < n {
-            have low: i.unsigned_lt_bit(n) = true := leb_true(inside);
             have byte: xs.get(i.to_nat()) = Some(xs[i]) := at_nth(xs, i.to_nat(), by omega);
-            have promoted := BitVec::resize_eq_bit(8, 32, by omega, xs[i], c);
-            by ground(Function::Step, Function::next, at_pc, Imported::find_byte, Test::eval, Test::evaluate, Expr::eval, Expr::evaluate, Scope::fixed, low, byte, promoted)
+            First::test(xs, n, c, i, inside, xs[i], byte)
         } else {
             have high: i.unsigned_lt_bit(n) = false := Decide::bit_of_not(Nat::le_decide, inside);
-            by ground(Function::Step, Function::next, at_pc, Imported::find_byte, Test::eval, Test::evaluate, high)
+            have limit := First::limits(xs, n, c, i);
+            rw(high) in limit;
+            Function::branch_step(f := Imported::find_byte, 1, 2, 3, Test::short(First::different, limit))
         }
     }
 

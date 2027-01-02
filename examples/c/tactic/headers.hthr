@@ -1,0 +1,69 @@
+// Read typedefs in source order. The next line can refer to every
+// previously checked alias, and only to those names.
+export import examples::c::syntax::aliases;
+export import self::expression;
+export import self::tokens;
+import std::core::result;
+import std::core::option;
+import std::data::list::list;
+import std::text::string;
+import std::tactic::say;
+
+namespace C::Source::Typedef {
+    fn compatible(m: DataModel, id: Text, k: Kind) → Bool {
+        match width(standard, id) {
+            None => true,
+            Some(expected) => k.bits(m) == expected,
+        }
+    }
+
+    theorem accept(
+        { m: DataModel }, { a: Aliases }, { src, id: Text }, { k: Kind },
+        line: whole_text(declaration(m, a), src) = Some((id, Some(k))),
+        fits: compatible(m, id, k) = true,
+    ): extend(m, a, src) = Some([(id, k), ..a]) {
+        rw(extend, line, Option::bind_ret_l, Option::bind_ret_l);
+        rw(compatible) in fits;
+        rw(fits);
+        Refl()
+    }
+
+    theorem add(
+        { m: DataModel }, { a, b: Aliases }, { lines: List<Text> }, { src: Text },
+        prior: resolve(m, lines) = Some(a),
+        step: extend(m, a, src) = Some(b),
+    ): resolve(m, lines ++ [src]) = Some(b) {
+        rw(resolve) in prior;
+        rw(resolve, foldl_append, prior);
+        step
+    }
+}
+
+theorem c_type_words(
+    { a: C::Source::Typedef::Aliases }, { w, id: C::Source::Text }, { ws: List<C::Source::Text> },
+    { k: C::Source::Typedef::Kind },
+    all: OrSay([w, ..ws].all(C::Source::Typedef::specifier) = true, "expected integer specifiers") := by compute,
+    stop: OrSay(C::Source::Typedef::specifier(id) = false, "a specifier cannot be a new typedef name") := by compute,
+    same: OrSay(C::Source::Typedef::unsigned([w, ..ws]) = Some(k), "wrong unsigned type") := by compute,
+): C::Source::Typedef::Base(a, [w, ..ws], id, k) {
+    C::Source::Typedef::direct(all, stop, same)
+}
+
+theorem c_type_alias(
+    { a: C::Source::Typedef::Aliases }, { t, id: C::Source::Text }, { k: C::Source::Typedef::Kind },
+    no: OrSay(C::Source::Typedef::specifier(t) = false, "a specifier takes precedence over an alias") := by compute,
+    found: OrSay(C::Source::Typedef::lookup(a, t) = Some(k), "check the preceding typedef and its type") := by compute,
+): C::Source::Typedef::Base(a, [t], id, k) {
+    C::Source::Typedef::previous(no, found)
+}
+
+theorem c_alias_line(
+    { m: C::DataModel }, { a: C::Source::Typedef::Aliases }, { src: C::Source::Text }, ext: Bool,
+    ws: List<C::Source::Text>, id: C::Source::Text, k: C::Source::Typedef::Kind,
+    scan: C::Source::tokens.whole(src) = Ok(C::Source::Typedef::spelling(ext, ws, id)),
+    ty: C::Source::Typedef::Base(a, ws, id, k),
+    name: C::Source::Precedence::Name(C::Source::Typedef::widths(m, a), id),
+    fits: OrSay(C::Source::Typedef::compatible(m, id, k) = true, "wrong width for a standard name") := by compute,
+): C::Source::Typedef::extend(m, a, src) = Some([(id, k), ..a]) {
+    C::Source::Typedef::accept(c_parsed(scan, C::Source::Typedef::parsed(ext, ty, name)), fits)
+}

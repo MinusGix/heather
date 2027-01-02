@@ -1,0 +1,68 @@
+// A declaration ends its list of type specifiers at the new
+// identifier. If the first token isn't a specifier, the parser
+// can also accept the name of a type in the preceding scope.
+export import examples::c::source::typedef;
+export import examples::c::expr::name;
+import std::core::result;
+import std::core::option;
+import std::data::list::list;
+import std::tactic::ground;
+
+namespace C::Source::Typedef {
+    fn suffix(id: Text) → List<Text> { [id, b";"] }
+
+    fn Base(a: Aliases, ws: List<Text>, id: Text, k: Kind) → Sort {
+        integer(a).Reads(ws, Some(k), suffix(id))
+    }
+
+    theorem direct(
+        { a: Aliases }, { w, id: Text }, { ws: List<Text> }, { k: Kind },
+        all: [w, ..ws].all(specifier),
+        stop: specifier(id) = false,
+        same: unsigned([w, ..ws]) = Some(k),
+    ): Base(a, [w, ..ws], id, k) {
+        have h: integer(a).Reads([w, ..ws], unsigned([w, ..ws]), suffix(id)) :=
+            Parser::or_first(Parser::last_reads(Parser::some_items(cons_ne_nil, all, λ e => impossible_ft(stop.symm.trans(e)))));
+        rw(same) in h;
+        h
+    }
+
+    theorem previous(
+        { a: Aliases }, { t, id: Text }, { k: Kind },
+        no: specifier(t) = false,
+        found: lookup(a, t) = Some(k),
+    ): Base(a, [t], id, k) {
+        Parser::or_second(
+            Parser::bind_refuses(Parser::bind_refuses(Parser::one_refuses(λ e => impossible_ft(no.symm.trans(e))))),
+            Parser::last_reads(a := k, Parser::recognize_reads(found)),
+        )
+    }
+
+    fn prefix(ext: Bool) → List<Text> { if ext { [b"__extension__"] } else { [] } }
+
+    fn mark(ext: Bool) → Option<Text> { if ext { Some(b"__extension__") } else { None } }
+
+    theorem extension(ext: Bool, more: List<Text>):
+        symbol(b"__extension__").optional().Reads(prefix(ext), mark(ext), [b"typedef", ..more])
+    {
+        match ext {
+            true => Parser::or_first(Parser::last_reads(a := b"__extension__", Parser::exact_reads)),
+            false => Parser::or_second(Parser::bind_refuses(Precedence::different(Refl())), Parser::pure_reads),
+        }
+    }
+
+    fn spelling(ext: Bool, ws: List<Text>, id: Text) → List<Text> {
+        prefix(ext) ++ ([b"typedef", ..ws] ++ suffix(id))
+    }
+
+    theorem parsed(
+        { m: DataModel }, { a: Aliases }, ext: Bool, { ws: List<Text> }, { id: Text }, { k: Kind },
+        ty: Base(a, ws, id, k),
+        n: Precedence::Name(widths(m, a), id),
+    ): declaration(m, a).whole(spelling(ext, ws, id)) = Ok((id, Some(k))) {
+        Parser::whole_reads(Parser::bind_reads(u := prefix(ext), v := [b"typedef", ..ws] ++ suffix(id), a := mark(ext),
+            extension(ext, _), Parser::bind_reads(u := [b"typedef", ..ws], v := suffix(id), a := Some(k),
+                Parser::then_reads(u := [b"typedef"], v := ws, Parser::exact_reads, ty),
+                Parser::last_reads(a := id, Parser::before_reads(u := [id], v := [b";"], n.read(_), Parser::exact_reads)))))
+    }
+}

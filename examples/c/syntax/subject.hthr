@@ -15,6 +15,26 @@ namespace C::Source::Syntax {
         text: Text,
     }
 
+    // Keep the source abstract while specializing the reader to the
+    // storage class and imports recorded by the front end.
+    theorem external(
+        env: Types, imports: List<Prototype>, id, text: Text, f: Function,
+        got: read_as(env, f.sig.imports, None, id, text) = Some(f),
+        ports: f.sig.imports = imports,
+    ): read_in(env, imports, id, text) = Some(f) {
+        rw(-ports);
+        got
+    }
+
+    theorem internal_read(
+        env: Types, imports: List<Prototype>, hint: Bool, id, text: Text, f: Function,
+        got: read_as(env, f.sig.imports, Some(hint), id, text) = Some(f),
+        ports: f.sig.imports = imports,
+    ): read_internal(env, imports, hint, id, text) = Some(f) {
+        rw(-ports);
+        got
+    }
+
     namespace Subject(q: Subject) {
         fn analyze(imports: List<Prototype>) → Option<Body> {
             let d <- whole_text(reader(q.types, imports, q.local), q.text);
