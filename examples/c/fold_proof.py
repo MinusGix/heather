@@ -12,7 +12,7 @@ PRECEDENCE = {"|": 1, "^": 2, "+": 3, "-": 3, "*": 4}
 FNV1A = Fold("0xcbf29ce484222325", "(acc ^ x) * 0x100000001b3")
 
 
-def literal(text, width):
+def number(text, width):
     if not re.fullmatch(NUMBER, text):
         raise Unsupported(f"expected an unsigned decimal or hexadecimal constant, got {text!r}")
     try:
@@ -21,10 +21,14 @@ def literal(text, width):
         raise Unsupported("could not represent this integer in a fold") from None
     if n >= 1 << width:
         raise Unsupported(f"{text} does not fit the {width}-bit accumulator")
-    return f"BitVec::of_nat({numeral(n)})"
+    return n
 
 
-def expression(text, element, width):
+def literal(text, width):
+    return f"BitVec::of_nat({numeral(number(text, width))})"
+
+
+def parse_step(text, width):
     """Parse only the mathematical claim. Every operand is an unsigned result-width word."""
     tokens = TOKEN.findall(text)
     if "".join(tokens) != text:
@@ -45,26 +49,39 @@ def expression(text, element, width):
             if pos >= len(terms) or terms[pos] != ")":
                 raise Unsupported("missing closing parenthesis in fold step")
             pos += 1
-        elif t == "acc":
-            value = "acc"
-        elif t == "x":
-            value = "x" if element == width else f"x.resize({width})"
+        elif t in ("acc", "x"):
+            value = t
         else:
-            value = literal(t, width)
+            value = number(t, width)
         while pos < len(terms) and PRECEDENCE.get(terms[pos], 0) >= minimum:
             op = terms[pos]
             pos += 1
             right = parse(PRECEDENCE[op] + 1)
-            if op == "|":
-                value = f"({value}).bor({right})"
-            else:
-                value = f"({value} {'⊕' if op == '^' else op} {right})"
+            value = (op, value, right)
         return value
 
     result = parse(1)
     if pos != len(terms):
         raise Unsupported(f"unexpected token {terms[pos]!r} in fold step")
     return result
+
+
+def render(term, element, width):
+    if isinstance(term, int):
+        return f"BitVec::of_nat({numeral(term)})"
+    if term == "acc":
+        return term
+    if term == "x":
+        return term if element == width else f"x.resize({width})"
+    op, a, b = term
+    left, right = render(a, element, width), render(b, element, width)
+    if op == "|":
+        return f"({left}).bor({right})"
+    return f"({left} {'⊕' if op == '^' else op} {right})"
+
+
+def expression(text, element, width):
+    return render(parse_step(text, width), element, width)
 
 
 def verification(key, detail, definition):
@@ -100,7 +117,7 @@ def verification(key, detail, definition):
             λ xs n i acc x h => changed(xs, n, i, acc, x, here := h),
             λ _ _ => Refl(), λ _ _ _ _ => Refl(), λ _ _ _ _ => Refl(), λ _ _ _ => Refl())
     }}"""]
-    imports = "import examples::c::contract::folding;\nimport std::data::bitvec::ring;"
+    imports = "import examples::c::contract::folding;\nimport std::tactic::arith::word;"
     if key == "fnv1a":
         # Also check the original Heather benchmark. The proof with its
         # large Nat literals is outside the reference-kernel selection.

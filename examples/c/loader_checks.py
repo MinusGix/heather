@@ -83,7 +83,9 @@ Count select_count(Count x, Count y) { return BEFORE(x,y) ? x : y; }
         for target in ("linux", "windows"):
             loaded(tmp / f"{name}-{target}", source(name), name, name, "--target", target)
     from fold_checks import exercise as folds
+    from fold_query_checks import exercise as questions
     folds(tmp, cross)
+    questions(tmp)
     client = tmp / "client.c"
     client.write_text("""typedef unsigned element;
 static inline element load_at(const element *p, unsigned i) { return p[i]; }

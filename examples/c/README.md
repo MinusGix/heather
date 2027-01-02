@@ -277,7 +277,7 @@ from the repository root with Clang on the path.
 
 ```sh
 cargo build --release -p heather-k1-cli --bin heather
-cargo build --release -p heather-k1-modules --example proof_slice
+cargo build --release -p heather-k1-modules --example proof_slice --example proof_edit
 python3 examples/c/read.py bench/programs/find_byte/find_byte.c find_byte \
   --both --load target/read-first --prove-as find_byte
 python3 examples/c/read.py examples/c/select/inclusive.c smaller \
@@ -370,6 +370,18 @@ the same 32-bit result even on overflow. Change it to `--fold 7 '(acc + x) * 33'
 and the update fails. The difference is `-32 * x`. [Other controls](fold_checks.py)
 change the seed, guard, stride and return. A different loop shape or a
 bitwise identity can require a separate proof.
+
+To [try many updates and get checked counterexamples](contract/ask.md),
+reuse the import. On `[1]` the first proposal below gives 264 while C
+returns 232. The second proposal agrees on every input.
+
+```sh
+python3 examples/c/fold_ask.py target/read-score --out target/score-answers \
+  --ask '7, (acc + x) * 33' --ask '7, 32 * acc + (x + acc)'
+```
+
+This command exits 1 because one proposal is false. Omit `--ask` to ask
+interactively, then press Ctrl-D to export and replay the proofs.
 
 For `--both --prove-as fnv1a` the selected result in both kernels is the
 same byte recurrence as above. There is also a separate theorem relating it
