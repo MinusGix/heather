@@ -1,0 +1,168 @@
+// Compute a symbolic result from the typed expression. Each instance
+// must prove successful evaluation for these arguments and locals.
+export import examples::c::literals;
+export import examples::c::machine;
+import self::found;
+import std::core::result;
+import std::num::nat;
+import std::core::option;
+import std::tactic::ground;
+
+namespace C::Calculation {
+    class Zero(n: ℕ) {
+        eq: n = 0,
+    }
+
+    inst fn zero → Zero(0) { Zero::mk(Refl()) }
+
+    class Yes(bit: Bool) {
+        eq: bit = true,
+    }
+
+    inst fn yes → Yes(true) { Yes::mk(Refl()) }
+
+    class Fits(w, n: ℕ) {
+        small: n < 2 ^ w,
+    }
+
+    inst fn fits({ w, n: ℕ }, inst gone: Zero(Nat::shr(n, w))) → Fits(w, n) {
+        Fits::mk({
+            have limit := lt_succ_shr_mul(w, n);
+            rw(gone.eq, mul_left_one) in limit;
+            limit
+        })
+    }
+
+    // A common count is at most the width of its own type. Avoid
+    // w reductions of shr in this case. Larger literals still use fits.
+    inst fn short({ w, n: ℕ }, inst small: Yes(Nat::le_bool(n, w))) → Fits(w, n) {
+        Fits::mk(lt_of_le_lt(le_of_leb(small.eq), lt_two_pow(w)))
+    }
+
+    class Applied(w: ℕ, op: Op, x, y, z: BitVec(w)) {
+        result: op.apply(x, y) = Ok(z),
+    }
+
+    inst fn plus({ w: ℕ }, { x, y: BitVec(w) }) → Applied(w, Op::add, x, y, x + y) {
+        Applied::mk(Refl())
+    }
+
+    inst fn minus({ w: ℕ }, { x, y: BitVec(w) }) → Applied(w, Op::sub, x, y, x - y) {
+        Applied::mk(Refl())
+    }
+
+    inst fn times({ w: ℕ }, { x, y: BitVec(w) }) → Applied(w, Op::mul, x, y, x * y) {
+        Applied::mk(Refl())
+    }
+
+    inst fn xor({ w: ℕ }, { x, y: BitVec(w) }) → Applied(w, Op::xor, x, y, x ⊕ y) {
+        Applied::mk(Refl())
+    }
+
+    inst fn bor({ w: ℕ }, { x, y: BitVec(w) }) → Applied(w, Op::bor, x, y, x.bor(y)) {
+        Applied::mk(Refl())
+    }
+
+    class Evaluates(s: Scope, args: s.Values(), env: s.Env(), w: ℕ, e: Expr(s, w), v: BitVec(w)) {
+        eq: e.eval(args, env) = Ok(v),
+    }
+
+    inst fn parameter(
+        { s: Scope },
+        { args: s.Values() },
+        { env: s.Env() },
+        { w: ℕ },
+        { p: HList::In(s.params, Param::word(w)) },
+    ) → Evaluates(s, args, env, w, Expr::param(w, p), HList::get(F := Param::Value, p, args)) {
+        Evaluates::mk(Refl())
+    }
+
+    inst fn local(
+        { s: Scope },
+        { args: s.Values() },
+        { env: s.Env() },
+        { w: ℕ },
+        { p: HList::In(s.locals, w) },
+        { v: BitVec(w) },
+        inst assigned: Tactic::Query::Found(HList::get(F := Local, p, env), v),
+    ) → Evaluates(s, args, env, w, Expr::local(w, p), v) {
+        Evaluates::mk(by ground(Expr::eval, Expr::evaluate, assigned.eq))
+    }
+
+    inst fn literal(
+        { s: Scope },
+        { args: s.Values() },
+        { env: s.Env() },
+        { w: ℕ },
+        { x: BitVec(w) },
+    ) → Evaluates(s, args, env, w, Expr::literal(w, x), x) {
+        Evaluates::mk(Refl())
+    }
+
+    inst fn binary(
+        { s: Scope },
+        { args: s.Values() },
+        { env: s.Env() },
+        { w: ℕ },
+        { op: Op },
+        { a, b: Expr(s, w) },
+        { x, y, z: BitVec(w) },
+        inst left: Evaluates(s, args, env, w, a, x),
+        inst right: Evaluates(s, args, env, w, b, y),
+        inst answer: Applied(w, op, x, y, z),
+    ) → Evaluates(s, args, env, w, Expr::binary(w, op, a, b), z) {
+        Evaluates::mk(Expr::operation(op, left.eq, right.eq, z, answer.result))
+    }
+
+    inst fn convert(
+        { s: Scope },
+        { args: s.Values() },
+        { env: s.Env() },
+        { k, w: ℕ },
+        { a: Expr(s, k) },
+        { x: BitVec(k) },
+        inst inner: Evaluates(s, args, env, k, a, x),
+    ) → Evaluates(s, args, env, w, Expr::convert(k, w, a), x.resize(w)) {
+        Evaluates::mk(Expr::converted(inner.eq, w))
+    }
+
+    inst fn constant(
+        { s: Scope },
+        { args: s.Values() },
+        { env: s.Env() },
+        { k, w, n: ℕ },
+        inst valid: Fits(k, n),
+    ) → Evaluates(s, args, env, w, Expr::convert(k, w, Expr::literal(k, BitVec::of_nat(n))), BitVec::of_nat(n)) {
+        Evaluates::mk(Expr::cast(s := s, args, env, k, w, n, valid.small))
+    }
+
+    inst fn right(
+        { s: Scope },
+        { args: s.Values() },
+        { env: s.Env() },
+        { k, w, n: ℕ },
+        { a: Expr(s, w) },
+        { x: BitVec(w) },
+        inst valid: Fits(k, n),
+        inst inside: Yes(Nat::le_bool(Succ(n), w)),
+        inst left: Evaluates(s, args, env, w, a, x),
+    ) → Evaluates(s, args, env, w, Expr::shift_right(w, k, a, Expr::literal(k, BitVec::of_nat(n))), x.shift_right(n)) {
+        Evaluates::mk(Expr::shifted(left.eq, k, n, valid.small, le_of_leb(inside.eq)))
+    }
+}
+
+theorem c_calculate(
+    { s: C::Scope }, { w: ℕ }, args: s.Values(), env: s.Env(), e: C::Expr(s, w), { x: BitVec(w) },
+    inst checked: C::Calculation::Evaluates(s, args, env, w, e, x),
+): e.eval(args, env) = Ok(x) {
+    checked.eq
+}
+
+theorem c_assign(
+    f: C::Function, args: C::Args(f.sig), env: C::Locals(f.sig), pc: ℕ, { w, next: ℕ },
+    { p: HList::In(f.sig.locals, w) }, { e: C::Expr(f.sig.scope(), w) }, { x: BitVec(w) },
+    inst found: C::Tactic::Query::Found(f.code.get(pc), C::Instruction::set(w, p, e, next)),
+    inst value: C::Calculation::Evaluates(f.sig.scope(), args, env, w, e, x),
+): f.Step(args, C::State::running(pc, env), C::State::running(next, HList::set(F := C::Local, p, env, Some(x)))) {
+    C::Function::set_step(f := f, pc, next, p, value.eq, found.eq)
+}

@@ -31,7 +31,7 @@ namespace C::Bound {
         pass(n, outcome(n), saturates(n))
     }
 
-    fn cap(y: u64) → u32 { BitVec::of_nat(Nat::min(4294967295, y.to_nat())) }
+    fn cap(y: u64) → u32 { Saturation::clip(32, y.to_nat()) }
 
     theorem clip(
         n: u32, y: u64,
@@ -48,8 +48,7 @@ namespace C::Bound {
             ));
             have same: z.eq_bit(y) = true := Decide::bit_of(BitVec::eq_decide, eq);
             rw(same) in branch;
-            have out: cap(y) = y.resize(32) := cong_fn(λ (k: ℕ) => BitVec::of_nat(k, n := 32),
-                min_eq_r(4294967295, y.to_nat(), by omega));
+            have out: cap(y) = y.resize(32) := Saturation::room(32, _, small);
             rw(out);
             ⟨4, f.run(args, 1), Refl(), at(1), ⟨Ok(y), returned, Refl()⟩, at(3), branch,
                 State::stopped(Ok(y.resize(32))), Refl(), Refl()⟩
@@ -63,34 +62,20 @@ namespace C::Bound {
             have ne: ¬(z = y) := λ e => { rw(e) in less; small(less) };
             have other: z.eq_bit(y) = false := Decide::bit_of_not(BitVec::eq_decide, ne);
             rw(other) in branch;
-            have out: cap(y) = 4294967295 := cong_fn(λ (k: ℕ) => BitVec::of_nat(k, n := 32),
-                min_eq_l(4294967295, y.to_nat(), by omega));
+            have out: cap(y) = BitVec::all_ones := Saturation::full(32, _, le_of_not_lt(_, _, small));
             rw(out);
             ⟨4, f.run(args, 1), Refl(), at(1), ⟨Ok(y), returned, Refl()⟩, at(2), branch,
-                State::stopped(Ok(4294967295)), Refl(), Refl()⟩
+                State::stopped(Ok(BitVec::all_ones)), Refl(), Refl()⟩
         }
     }
 
-    theorem twice(lo, hi, k: ℕ, limits: lo <= hi): Nat::min(lo, Nat::min(hi, k)) = Nat::min(lo, k) {
-        have l := min_le_l(lo, k);
-        have r := min_le_r(lo, k);
-        le_antisym(
-            le_min(lo, k, _, min_le_l(lo, Nat::min(hi, k)), le_trans(min_le_r(lo, Nat::min(hi, k)), min_le_r(hi, k))),
-            le_min(lo, Nat::min(hi, k), _, l, le_min(hi, k, _, le_trans(l, limits), r)),
-        )
-    }
-
-    fn narrow(n: u32) → u32 { BitVec::of_nat(Nat::min(4294967295, formula(n.to_nat()))) }
+    fn narrow(n: u32) → u32 { Saturation::clip(32, formula(n.to_nat())) }
 
     theorem capped(n: u32): cap(outcome(n.resize(64))) = narrow(n) {
         let m := n.resize(64);
         let k := formula(m.to_nat());
-        have hi := min_le_l(18446744073709551615, k);
-        have exact: outcome(m).to_nat() = Nat::min(18446744073709551615, k) :=
-            BitVec::to_nat_of_nat(64, Nat::min(18446744073709551615, k), by omega);
         have size: k = formula(n.to_nat()) := cong_fn(formula, BitVec::resize_to_nat(32, 64, by omega, n));
-        rw(cap, exact, twice(4294967295, 18446744073709551615, k, by omega), size);
-        Refl()
+        Saturation::compose(32, 64, k, by omega).trans(cong_fn(λ j => Saturation::clip(32, j), size))
     }
 
     theorem llp64(n: u32): Exported::LLP64::compressBound.returns((n, ()), Ok(narrow(n))) {

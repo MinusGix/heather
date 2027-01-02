@@ -4,32 +4,22 @@ import self::bound;
 import self::wrapper;
 import self::size;
 import self::zlib_graph;
-import std::data::bitvec::ring;
+import std::word;
 
 namespace C::Bound {
     // Adding the overhead only after checking for space implements
     // saturation. This part works for any pair of unsigned 64-bit words.
     theorem saturating_add(n, d: u64):
-        let limit: u64 := 18446744073709551615;
-        (if limit - n < d { limit } else { n + d }) =
-        BitVec::of_nat(Nat::min(18446744073709551615, n.to_nat() + d.to_nat()))
+        let limit: u64 := BitVec::all_ones;
+        (if limit - n < d { limit } else { n + d }) = Saturation::clip(64, n.to_nat() + d.to_nat())
     {
-        let limit: u64 := 18446744073709551615;
-        if over: limit - n < d {
-            have top := min_eq_l(18446744073709551615, n.to_nat() + d.to_nat(), by omega);
-            rw(top);
-            Refl()
-        } else {
-            have right := min_eq_r(18446744073709551615, n.to_nat() + d.to_nat(), by omega);
-            rw(right, BitVec::of_nat_add(64, n.to_nat(), d.to_nat()), BitVec::of_nat_to_nat(n), BitVec::of_nat_to_nat(d));
-            Refl()
-        }
+        Saturation::before(n, d)
     }
 
     theorem ahead(n: u64): compressBound_z(n) = outcome(n) {
         have total: n.to_nat() + extra(n).to_nat() = formula(n.to_nat()) :=
             cong_fn(λ m => n.to_nat() + m, amount(n));
-        have exact := cong_fn(λ (k: ℕ) => BitVec::of_nat(Nat::min(18446744073709551615, k), n := 64), total);
+        have exact := cong_fn(λ k => Saturation::clip(64, k), total);
         saturating_add(n, extra(n)).trans(exact)
     }
 

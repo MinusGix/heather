@@ -4,6 +4,6 @@ import std::word;
 
 fn compressBound_z(n: u64) → u64 {
     let overhead := (n >> 12) + (n >> 14) + (n >> 25) + 13;
-    let limit: u64 := 18446744073709551615;
+    let limit: u64 := BitVec::all_ones;
     if limit - n < overhead { limit } else { n + overhead }
 }

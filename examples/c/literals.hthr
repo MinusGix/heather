@@ -1,0 +1,27 @@
+// Evaluate a cast or a shift with a literal right operand without
+// reducing a closed word operation in the kernel.
+import self::machine;
+import std::data::bitvec::nat;
+import std::core::result;
+import std::tactic::ground;
+
+namespace C::Expr {
+    theorem shifted(
+        { s: Scope }, { w: ℕ }, { args: s.Values() }, { env: s.Env() }, { e: Expr(s, w) }, { x: BitVec(w) },
+        left: e.eval(args, env) = Ok(x),
+        k, n: ℕ,
+        fits: n < 2 ^ k,
+        count: n < w,
+    ): Expr::shift_right(w, k, e, Expr::literal(k, BitVec::of_nat(n))).eval(args, env) = Ok(x.shift_right(n)) {
+        have right := BitVec::to_nat_of_nat(k, n, fits);
+        by ground(Expr::eval, Expr::evaluate, Scope::fixed, left, right, leb_true(count))
+    }
+
+    theorem cast({ s: Scope }, args: s.Values(), env: s.Env(), k, w, n: ℕ, fits: n < 2 ^ k):
+        Expr::convert(k, w, Expr::literal(k, BitVec::of_nat(n)), s := s).eval(args, env) = Ok(BitVec::of_nat(n))
+    {
+        have same := cong_fn(λ m => BitVec::of_nat(m, n := w), BitVec::to_nat_of_nat(k, n, fits));
+        have value: Expr::literal(k, BitVec::of_nat(n), s := s).eval(args, env) = Ok(BitVec::of_nat(n)) := Refl();
+        Expr::converted(value, w).trans(cong_fn(λ v => Ok<BitVec(w), Fault>(v), same))
+    }
+}

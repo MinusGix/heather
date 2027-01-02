@@ -1,0 +1,80 @@
+// Detect overflow before or after an unsigned addition. Keep the word
+// width abstract throughout, including in the mathematical result.
+export import self::expr::bounds;
+import std::word;
+import std::data::bitvec::facts;
+import std::data::bitvec::ring;
+
+namespace C::Saturation {
+    fn clip(w, k: ℕ) → BitVec(w) { BitVec::of_nat(Nat::min(Source::Limit::maximum(w), k)) }
+
+    theorem full(w, k: ℕ, large: 2 ^ w <= k): clip(w, k) = BitVec::all_ones {
+        have e := min_eq_l(2 ^ w - 1, k, by omega);
+        cong_fn(λ m => BitVec::of_nat(m, n := w), e).trans(Source::Limit::all(w))
+    }
+
+    theorem room(w, k: ℕ, small: k < 2 ^ w): clip(w, k) = BitVec::of_nat(k) {
+        cong_fn(λ m => BitVec::of_nat(m, n := w), min_eq_r(2 ^ w - 1, k, by omega))
+    }
+
+    theorem value(w, k: ℕ): clip(w, k).to_nat() = Nat::min(Source::Limit::maximum(w), k) {
+        have max := pow_two_pos(w);
+        have hi := min_le_l(2 ^ w - 1, k);
+        BitVec::to_nat_of_nat(w, Nat::min(2 ^ w - 1, k), by omega)
+    }
+
+    theorem limits(a, b: ℕ, bits: a <= b): Source::Limit::maximum(a) <= Source::Limit::maximum(b) {
+        have more := pow_le_pow_r(2, a, b, by omega, bits);
+        rw(Source::Limit::maximum);
+        by omega
+    }
+
+    theorem twice(lo, hi, k: ℕ, limits: lo <= hi): Nat::min(lo, Nat::min(hi, k)) = Nat::min(lo, k) {
+        have l := min_le_l(lo, k);
+        have r := min_le_r(lo, k);
+        le_antisym(
+            le_min(lo, k, _, min_le_l(lo, Nat::min(hi, k)), le_trans(min_le_r(lo, Nat::min(hi, k)), min_le_r(hi, k))),
+            le_min(lo, Nat::min(hi, k), _, l, le_min(hi, k, _, le_trans(l, limits), r)),
+        )
+    }
+
+    theorem compose(a, b, k: ℕ, bits: a <= b): clip(a, clip(b, k).to_nat()) = clip(a, k) {
+        rw(value(b, k));
+        cong_fn(λ m => BitVec::of_nat(m, n := a), twice(_, _, k, limits(a, b, bits)))
+    }
+
+    theorem exact({ w: ℕ }, x, y: BitVec(w), ok: ¬(x + y < x)): (x + y).to_nat() = x.to_nat() + y.to_nat() {
+        by omega
+    }
+
+    theorem overflow({ w: ℕ }, x, y: BitVec(w), small: x + y < x): 2 ^ w <= x.to_nat() + y.to_nat() {
+        by omega
+    }
+
+    theorem after({ w: ℕ }, x, y: BitVec(w)):
+        (if x + y < x { BitVec::all_ones } else { x + y }) = clip(w, x.to_nat() + y.to_nat())
+    {
+        if wraps: x + y < x {
+            full(w, _, overflow(x, y, wraps)).symm
+        } else {
+            have ok := exact(x, y, wraps);
+            rw(ok.symm, room(w, (x + y).to_nat(), BitVec::to_nat_lt_pow(x + y)), BitVec::of_nat_to_nat(x + y));
+            Refl()
+        }
+    }
+
+    theorem before({ w: ℕ }, x, y: BitVec(w)):
+        let last := BitVec::all_ones(n := w);
+        (if last - x < y { last } else { x + y }) = clip(w, x.to_nat() + y.to_nat())
+    {
+        let last := BitVec::all_ones(n := w);
+        have top := BitVec::to_nat_all_ones(w);
+        if wraps: last - x < y {
+            full(w, x.to_nat() + y.to_nat(), by omega).symm
+        } else {
+            have fits: x.to_nat() + y.to_nat() < 2 ^ w := by omega;
+            rw(room(w, x.to_nat() + y.to_nat(), fits), BitVec::of_nat_add(w, x.to_nat(), y.to_nat()), BitVec::of_nat_to_nat(x), BitVec::of_nat_to_nat(y));
+            Refl()
+        }
+    }
+}
