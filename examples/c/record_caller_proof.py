@@ -7,6 +7,7 @@ HEADER = """import self::first::comparison;
 import self::second::comparison;
 import self::chain;
 import examples::c::tactic::calls;
+import examples::c::tactic::relabel;
 import examples::c::tactic::scan_codes;
 import std::core::option;
 import std::core::result;
@@ -26,7 +27,8 @@ def calls(plan):
             first({args}), second({args}, argument(a)))
     {{
         by c_calls(Outer::route, chain({args}, argument(a), Refl()),
-            {f}::old, {g}::old, {f}::declared, {g}::declared)
+            {f}::old, {g}::old, {f}::declared, {g}::declared,
+            by c_relabel(Outer::label, {f}::closed, {f}::declared))
     }}
 
     theorem run({plan.first.bind}, s: Store::Space, m: Store::Pointers::Heap,

@@ -1,0 +1,18 @@
+// Reuse the first function's computed parameter layout in the caller.
+export import examples::c::record::rename;
+import std::core::option;
+import std::tactic::say;
+import std::text::string;
+
+theorem c_relabel(
+    { model: C::DataModel }, { h: C::Source::Records::Header }, { f: C::Source::Records::Interface },
+    { c: C::Source::Records::Catalog }, label: C::Source::Text,
+    table: C::Source::Records::collect(model, h.items) = Some(c),
+    declared: h.resolve(model) = Some(f),
+    free: OrSay(C::Source::Records::Forward::free(c, h, label) = true,
+        "function name conflicts with a parameter, a typedef or an enum constant") := by compute,
+): C::Source::Records::Forward::rename(h, label).resolve(model)
+    = Some(C::Source::Records::Forward::outer(f, label))
+{
+    C::Source::Records::Forward::renamed(table, declared, free)
+}

@@ -1,0 +1,34 @@
+// The wrapper has the same parameter declarations as the first
+// callee. Reuse the entire parameter and layout derivation. The new
+// name must still pass the two tests that depend on that name.
+export import self::forward;
+import examples::c::source::bindings;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::traverse;
+
+namespace C::Source::Records::Forward {
+    fn free(c: Catalog, h: Header, label: Text) → Bool {
+        c.vacant(label) && distinct([label, ..variables(h)])
+    }
+
+    theorem renamed(
+        { model: DataModel }, { h: Header }, { label: Text }, { f: Interface }, { c: Catalog },
+        table: collect(model, h.items) = Some(c),
+        declared: h.resolve(model) = Some(f),
+        fresh: free(c, h, label),
+    ): rename(h, label).resolve(model) = Some(outer(f, label)) {
+        rw(Header::resolve, table, Option::bind_ret_l, Catalog::interface) in declared;
+        have ⟨_, _, rest⟩ := Option::bind_split(_, _, _, declared);
+        have ⟨ps, read, finish⟩ := Option::bind_split(_, _, _, rest);
+        have ⟨_, guard, result⟩ := Option::bind_split(_, _, _, finish);
+        have same: Interface::mk(h.signature.name, ps, c.constants) = f := Option::some_inj(result);
+        have items: collect(model, rename(h, label).items) = Some(c) := table;
+        have step: rename(h, label).signature.params.traverse_option(c.parameter(model)) = Some(ps) := read;
+        have ready: (c.vacant(rename(h, label).signature.name)
+            && distinct([rename(h, label).signature.name, ..rename(h, label).signature.params.map(λ p => p.name)])) = true := fresh;
+        rw(Header::resolve, items, Option::bind_ret_l, Catalog::interface, ready, Option::guard_true,
+            Option::bind_ret_l, step, Option::bind_ret_l, guard, Option::bind_ret_l, -same);
+        Refl()
+    }
+}

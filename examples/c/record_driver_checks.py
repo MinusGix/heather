@@ -73,6 +73,7 @@ def caller(out, data, plans):
 def bindings(out, plans):
     tests = ["import self::caller;", CALLER]
     names = []
+    expected = []
     for m, p in plans.items():
         name = "unrelated_" + m
         names.append(name)
@@ -83,12 +84,25 @@ def bindings(out, plans):
             first({p.first.args}), second({p.use}))
     {{
         by c_calls(Outer::route, chain({p.use}, same),
-            {f}::old, {g}::old, {f}::declared, {g}::declared)
+            {f}::old, {g}::old, {f}::declared, {g}::declared,
+            by c_relabel(Outer::label, {f}::closed, {f}::declared))
     }}
 }}""")
+        expected.append("use the forwarded argument environment")
+        name = "collision_" + m
+        names.append(name)
+        root = symbol(p.first.root)
+        tests.append(f"""namespace {p.name} {{
+    theorem {name}: Forward::rename(First::decls, {root}).resolve({f}::model) =
+        Some(Forward::outer({f}::interface, {root}))
+    {{
+        by c_relabel({root}, {f}::closed, {f}::declared)
+    }}
+}}""")
+        expected.append("function name conflicts with a parameter")
     found = refuses(out / "bad_bindings.hthr", "\n\n".join(tests) + "\n", names, marker="by c_calls")
-    require(all("use the forwarded argument environment" in x for x in found), found)
-    print(f"  rejected {len(names)} independent argument environments")
+    require(all(want in msg for want, msg in zip(expected, found, strict=True)), found)
+    print(f"  rejected {len(names)} independent argument environments or conflicting names")
     return len(names)
 
 

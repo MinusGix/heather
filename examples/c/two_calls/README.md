@@ -56,9 +56,10 @@ Open `caller.hthr` in the output directory.
 
 | Proof | What it checks |
 | --- | --- |
-| [`c_scan`](../tactic/scan.hthr) | The bytes give exactly this token sequence, including both prototypes. |
+| [`c_scan_codes`](../tactic/README.md#check-each-byte-as-a-number) | The bytes give exactly this token sequence, including both prototypes. |
 | [`c_route`](../tactic/route.hthr) | The [parser](../record/applications.hthr) reads the shared declarations, two prototypes, the wrapper signature and two calls. The [route](../record/route.hthr) checks both calls against the two definitions. |
 | [`c_calls`](../tactic/calls.hthr) | The outer signature resolves to the first interface under the new name. The two inputs refer to the same typed record. |
+| [`c_relabel`](../tactic/relabel.hthr) | Reuse the first callee's [checked parameters](../record/rename.hthr) and collected declarations. Test the wrapper's name against the parameters, typedefs and enum constants. |
 | [`Forward::Run`](../record/forward.hthr) | One input environment and heap suffice. `advance` receives the address of the third formal in the caller. Its input heap is the actual output of `describe`. |
 | [`Returned::source`](execution.hthr) | With a compiled caller, the outer machine return projects to the same source judgment. Both returns share their results with this projection. |
 
@@ -76,6 +77,11 @@ signature, reorder arguments, redirect the pointer, reverse the
 calls, omit or repeat a call, drop the closing brace or append an
 extra token. Both models also reject a proof that supplies a separate
 argument environment in place of the one derived from the caller.
+They also reject a proposed wrapper name equal to the first callee's
+record parameter. In the packet example `c_relabel` cuts the reference
+cost of `calls` from 56,435,482 steps on LP64 and 53,843,275 on LLP64
+to 1,109,626 steps on each model. This rule reuses the proof that a
+parameter is a record pointer and that its layout has been resolved.
 
 ## Link the three files
 
