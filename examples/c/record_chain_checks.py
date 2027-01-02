@@ -3,6 +3,7 @@
 from argparse import Namespace
 from copy import deepcopy
 from pathlib import Path
+from shlex import quote
 
 from field_checks import refuses
 from k1 import check, require
@@ -15,6 +16,7 @@ from record_questions import Context
 from record_infer import propose
 from record_proof import PREFIX, client
 from record_text import read
+import record_replacements
 
 
 def unit(out, name, raw, info):
@@ -78,6 +80,38 @@ def forwarding(good):
         item.split("(")[0].split()[-1] for item in tests]
 
 
+def revisions(out, ctx, folder, raw):
+    """Reuse a caller with independent edits to its two source files."""
+    top = header(False) + record_replacements.header(False)
+    first, second = out / "first edit.c", out / "second edit.c"
+    first.write_bytes((folder / "after.c").read_bytes().replace(b"    p->data = data;\n", b""))
+    advance = (folder / "advance.c").read_bytes()
+    second.write_bytes(advance.replace(b"packet->", b"(packet)->"))
+    line = f"replace first {quote(str(first))} second {quote(str(second))}"
+    body, names, edits = record_replacements.buffer(line, 1, [ctx], out)
+    require(len(names) == 2 and set(edits) == {"first", "second"}, "expected two edited functions")
+    path, wire = out / "same.hthr", out / "same.k1"
+    path.write_text(top + body)
+    check(path, wire=wire, seconds=600, arena_fuel=3_000_000_000)
+    slice_proof(path, wire, names, False, ref_fuel=250_000_000)
+
+    # Submit different contents under the same filenames. Only the
+    # successful first buffer can use the result of the original proof.
+    for i, (side, path, src, theorem, evidence) in enumerate([
+        ("first", first, raw.replace(b"p->kind = kind;", b"p->kind = 0;"), "same", "Permutation::Solution"),
+        ("first", first, raw.replace(b"p->length = length;", b""), "same", "Permutation::Solution"),
+        ("second", second, advance.replace(b"++", b"--"), "same", "Permutation::Solution"),
+        ("second", second, advance.replace(b"advance", b"other"), "parsed", "different declarations"),
+    ]):
+        path.write_bytes(src)
+        body, _, _ = record_replacements.buffer(f"replace {side} {quote(str(path))}", i + 2, [ctx])
+        refuses(out / f"rejected{i}.hthr", top + body, theorem, marker=evidence)
+    for side in edits:
+        require((out / edits[side]["file"]).read_bytes() != Path(edits[side]["path"]).read_bytes(),
+                "the earlier file snapshot was not retained")
+    return 4
+
+
 def questions(tmp):
     """Update a field, carry another through a call and leave a third alone."""
     folder = Path(__file__).parent / "record" / "packet"
@@ -123,7 +157,7 @@ def questions(tmp):
         bad += body.split("\n\n    theorem resolved", 1)[0].replace("theorem solve(", f"theorem {name}(") + "\n}\n"
     errors = refuses(out / "wrong.hthr", bad, names, marker="c_predict_chain")
     require(all("there is no instance" in e or "the function can write this field" in e for e in errors), errors)
-    return len(names)
+    return len(names) + revisions(out, ctx, folder, raw)
 
 
 def exercise(tmp, source, proposal):

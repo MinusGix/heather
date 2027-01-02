@@ -166,6 +166,78 @@ It rejected a claim with the wrong sign and one requiring the incoming
 `data` argument in the record. An unsuccessful clause prevents the whole
 conjunction from becoming an exported theorem.
 
+## Try a replacement inside the caller
+
+Stay in the same session and supply a complete file for either callee.
+For example, [the edit to `describe`](packet/after.c) reverses all
+three stores. The caller, the second call and all the linked files
+stay fixed for this question.
+
+```sh
+python3 examples/c/record_ask.py target/packet-linked --out target/revised \
+  --ask 'replace first examples/c/record/packet/after.c' \
+  --ask 'p->length == length + 1'
+```
+
+| Command | What is compared |
+| --- | --- |
+| `replace first FILE` | Replace the first function, run the same second one. |
+| `replace second FILE` | Enter a new second body with the actual result of the first. |
+| `replace first A second B` | Use both edited bodies in the same execution. |
+| `replace first "file with spaces.c"` | Quoted paths are relative to the working directory unless absolute. |
+
+Each request starts with the imported program. A successful comparison
+leaves the next question about the original files. You can edit a file
+in place and resubmit the same line. `editN-first.c` or `editN-second.c`
+and the digest in `report.json` record the exact bytes used in that
+submission. The comparison does not invoke a compiler or a linker.
+
+### What is preserved
+
+1. [Read the replacement](../record_replacements.py) with the original
+   declarations and signature. The proof checks the tokens and types,
+   builds the action list and tries [`c_reorder`](../tactic/reorder.hthr).
+   A changed name or incompatible argument list fails here.
+2. [Compare both runs](replacement.hthr) from the same initial C heap.
+   Even if the first bodies use different write orders, the second
+   calls start from heaps that agree at every address. The [composition
+   rule](../writes/bind.hthr) also checks that failure of either
+   sequence implies failure of the other. Failure refers to this
+   interpreter's domain.
+3. [Use an actual machine return](../two_calls/replace.hthr). Given
+   the same entry hypotheses as the linked program, its final memory
+   also represents the new C result. Agreement covers **every C cell**,
+   including unknown cells and fragments of stored pointers. Machine
+   representation covers live, defined bytes under the memory map.
+   The stack, code addresses and order of memory requests can differ.
+
+A successful answer gives two claims for each data model, plus one
+per linked build. The first source claim compares domains and heaps.
+The second supplies a successful execution under the contract. The
+machine claims all concern the binaries you opened. To check a new
+binary too, import it with its new source and ask the reverse question.
+
+The rule currently proves permutations of independent writes. Changing
+a value, crossing possibly overlapping accesses or deleting a redundant
+store may defeat it. A rejected comparison alone establishes no
+difference in behavior.
+
+### Measurements
+
+With the three packet sources, replacing the first function took
+311 ms after opening the source proofs. With all 35 linked builds it
+took 659 ms for 39 claims. Replacing both functions together took
+261 ms and 412 ms respectively. The second edit spelled `packet`
+as `(packet)` in the increment. These are individual editor replies
+under concurrent load. Opening the sessions took 3.72 s and 42.13 s.
+
+Both sessions rejected a deleted store, a decrement, a changed function
+name and a different value for `kind`. Submitting the second edit, both
+edits and a three-field claim afterwards still worked. At end of input
+the two kernels replayed 14 source claims in 1,766 entries and 154
+source and machine claims in 17,440 entries. Both editor exports
+matched their corresponding standalone proofs.
+
 ## What to do with a failed question
 
 Try `p->active.count == old + 2`, `keep p->status`, then a correct

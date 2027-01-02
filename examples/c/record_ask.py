@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ask about a field after one function or an entire forwarding caller."""
+"""Check fields and proposed callee edits on an imported C function or a forwarding caller."""
 
 import argparse
 import json
@@ -15,6 +15,7 @@ from rapid import slice_proof
 import record_chain_questions
 from record_proof import PREFIX
 import record_questions
+import record_replacements
 from record_questions import Context
 
 
@@ -152,9 +153,17 @@ def questions(lines):
 
 def explanation(error):
     """Distinguish ordinary failed proofs from an unexpected checker error."""
+    if "different declarations, signature or body" in error:
+        return "the replacement does not match the checked declarations and signature"
+    if "cannot resolve the types or field path of assignment" in error:
+        return "the replacement has an unresolved field or incompatible value"
+    if "cannot move a write across a possibly overlapping field" in error:
+        return "the writes may overlap"
     if "the function can write this field" in error:
         return "the contract writes this field"
     if "there is no instance of" in error:
+        if "Permutation::Solution" in error:
+            return "no proof that the edit preserves the writes"
         if "Query::Pick" in error:
             return "the checked postcondition does not give that value"
         if "Named::Meaning" in error:
@@ -169,7 +178,10 @@ def explanation(error):
 def edit(out, lines, contexts, info):
     caller = "caller" in info["inputs"]
     proof = record_chain_questions if caller else record_questions
-    top = proof.header(bool(info["objects"]))
+    compiled = bool(info["objects"])
+    top = proof.header(compiled)
+    if caller:
+        top += record_replacements.header(compiled)
     count = sum(len(ctx.images) for ctx in contexts) if caller else len(info["objects"])
     unit = "linked builds" if caller else "objects"
     template = out / "answers.hthr"
@@ -181,8 +193,13 @@ def edit(out, lines, contexts, info):
               f"Checking {len(contexts)} layouts and {count} {unit}.", flush=True)
         for i, line in enumerate(questions(lines), 1):
             start = perf_counter_ns()
+            edits = {}
             try:
-                body, roots = proof.buffer(line, i, contexts, "after" in info["inputs"])
+                if line.split(maxsplit=1)[:1] == ["replace"]:
+                    require(caller, "replacement questions need a run with --caller")
+                    body, roots, edits = record_replacements.buffer(line, i, contexts, out)
+                else:
+                    body, roots = proof.buffer(line, i, contexts, "after" in info["inputs"])
             except RuntimeError as exc:
                 rows.append(dict(query=line, status="invalid", reason=str(exc)))
                 print(f"Invalid    {line}  ({exc})", flush=True)
@@ -192,6 +209,8 @@ def edit(out, lines, contexts, info):
             row = session.submit(path)
             row.update(query=line, file=path.name, sha256=digest(path),
                        wall_us=(perf_counter_ns() - start) // 1000)
+            if edits:
+                row["replacements"] = edits
             if row["status"] == "checked":
                 row["roots"] = roots
                 accepted.append(body)
@@ -228,6 +247,8 @@ def run(folder, out, lines, source_only):
         print(f"Identical exports. Both kernels checked {len(names)} claims.", flush=True)
     unchanged(folder, out, info)
     for row in rows:
+        for snapshot in row.get("replacements", {}).values():
+            require(digest(out / snapshot["file"]) == snapshot["sha256"], "changed replacement snapshot")
         if "file" in row:
             require(digest(out / row["file"]) == row["sha256"], "changed question")
     save(out / "report.json", result)
@@ -239,7 +260,7 @@ def main():
     cli.add_argument("folder", type=Path, help="a record import with --infer, --keep or --caller")
     cli.add_argument("--out", required=True, type=Path, help="a fresh folder for the answers")
     cli.add_argument("--source-only", action="store_true", help="skip all compiled calls")
-    cli.add_argument("--ask", action="append", help="a question such as 'p->x == old + 1' or 'keep p->y' "
+    cli.add_argument("--ask", action="append", help="a question such as 'p->x == old + 1', 'keep p->y' or 'replace first edit.c' "
                      "(repeatable, default reads one line at a time until EOF)")
     args = cli.parse_args()
     try:

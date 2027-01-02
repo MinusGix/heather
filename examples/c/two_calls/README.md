@@ -259,6 +259,11 @@ to prove `p->length == length + 1` or `p->data == data` on the
 selected builds. The answer concerns both the final C heap and the
 bytes in machine memory after the two calls.
 
+[Try a different callee](../record/ask.md#try-a-replacement-inside-the-caller)
+with `replace first examples/c/record/packet/after.c`. This compares
+the full C results and proves that memory at the existing machine
+return also represents the edited result.
+
 ## Call the exports
 
 Use the [packet test](../record/packet/observe.c) with these freshly
