@@ -45,12 +45,6 @@ std::data::bitvec::width::WordMode::items_per_word_mul
 std::data::bitvec::width::WordMode::items_per_word_pos
 std::data::bitvec::width::WordMode::items_per_word_self
 std::data::bitvec::width::WordMode::sample_ops
-# std::data::lanes: loops that count with a word, and what is proved of them. That such a loop ends is a fact about words below 2^64, and each loop carries a copy of its proof (issues/proofs-in-definitions-as-theorems.md)
-std::data::lanes::Bytes::copy_sum_by_same
-std::data::lanes::Bytes::copy_until::loop_eq
-std::data::lanes::Bytes::copy_until_by_same
-std::data::lanes::first::Loop::search_in_lanes
-std::data::lanes::rounds::Lanes::rounds_while::loop_eq
 std::data::map::route::path_of_a_million
 std::data::tree::balanced::Tree::joined_turn_left
 std::data::tree::balanced::Tree::joined_turn_right

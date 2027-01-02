@@ -218,7 +218,7 @@ fn Bytes::copy_sum_by(
 theorem Bytes::copy_sum_by_same(
     n, m: ℕ, some: 0 < n, xs: List<u8>, out: Buffer(u8, m), p: m <= xs.len(), fits: m < 2 ^ 64,
 ): Bytes::copy_sum_by(n, m, some, xs, out, p, fits) = Bytes::copy_sum(m, xs, out, p) {
-    Loop::count_widened(some, fits, Bytes::copy_sum_body(n, m, xs, out, p)).symm
+    Loop::count_widened_loop(some, fits, Bytes::copy_sum_body(n, m, xs, out, p), Bytes::copy_sum::loop(m, xs, out, p), Refl()).symm
 }
 
 // # Writing until a test
@@ -262,11 +262,28 @@ fn Bytes::copy_until_by(
     Bytes::copy_until(m, stop, xs, s.snd, p, fits, s.fst)
 }
 
+// The buffer changes between the block copy and the scalar tail.
+// They use the same loop. Change its starting state before running it.
+theorem Bytes::resume_copy(
+    m: ℕ, stop: u8, xs: List<u8>, out: Buffer(u8, m), p: m <= xs.len(), fits: m < 2 ^ 64, { i: u64 },
+    { buf: Buffer(u8, m) },
+    blocks: Bytes::copy_until::loop(m, stop, xs, out, p, fits).run((0, out))
+        = Bytes::copy_until::loop(m, stop, xs, out, p, fits).run((i, buf)),
+): Bytes::copy_until(m, stop, xs, buf, p, fits, i) = Bytes::copy_until(m, stop, xs, out, p, fits, 0) {
+    have same: Bytes::copy_until::loop(m, stop, xs, buf, p, fits) = Bytes::copy_until::loop(m, stop, xs, out, p, fits) :=
+        Refl();
+    cong_fn(λ l => l.run((i, buf)), same).trans(blocks.symm)
+}
+
 theorem Bytes::copy_until_by_same(
     n, m: ℕ, some: 0 < n, stop: u8, xs: List<u8>, out: Buffer(u8, m), p: m <= xs.len(), fits: m < 2 ^ 64,
 ): Bytes::copy_until_by(n, m, some, stop, xs, out, p, fits) = Bytes::copy_until(m, stop, xs, out, p, fits, 0) {
     let loop := Bytes::copy_until::loop(m, stop, xs, out, p, fits);
-    Loop::while_widened(some, fits, loop, Refl(), λ i out => (i, out), Bytes::goes(m, stop, xs, p), Widened::write(Gives::read(n, m, xs, one = λ i h => lt_of_lt_of_le(h, p)), out), 0,
-        λ i v h g => Condition::also_yes(_, h, Eq::trans(cong_fn(λ there => at(xs, i.to_nat(), there) != stop, le_unique(_, _, _, _)), g)),
-        λ i v h there => cong_args(λ g there => ((i + 1, Buffer::set(m, v, i.to_nat(), at(xs, i.to_nat(), g), there)): u64 × Buffer(u8, m)), le_unique(_, _, _, _), le_unique(_, _, _, _))).symm
+    have blocks := Loop::while_updating(n, m, some, fits, loop, Refl(), Bytes::goes(m, stop, xs, p),
+        one = λ i v h => Buffer::set(m, v, i, at(xs, i, lt_of_lt_of_le(h, p)), h),
+        λ i v h g => Condition::also_yes(_, h, g),
+        λ i v h there => Refl(),
+        round = λ i there out => Lanes::store(out, i, Lanes::load(xs, i, n, le_trans(there, p)), there),
+        Rounds::store(Gives::read(n, m, xs, p, one = λ i h => lt_of_lt_of_le(h, p))), 0, out);
+    Bytes::resume_copy(m, stop, xs, out, p, fits, blocks)
 }

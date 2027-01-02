@@ -185,6 +185,18 @@ namespace Rounds({ n, m: Nat }) {
     }
 }
 
+// A vector store ignores the old value at each place. Only the
+// correspondence between the block and its scalar values is needed.
+theorem Rounds::store<A>(
+    { n, m: ℕ }, { value: (i: ℕ) → i < m → A }, { block: (i: ℕ) → i + n <= m → Lanes<A, n> },
+    gives: Gives(n, m, value, block),
+):
+    Rounds(n, m, λ i out h => Buffer::set(m, out, i, value(i, h), h),
+        λ i there out => Lanes::store(out, i, block(i, there), there), λ (out: Buffer(A, m)) => out)
+{
+    Rounds::write(value = λ i h _ => value(i, h), block = λ i h _ => block(i, h), λ _ => gives)
+}
+
 // # The loops, as a processor counts
 
 namespace Lanes {
@@ -229,18 +241,6 @@ namespace Lanes {
             i := i + BitVec::of_nat(n);
         }
         (i, wide)
-    }
-
-    theorem none_stops(
-        { n, m: ℕ }, { fits: m < 2 ^ 64 }, { go: (i: u64) → There(m, i) → Bool }, i: u64, there: i.to_nat() + n <= m,
-        none: stops(n, m, fits, go, i, there).any() = false,
-        j: ℕ,
-        less: j < n,
-        h: There(m, i + BitVec::of_nat(j)),
-    ): go(i + BitVec::of_nat(j), h) {
-        have one: (! go(i + BitVec::of_nat(j), There::yes(by omega))) = false :=
-            List::any_false_iff.mp(none)(_, nth_mem(nth_list_of(n, _, j, less)));
-        cong_fn(go(i + BitVec::of_nat(j)), Bool::yes_unique(h, _)).trans(data_flip_no(_, one))
     }
 }
 
@@ -366,6 +366,26 @@ namespace Loop {
             },
             (i, t),
         )
+    }
+
+    // When a round leaves the same kind of state as the scalar body,
+    // resume at the word index and value returned by the block loop.
+    theorem while_updating<V, R>(
+        n, m: ℕ, some: 0 < n, fits: m < 2 ^ 64, { measure: u64 × V → ℕ }, { P: u64 × V → Sort },
+        { test: (s: u64 × V) → Decide<P(s)> }, { after: (s: u64 × V) → P(s) → u64 × V },
+        { less: (s: u64 × V) → (h: P(s)) → measure(after(s, h)) < measure(s) }, { result: u64 × V → R },
+        l: Loop<u64 × V, R>,
+        known: l = Loop::repeat(measure, P, test, after, less, result),
+        go: (i: u64) → There(m, i) → Bool, { one: (i: ℕ) → V → i < m → V },
+        goes: ∀ i: u64, ∀ v: V, ∀ h: There(m, i), go(i, h) → P((i, v)),
+        next: ∀ i: u64, ∀ v: V, ∀ h: P((i, v)), ∀ there: i.to_nat() < m, after((i, v), h) = (i + 1, one(i.to_nat(), v, there)),
+        { round: (i: ℕ) → i + n <= m → V → V },
+        right: Rounds(n, m, one, round, λ v => v),
+        i: u64, t: V,
+    ):
+        l.run((i, t)) = l.run((Lanes::rounds_while(n, m, some, fits, go, round, i, t).fst, Lanes::rounds_while(n, m, some, fits, go, round, i, t).snd))
+    {
+        while_in_rounds(n, m, some, fits, l, known, λ i v => (i, v), go, goes, next, right, i, t)
     }
 }
 
@@ -550,6 +570,17 @@ namespace Loop {
         body: Widened(n, m, one, s),
     ): Loop::count(m, one).run((0, s)) = body.run(some, fits) {
         cong_fn(λ s => Loop::count(m, one).run((0, s)), body.begins.symm).trans(count_in_rounds(n, m, some, fits, body.right, body.start))
+    }
+
+    // Use a named loop in the statement so that the body is compared
+    // before a particular starting state is supplied.
+    theorem count_widened_loop<S>(
+        { n, m: ℕ }, some: 0 < n, fits: m < 2 ^ 64, { one: (i: ℕ) → S → i < m → S }, { s: S },
+        body: Widened(n, m, one, s), l: Loop<ℕ × S, S>,
+        known: l = Loop::count(m, one),
+    ): l.run((0, s)) = body.run(some, fits) {
+        rw(known);
+        Loop::count_widened(some, fits, body)
     }
 
     // The same with one smaller block between the large ones and the rest.

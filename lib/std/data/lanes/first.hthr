@@ -214,6 +214,18 @@ namespace Lanes {
         of(n, λ j less => ! go(i + BitVec::of_nat(j), There::yes(by omega)))
     }
 
+    theorem none_stops(
+        { n, m: ℕ }, { fits: m < 2 ^ 64 }, { go: (i: u64) → There(m, i) → Bool }, i: u64, there: i.to_nat() + n <= m,
+        none: stops(n, m, fits, go, i, there).any() = false,
+        j: ℕ,
+        less: j < n,
+        h: There(m, i + BitVec::of_nat(j)),
+    ): go(i + BitVec::of_nat(j), h) {
+        have one: (! go(i + BitVec::of_nat(j), There::yes(by omega))) = false :=
+            List::any_false_iff.mp(none)(_, nth_mem(nth_list_of(n, _, j, less)));
+        cong_fn(go(i + BitVec::of_nat(j)), Bool::yes_unique(h, _)).trans(data_flip_no(_, one))
+    }
+
     // Goes on by `n` places as long as the loop stops at none of them.
     fn skip(n, m: ℕ, some: 0 < n, fits: m < 2 ^ 64, go: (i: u64) → There(m, i) → Bool, start: u64) → u64 {
         let mut i := start;
@@ -310,11 +322,7 @@ namespace Loop {
             have there: i.to_nat() + n <= m := Condition::yes(Nat::le_decide, Condition::also_left(more));
             have none: Lanes::stops(n, m, fits, go, i, there).any() = false :=
                 data_flip_yes(_, Condition::also_right(more));
-            h.trans(search_on(i, n, there, fits, λ j less h => {
-                have one: (! go(i + BitVec::of_nat(j), There::yes(by omega))) = false :=
-                    List::any_false_iff.mp(none)(_, nth_mem(nth_list_of(n, _, j, less)));
-                cong_fn(go(i + BitVec::of_nat(j)), Bool::yes_unique(h, _)).trans(data_flip_no(_, one))
-            }))
+            h.trans(search_on(i, n, there, fits, Lanes::none_stops(i, there, none)))
         };
     }
 }
