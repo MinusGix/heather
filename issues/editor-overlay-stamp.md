@@ -16,4 +16,8 @@ Run `scripts/test -p heather-k1-cli --test lsp unsaved_typing_and_unsaved_import
 
 The same messages to `scripts/capped target/release/heather lsp` at `1ab363b1e600165c73351bb27f336e1a42542938` failed in one of two attempts with a newly written file, and one of one with the timestamp set one minute in the past. The older file also reproduced the error in one of one attempts on the Wave A test build through `fedc95fe3`.
 
-`Found::new` saves the disk timestamp and length for the imported file even if it took the text from the editor. When the editor closes that file, the old disk stamp still agrees and `Found::holds` accepts the unsaved text. Only stamp text read from disk. An open file can still be compared by its text.
+## Fix
+
+`Found::new` used to save the disk timestamp and length for the imported file even if it took the text from the editor. When the editor closed that file, the old disk stamp still agreed and `Found::holds` accepted the unsaved text. Only stamp text read from disk. An open file can still be compared by its text.
+
+All three repetitions against the release server with the helper file one minute old cleared the type error after closing the unsaved helper.

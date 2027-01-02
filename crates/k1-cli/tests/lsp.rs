@@ -100,16 +100,20 @@ impl LspClient {
         }
     }
 
-    fn diagnostics(&mut self, uri: &str) -> Vec<Value> {
+    fn diagnostic_report(&mut self, uri: &str) -> Value {
         loop {
-            let msg = match self.notifications.pop_front() {
+            let mut msg = match self.notifications.pop_front() {
                 Some(m) => m,
                 None => self.receive(),
             };
             if msg["method"] == "textDocument/publishDiagnostics" && msg["params"]["uri"] == uri {
-                return msg["params"]["diagnostics"].as_array().unwrap().clone();
+                return msg["params"].take();
             }
         }
+    }
+
+    fn diagnostics(&mut self, uri: &str) -> Vec<Value> {
+        self.diagnostic_report(uri)["diagnostics"].as_array().unwrap().clone()
     }
 
     fn open(&mut self, uri: &str, text: &str) {
@@ -359,6 +363,10 @@ fn unsaved_typing_and_unsaved_imported_overlay() {
     let helper_disk = "fn val() -> Nat { 7 }\n";
     let main_disk = "import helper;\nfn use_val() -> Nat { val() }\n";
     fs::write(&helper_path, helper_disk).unwrap();
+    // Make the disk copy old enough to trust its timestamp on a second
+    // read. It must never stand for the unsaved text after the close.
+    fs::File::options().write(true).open(&helper_path).unwrap()
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(60)).unwrap();
     fs::write(&main_path, main_disk).unwrap();
 
     let helper_uri = uri_of(&helper_path);
@@ -1371,7 +1379,17 @@ fn an_edit_elsewhere_goes_first_and_the_slow_file_is_finished_after_it() {
     assert_eq!(msg["params"]["uri"], json!(other_uri), "the slow file came first: {msg}");
     assert_eq!(msg["params"]["version"], json!(2));
     assert!(waited < Duration::from_secs(1), "{waited:?}");
-    let diags = client.diagnostics(&slow_uri);
+    // The supervisor can first send an unversioned timeout for each slow
+    // theorem. The worker reports the version when it finishes the file.
+    let mut report = client.diagnostic_report(&slow_uri);
+    for _ in 0..3 {
+        if report["version"].is_number() { break }
+        let warning = &report["diagnostics"][0]["message"];
+        assert!(warning.as_str().is_some_and(|text| text.contains("time limit")), "{report:#?}");
+        report = client.diagnostic_report(&slow_uri);
+    }
+    assert_eq!(report["version"], json!(1), "{report:#?}");
+    let diags = report["diagnostics"].as_array().unwrap();
     let lines: Vec<_> = diags.iter().map(|d| d["range"]["start"]["line"].as_u64().unwrap()).collect();
     assert_eq!(lines.last(), Some(&5), "{diags:#?}");
     client.shutdown();
