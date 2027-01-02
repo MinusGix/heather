@@ -1,0 +1,70 @@
+// Value of CMOVcc after CMP. Equality can follow either path.
+// Keep all the condition flags from the instruction interpreter.
+export import examples::c::tactic::choose;
+import std::core::bool;
+import std::num::nat;
+import x86::Arith::Scalar;
+import x86::Base::Bits;
+import x86::Init::Basic;
+import x86::State::Control;
+import x86::Std::Nat;
+import x86::Syntax::Operand;
+import x86::Thread::Compare;
+
+namespace C::Select {
+    fn moved({ n: ℕ }, c: Cond, x, y: Bits(n), f: Flags) → Bits(n) {
+        if Cond::holds(Scalar::compareFlags(x, y, f), c) { x } else { y }
+    }
+
+    class Picks(c: Cond, order: Order) {
+        proof: (k: ℕ, x, y: Bits(Succ(k)), f: Flags) → moved(c, x, y, f) = order.answer(x, y),
+    }
+
+    theorem inclusive(x, y: ℕ): ble(x, y) = ! blt(y, x) {
+        match h: blt(y, x) {
+            true => {
+                have less: y < x := le_of_leb(h);
+                Decide::bit_of_not(Nat::le_decide, λ _ => by omega)
+            },
+            false => leb_true(le_of_not_lt(y, x, not_le_of_leb(h))),
+        }
+    }
+
+    theorem below(k: ℕ, x, y: Bits(Succ(k)), f: Flags):
+        Cond::holds(Scalar::compareFlags(x, y, f), Cond::below) = x.unsigned_lt_bit(y)
+    {
+        Compare::borrow_below(k, x, y)
+    }
+
+    theorem at_most(k: ℕ, x, y: Bits(Succ(k)), f: Flags):
+        Cond::holds(Scalar::compareFlags(x, y, f), Cond::belowOrEqual) = ! y.unsigned_lt_bit(x)
+    {
+        Compare::flags_le(k, x, y).trans(inclusive(x.to_nat(), y.to_nat()))
+    }
+
+    inst fn lt_move → Picks(Cond::below, Order::minimum) {
+        Picks::mk(λ k x y f => { rw(moved, below(k, x, y, f)); least(x, y) })
+    }
+
+    inst fn le_move → Picks(Cond::belowOrEqual, Order::minimum) {
+        Picks::mk(λ k x y f => { rw(moved, at_most(k, x, y, f), swap); least(y, x).trans(BitVec::umin_comm(y, x)) })
+    }
+
+    inst fn ge_move → Picks(Cond::aboveOrEqual, Order::maximum) {
+        Picks::mk(λ k x y f => {
+            have test: Cond::holds(Scalar::compareFlags(x, y, f), Cond::aboveOrEqual) = ! x.unsigned_lt_bit(y) :=
+                cong_fn(Bool::not, below(k, x, y, f));
+            rw(moved, test, swap);
+            most(y, x).trans(BitVec::umax_comm(y, x))
+        })
+    }
+
+    inst fn gt_move → Picks(Cond::above, Order::maximum) {
+        Picks::mk(λ k x y f => {
+            have test: Cond::holds(Scalar::compareFlags(x, y, f), Cond::above) = ! ! y.unsigned_lt_bit(x) :=
+                cong_fn(Bool::not, at_most(k, x, y, f));
+            rw(moved, test, swap, swap);
+            most(x, y)
+        })
+    }
+}

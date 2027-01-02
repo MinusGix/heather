@@ -1,0 +1,15 @@
+// One proof invocation per compiled body. The bytes and feature
+// proofs for the same instruction lists are in decode/choice_tests.
+import self::pick;
+import examples::c::decode::choice_tests;
+import x86::Base::Size;
+
+namespace C::Select::Test {
+    theorem linux: Executes(Object::Target::sysv, Size32Up::b32, Order::minimum, Decode::Choice::least) {
+        by c_pick
+    }
+
+    theorem windows: Executes(Object::Target::windows, Size32Up::b64, Order::maximum, Decode::Choice::most) {
+        by c_pick
+    }
+}

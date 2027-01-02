@@ -1204,3 +1204,37 @@ The selection includes `Input::packed` and `Input::full`. These
 numbers exclude loading and executing the actual programs. The
 comparison isolates a checking cost, with no change in the machine
 instruction or the C representation.
+
+## Prove the return of a conditional move
+
+[The examples](pick_tests.hthr) apply the same rule to two very different
+instruction lists. The System V one reads the low 32 bits of RDI and
+RSI. The Windows one reads all 64 bits of RCX and RDX.
+
+```heather
+theorem linux: Executes(Object::Target::sysv, Size32Up::b32, Order::minimum, Decode::Choice::least) {
+    by c_pick
+}
+```
+
+[The tactic](pick.hthr) recognizes CMP and MOV in either order, followed
+by a register CMOV and RET. The CMOV source identifies the candidate.
+The other argument must be the fallback copied into RAX. The comparison,
+move, condition, registers and widths must all agree. The [flag
+proof](../select/flags.hthr) handles both tie policies using the unsigned
+borrow and zero flags. A tie can select a different operand with exactly
+the same value.
+
+[Executes](../select/effect.hthr) quantifies over all inputs, permitted
+calls and choices of undefined values. Its [machine calculation](../select/run.hthr)
+reads the return address once, performs no other data access and returns
+the extremum in RAX. Writing EAX clears the high half. All other general
+registers except RSP, all vector registers and all memory are unchanged.
+The byte strings remain parameters of this rule. Use
+[`c_decode_block`](../decode/README.md#decode-conditional-moves) for
+the separate decode proof, including the processor's CMOV feature.
+
+The two examples replayed 3,719 entries in both kernels at 40 million
+steps per declaration. [Eleven negative tests](../pick_checks.py)
+include reversed comparison operands, a signed comparison, a copy to
+the wrong register, entry under the other ABI and a missing RET.

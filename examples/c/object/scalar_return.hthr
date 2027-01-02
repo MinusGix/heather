@@ -1,0 +1,50 @@
+// A register calculation with a single RET. Expose the full RAX
+// value and preserve every other general register except RSP.
+export import self::accounted;
+import std::core::option;
+import std::data::list::list;
+import x86::Base::Bits;
+import x86::Init::Basic;
+import x86::State::Control;
+import x86::Thread::Act;
+import x86::Thread::Asks;
+import x86::Thread::Calls;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Tree;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Straight {
+    struct ScalarReturn(v: View, value: Bits(64), w: View) {
+        back: HasReturned(v, w),
+        memory: w.mem = v.mem,
+        vectors: w.vec = v.vec,
+        result: w.gpr.rax = value,
+        registers: w.gpr = v.gpr with { rax = value, rsp = v.gpr.rsp + bv(8, 64) },
+    }
+
+    fn scalar(v: View, f: Flags, value: Bits(64)) → Run {
+        Run::mk([Need::lands(v.returnTo()), Need::reads(v.gpr.rsp, 8)],
+            v with { gpr = v.gpr with { rax = value, rsp = v.gpr.rsp + bv(8, 64) }, rip = v.returnTo(), flags = f })
+    }
+
+    // This equation talks about the existing instruction interpreter.
+    // Any other request, even a read, would change its result.
+    fn Calculates(lines: Code, v: View, f: Flags, value: Bits(64)) → Sort {
+        (us: ℕ → Undefined) → run(lines, v, us) = Some(scalar(v, f, value))
+    }
+
+    theorem Calculates::returns(
+        { lines: Code }, { v: View }, { f: Flags }, { value: Bits(64) },
+        h: Calculates(lines, v, f, value),
+        { own: Rights },
+        called: Called(own, v),
+        kept: f.df = v.flags.df,
+    ): Accounted(own, lines, v, returning(v, []), ScalarReturn(v, value)) {
+        λ us => ⟨scalar(v, f, value), h(us), Refl(),
+            Rights::reading(v.gpr.rsp, 8, called.readable), called.lands,
+            ScalarReturn::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), kept.trans(called.up)),
+                Refl(), Refl(), Refl(), Refl())⟩
+    }
+}

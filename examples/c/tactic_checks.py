@@ -7,6 +7,7 @@ from pathlib import Path
 import assignment_checks
 import calculation_checks
 import decoder_checks
+import pick_checks
 import definition_checks
 import expression_checks
 import syntax_checks
@@ -1693,6 +1694,7 @@ def exercise(tmp):
                       "import examples::c::decode::change_tests;\n"
                       "import examples::c::decode::demo;\n"
                       "import examples::c::decode::sse_tests;\n"
+                      "import examples::c::tactic::pick_tests;\n"
                       "import examples::c::record::request_answer;\n"
                       "import examples::c::tactic::select;\n"
                       "import examples::c::tactic::fulfill;\n"
@@ -1951,7 +1953,7 @@ def exercise(tmp):
             raise ValueError(msg)
     count += len(flags)
     count += expression_checks.exercise(tmp) + syntax_checks.exercise(tmp) + definition_checks.exercise(tmp)
-    count += shifted_pops(tmp) + interval_errors(tmp) + decoder_checks.exercise(tmp)
+    count += shifted_pops(tmp) + interval_errors(tmp) + decoder_checks.exercise(tmp) + pick_checks.exercise(tmp)
     count += calculation_checks.exercise(tmp)
     print(f"Rejected {count} false or unsupported proofs", flush=True)
 

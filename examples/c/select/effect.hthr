@@ -1,0 +1,47 @@
+// The result is in RAX, zero extended for a 32-bit return. A caller
+// can supply arbitrary high halves of both 32-bit input registers.
+export import self::run;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Thread::Act;
+import x86::Thread::Calls;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Select {
+    fn result(t: Object::Target, s: Size32Up, order: Order, v: View) → Bits(s.bits()) {
+        order.answer(Act::low(s.size(), t.first(v)), Act::low(s.size(), t.second(v)))
+    }
+
+    fn Executes(t: Object::Target, s: Size32Up, order: Order, code: Code) → Sort {
+        (own: Rights, v: View) → Called(own, v)
+            → Object::Straight::Accounted(own, code, v, Object::Straight::returning(v, []),
+                Object::Straight::ScalarReturn(v, written(s, result(t, s, order, v))))
+    }
+
+    theorem Sequence::identified(
+        p: Sequence, t: Object::Target, order: Order, v: View,
+        choose: Picks(p.test, order),
+    ): p.answer(t, v) = written(p.size, result(t, p.size, order, v)) {
+        have same: order.answer(p.x(t, v), p.y(t, v)) = result(t, p.size, order, v) := {
+            rw(Sequence::x, Sequence::y, result);
+            match p.reverse {
+                true => order.comm(_, _),
+                false => Refl(),
+            }
+        };
+        choose.result(p.size, p.x(t, v), p.y(t, v), v.flags).trans(cong_fn(written(p.size), same))
+    }
+
+    theorem Sequence::executes(
+        p: Sequence, t: Object::Target, order: Order,
+        choose: Picks(p.test, order),
+    ): Executes(t, p.size, order, p.code(t)) {
+        λ own v call => {
+            have ran := p.runs(t, v);
+            rw(p.identified(t, order, v, choose)) in ran;
+            ran.returns(call, Refl())
+        }
+    }
+}
