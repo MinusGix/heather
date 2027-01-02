@@ -289,6 +289,9 @@ the [branch proof](search.hthr) uses only the failed bound test. At an
 earlier index it must prove that the byte exists and that comparing the
 promoted operands agrees with the byte comparison. The second example
 proves a [two-argument result](select/extremum.hthr) with no loop.
+To check the result in RAX as well, follow the
+[source and object proof](select/README.md) for GCC and Clang on ELF
+and COFF, including a saved object from a different compiler.
 For an edit that changes the comparison, see
 [two definitions with the same result](tactic/README.md#prove-the-same-result-with-a-different-test).
 
