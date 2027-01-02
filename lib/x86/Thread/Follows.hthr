@@ -103,6 +103,10 @@ record Outcome::Covers<α>(own: Rights, x, y: Outcome<α>) {
     needs: Meets(own, y.needs) → Meets(own, x.needs),
 }
 
+theorem Outcome::Covers::of_eq<α>({ own: Rights }, { x, y: Outcome<α> }, e: x = y): Outcome::Covers<_>(own, x, y) {
+    eq_subst_r(Outcome::Covers<_>(own, x), e, Outcome::Covers(value = Refl(), view = Refl(), needs = λ h => h))
+}
+
 namespace Follows {
     theorem pure<α>({ cx: Running }, { b: Bool }, a: α): Follows(cx, b, b, Sem::pure(a), λ _ => Act::pure(a)) {
         λ v p s m w same clean _ => (Undefined::some, Good(value = Refl(), regs = w, mem = same, clean = clean))

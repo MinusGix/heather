@@ -2,7 +2,7 @@
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop::{ chain, flip };
 import std::num;
-import std::tactic::bv_decide;
+import std::data::bitvec::ring;
 import x86::Base::Address;
 import x86::Base::Bits;
 import x86::Base::Prelude;
@@ -177,7 +177,9 @@ namespace Follows {
         eq_subst_r(λ (k: ℕ) => Follows(cx, false, false, popAt(k, sz.bits()), λ _ => Act::pop(sz)), whole_bytes(sz), pop_at(cx, sz))
     }
 
-    theorem add_frame_distance(sp, bp: Bits(64)): sp + (bp - sp) = bp { by bv_decide }
+    theorem add_frame_distance(sp, bp: Bits(64)): sp + (bp - sp) = bp {
+        BitVec::add_comm(sp, bp - sp).trans(BitVec::sub_add_cancel(bp, sp))
+    }
 
     theorem frame_distance(cx: Running):
         Follows(cx, false, false, StackInstr::frameDistance, λ _ => Act::gpr(Gpr::rbp).bind(λ bp => Act::gpr(Gpr::rsp).bind(λ sp => Act::pure(bp - sp))))
@@ -207,7 +209,7 @@ namespace Follows {
             then(cx := cx, a := false, b := false, c := false, Stack::popValue(sz.bits()), ReadWrite::writeGpr(sz, Gpr::rbp), Act::pop(sz), λ x _ => Act::writeGpr(sz, Gpr::rbp, x), pop_value(cx, sz), λ x => write_gpr(cx := cx, b := false, sz, Gpr::rbp, x));
         have h: Follows(cx, false, false, StackInstr::leave(size).run(), λ _ => long) :=
             then(cx := cx, a := false, b := false, c := false, StackInstr::frameDistance.bind(Stack::moveStack), λ _ => Stack::popValue(size.bits()).bind(ReadWrite::writeGpr(sz, Gpr::rbp)), reset, λ _ _ => pop_bp, reset_stack(cx), λ _ => pop_follows);
-        covered(cx := cx, a := false, b := false, StackInstr::leave(size).run(), λ _ => long, λ _ => Act::leave(sz), λ _ v => covers(long(v), Act::leave(sz)(v), Refl(), Refl(), λ met => met), h)
+        covered(cx := cx, a := false, b := false, StackInstr::leave(size).run(), λ _ => long, λ _ => Act::leave(sz), λ _ v => Outcome::Covers::of_eq(Act::bind_assoc(Act::gpr(Gpr::rbp), λ bp => Act::setGpr(Gpr::rsp, bp), λ _ => pop_bp, v)), h)
     }
 
     theorem stack(cx: Running, i: StackInstr): Follows(cx, false, true, i.run(), λ _ => Act::stack(i)) {

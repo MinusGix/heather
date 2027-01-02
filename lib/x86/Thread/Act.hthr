@@ -2,6 +2,7 @@
 // list of what the instruction needs, such as the bytes it reads and writes. An instruction or form
 // that is not covered needs `never`. Values and flags come from the model's own arithmetic.
 // `Follows` proves that the full model does this and nothing else. This file is ours.
+import std::data::list::list;
 import std::num;
 import x86::Config::Feature;
 import x86::Arith::Scalar;
@@ -150,6 +151,17 @@ namespace Act {
             let b := f(a.value, a.view);
             Outcome(value = b.value, view = b.view, needs = a.needs ++ b.needs)
         }
+    }
+
+    // Regrouping actions keeps the order of their needs, even when
+    // the later actions depend on earlier results.
+    theorem bind_assoc<α, β, γ>(x: Act(α), f: α → Act(β), g: β → Act(γ), v: View):
+        x.bind(f).bind(g)(v) = x.bind(λ a => f(a).bind(g))(v)
+    {
+        let a := x(v);
+        let b := f(a.value, a.view);
+        let c := g(b.value, b.view);
+        cong_fn(λ (ns: List<Need>) => Outcome(value = c.value, view = c.view, needs = ns), append_assoc(a.needs, b.needs, c.needs))
     }
 
     fn need(n: Need) → Act(Unit) { λ v => Outcome(value = (), view = v, needs = [n]) }
