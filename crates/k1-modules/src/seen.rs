@@ -42,6 +42,25 @@ impl<'d> Record<'d> {
         Ok(Self { loaded, interfaces, asked })
     }
 
+    /// Decode `loaded` symbol codes while advancing `data` past `interfaces` and
+    /// `asked` without allocating per-query `Vec<u32>`s (used when `header_hash`
+    /// and `receipt::stamp` already pin the header).
+    pub fn read_loaded_only(data: &mut &'d [u8]) -> Result<Vec<u64>> {
+        let count = storage::number(data)? as usize;
+        let loaded = storage::take(data, count * 8)?
+            .chunks(8)
+            .map(|code| u64::from_le_bytes(code.try_into().unwrap()))
+            .collect();
+        let _interfaces = storage::hash(data)?;
+        let asked_count = storage::number(data)?;
+        for _ in 0..asked_count {
+            let _name = storage::text(data)?;
+            let ans_len = storage::number(data)? as usize;
+            let _ = storage::take(data, ans_len.checked_mul(4).ok_or_else(|| invalid("asked overflow"))?)?;
+        }
+        Ok(loaded)
+    }
+
     pub fn asked_strs(&self) -> impl Iterator<Item = &'d str> + '_ {
         self.asked.iter().map(|&(name, _)| name)
     }

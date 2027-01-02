@@ -208,7 +208,12 @@ which of it is the theorem that you read.
 `heather check --cache` skips files that passed before, storing compiled modules in a 2-tier
 packed segment store (`seg-hot` hot metadata/signatures/reducible bodies and `seg-cold` opaque
 proof bodies, compacted via `heather gc`, with legacy `.k1s` fallback) and packing receipts into
-indexed `idx`+`tail` files (with inline registry deltas and legacy `.k1t` fallback). Cold opaque
+indexed `idx`+`tail` files (with inline registry deltas and legacy `.k1t` fallback). When an
+imported module's receipt stamp matches (`KEY`, source hash, and direct dependency offers),
+its receipt also pins the segment key, module header digest, and exported-row interface digest so
+its hot segment opens directly without re-parsing its AST or re-planning transitive import slots;
+any mismatch in pack checksums, cold bounds, header digest, inline registry delta digest, row
+layout, or exported-row digest falls back to full import planning and re-checking. Cold opaque
 proofs are only read on demand for `--wire-out` or `heather replay`. The cache notices accidental
 damage via per-record/per-blob checksums and source or dependency changes via hashes, but not a
 file in the cache that someone changed on purpose.

@@ -390,7 +390,7 @@ impl<'a> Index<'a> {
             }
             let mut locals = dep.rows.iter().peekable();
             for root in dep.roots.clone() {
-                let width = dep.unit.widths[root];
+                let width = usize::from(dep.segment.meta.widths[root]);
                 if width == 0 { continue }
                 while let Some(&local) = locals.peek().filter(|&&i| dep.segment.local_symbol(i).is_helper()) {
                     let first = rows.len();
@@ -744,7 +744,7 @@ impl<'a> Index<'a> {
         }
         let map = self.part_slots(r.part);
         let mut global = |id: u32| map.get(id as usize).copied().filter(|&g| g != u32::MAX).ok_or(k::Error::Unknown(id));
-        match &dep.unit.forms[&r.root] {
+        match &dep.forms()?[&r.root] {
             Shape::Block(form) => {
                 if let Some(ver) = seg.verified(r.local).get() {
                     dep_buf.clear();
@@ -1012,9 +1012,9 @@ impl Opened<'_> {
         let seg = self.modules.get(name).ok_or_else(|| invalid("missing client"))?;
         let original = &self.project[name];
         if original.filters.iter().any(|f| f.export) { return Err(invalid("expected non-exporting client")) }
-        let (slots, deps) = import_plan(&seg.dependencies, &self.project, &self.modules)?;
+        let (slots, deps) = import_plan(seg.dependencies(), &self.project, &self.modules)?;
         if slots != seg.imported() { return Err(invalid("stale import plan")) }
-        let index = Index::new(&deps, &slots, Arc::new(Slots::of(&slots)), seg.scope.as_ref(), &seg.registry_view)?;
+        let index = Index::new(&deps, &slots, Arc::new(Slots::of(&slots)), seg.scope.as_ref(), seg.registry_view.arc())?;
         run(&Client { name: name.to_owned(), warn_unary: self.project.entry(name), index, original, kept: Default::default(), answers: self.build._folders.as_ref().map(folder::Folders::answers) })
     }
 }
@@ -1027,9 +1027,9 @@ impl Extended<'_, '_, '_> {
         if original.filters.iter().any(|f| f.export) { return Err(invalid("expected non-exporting client")) }
         let projects = LayeredProject { base: Some(&self.base.project), extra: &self.project };
         let modules = LayeredModules { base: Some(&self.base.build.modules), extra: &self.build.modules };
-        let (slots, deps) = import_plan(&seg.dependencies, &projects, &modules)?;
+        let (slots, deps) = import_plan(seg.dependencies(), &projects, &modules)?;
         if slots != seg.imported() { return Err(invalid("stale import plan")) }
-        let index = Index::new(&deps, &slots, Arc::new(Slots::of(&slots)), seg.scope.as_ref(), &seg.registry_view)?;
+        let index = Index::new(&deps, &slots, Arc::new(Slots::of(&slots)), seg.scope.as_ref(), seg.registry_view.arc())?;
         run(&Client { name: name.to_owned(), warn_unary: projects.entry(name), index, original, kept: Default::default(), answers: self.build._folders.as_ref().map(folder::Folders::answers) })
     }
 }
@@ -1058,7 +1058,7 @@ impl Statements<'_> {
     pub fn read_back(&self, name: &str) -> Result<Vec<(String, heather_elab_v2_arena::ReadBack)>> {
         let modules = &self.build.modules;
         let seg = modules.get(name).ok_or_else(|| invalid("missing module"))?;
-        let (slots, deps) = import_plan(&seg.dependencies, &self.project, modules)?;
+        let (slots, deps) = import_plan(seg.dependencies(), &self.project, modules)?;
         let resolved;
         let unit = if self.project[name].derives.is_empty() { &self.project[name] } else {
             resolved = Unit::parse_in(&seg.source, &slots)?;
@@ -1071,7 +1071,7 @@ impl Statements<'_> {
         let ast = unit.ast();
         if !ast.roots.iter().any(|&root| states(&ast, root)) { return Ok(vec![]) }
         let mut parts = vec![];
-        imports(unit, seg, &mut parts);
+        imports(&self.project, seg, &mut parts);
         let run = |_, m: &mut Module, load: &mut dyn Load| {
             let mut ast = unit.ast();
             let roots = std::mem::take(&mut ast.roots);
@@ -1109,7 +1109,7 @@ impl Statements<'_> {
             }
             Ok(found)
         };
-        Ok(Index::new(&deps, &slots, Arc::new(Slots::of(&slots)), seg.scope.as_ref(), &seg.registry_view)?.within(name, unit, false, None, run)?.value)
+        Ok(Index::new(&deps, &slots, Arc::new(Slots::of(&slots)), seg.scope.as_ref(), seg.registry_view.arc())?.within(name, unit, false, None, run)?.value)
     }
 }
 
@@ -1148,25 +1148,62 @@ impl Client<'_> {
     /// Collect all `linear` nominal types, `register resource_primitive` entries, and elaborated
     /// function `Form` metadata (`params`, `generic`, `lends`, `resources`) across all dependencies.
     pub fn resource_summary(&self) -> ResourceSummary {
+        self.resource_summary_for(None)
+    }
+
+    /// Like [`Self::resource_summary`], optionally restricting function `Form` collection (`fns`)
+    /// to modules in `fn_modules` (in addition to any module containing Option B resource keywords)
+    /// so settled dependencies that define neither `linear` types nor called functions need not be parsed.
+    pub fn resource_summary_for(&self, fn_modules: Option<&HashSet<&str>>) -> ResourceSummary {
         let mut out = ResourceSummary::default();
         for row in self.index.view.table("resource_primitive") {
             if let Some(sym) = self.index.slots.get(row.decl_id as usize) {
                 out.primitives.insert(format!("{}::{}", sym.module, sym.name));
             }
         }
+        let has_res_kw = |src: &str| {
+            ["steady", "split", "merge", "pin", "unpin", "forward"]
+                .iter()
+                .any(|kw| src.contains(kw))
+        };
+        // Fast precheck: can any dependency declare a `linear` nominal block or Option B `ResourceSig`?
+        let mut any_candidate = !out.primitives.is_empty();
+        if !any_candidate {
+            for dep in self.index.deps {
+                let seg = dep.segment;
+                if (!seg.blocks.is_empty() && seg.source.contains("linear")) || has_res_kw(&seg.source) {
+                    any_candidate = true;
+                    break;
+                }
+            }
+        }
+        if !any_candidate {
+            return out;
+        }
         let mut i = 0usize;
         while i < self.index.rows.len() {
             let r = self.index.rows[i];
             let next_i = (r.first + r.width).max(i + 1);
             let dep = &self.index.deps[r.part];
-            let module = self.index.slots[r.first].module.to_owned();
-            match dep.unit.forms.get(&r.root) {
+            let seg = dep.segment;
+            let mod_str = self.index.slots[r.first].module_str();
+            let may_have_linear = !seg.blocks.is_empty() && seg.source.contains("linear");
+            let want_fns = fn_modules.is_none_or(|m| m.contains(mod_str)) || has_res_kw(&seg.source);
+            if !may_have_linear && !want_fns {
+                i = next_i;
+                continue;
+            }
+            let Ok(forms) = dep.forms() else {
+                i = next_i;
+                continue;
+            };
+            match forms.get(&r.root) {
                 Some(Shape::Block(bf)) => {
                     for mname in bf.linear_members() {
-                        out.linear_types.insert(format!("{module}::{mname}"));
+                        out.linear_types.insert(format!("{mod_str}::{mname}"));
                     }
                 }
-                Some(Shape::Terms(form, kind)) => {
+                Some(Shape::Terms(form, kind)) if want_fns => {
                     let non_lifted: Vec<usize> = (r.first..r.first + r.width)
                         .filter(|&slot_idx| !self.index.slots[slot_idx].is_lifted())
                         .collect();
@@ -1186,7 +1223,7 @@ impl Client<'_> {
                             full,
                             ResourceFnSummary {
                                 slot_id: slot_idx as u32,
-                                module,
+                                module: mod_str.to_owned(),
                                 params: form.params.clone(),
                                 generic: form.generic,
                                 lends: form.lends.clone(),
@@ -1195,7 +1232,7 @@ impl Client<'_> {
                         );
                     }
                 }
-                Some(Shape::Together(forms)) => {
+                Some(Shape::Together(forms)) if want_fns => {
                     let non_lifted: Vec<usize> = (r.first..r.first + r.width)
                         .filter(|&slot_idx| !self.index.slots[slot_idx].is_lifted())
                         .collect();
@@ -1215,7 +1252,7 @@ impl Client<'_> {
                         );
                     }
                 }
-                None => {}
+                _ => {}
             }
             i = next_i;
         }

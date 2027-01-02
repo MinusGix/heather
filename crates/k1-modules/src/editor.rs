@@ -151,7 +151,7 @@ struct Start {
 }
 
 impl Start {
-    fn of<'r>(text: &str, ast: &s::Ast<'_>, runs: impl Iterator<Item = (&'r str, &'r Vec<String>)>, view: &RegistryView, scope: Option<Symbols>, skip_spans: &[s::Span]) -> Self {
+    fn of<'r>(text: &str, ast: &s::Ast<'_>, runs: impl Iterator<Item = (&'r str, &'r [String])>, view: &RegistryView, scope: Option<Symbols>, skip_spans: &[s::Span]) -> Self {
         Self {
             needs: lazy::Needs::of(text, ast, &implied_by(text, ast, runs, skip_spans), view, skip_spans),
             scope,
@@ -551,7 +551,7 @@ impl PinnedUpstream {
             let (slots, deps) = import_plan(&pinned.order, &project, &pinned.build.modules)?;
             let slot_ids = Arc::new(Slots::of(&slots));
             let (_, view) = registry_cache::registered(&pinned.order, &pinned.build.modules, &slot_ids)?;
-            let runs = deps.iter().flat_map(|d| &d.unit.runs).map(|(name, tactics)| ((*name).to_owned(), tactics.clone())).collect();
+            let runs = deps.iter().flat_map(|d| &d.segment.meta.runs).map(|(name, tactics)| (name.clone(), tactics.to_vec())).collect();
             (slots, slot_ids, view, runs)
         };
         pinned.slot_names = slots.iter().filter(|s| !s.is_helper() && !s.is_lifted()).map(|s| s.text().to_owned()).collect();
@@ -778,7 +778,7 @@ impl EditorSession {
 
         ast.errors.clear();
         ast.roots.clone_from(&roots);
-        let runs = upstream.runs.iter().map(|(name, tactics)| (name.as_str(), tactics));
+        let runs = upstream.runs.iter().map(|(name, tactics)| (name.as_str(), tactics.as_slice()));
         let shadowed = own.iter().filter(|name| upstream.slot_names.contains(*name)).cloned().collect();
         let start = Arc::new(Start { shadowed, skip: skip.clone(), ..Start::of(text, &ast, runs, &upstream.view, scope, &[]) });
         let infos: Vec<_> = roots.iter().map(|&root| RootInfo::of(text, &ast, root)).collect();
@@ -918,7 +918,7 @@ pub(super) fn every_error(name: &str, project: &impl Sources, done: &impl Finish
         return Ok(Mistakes { errors: hidden.into_iter().map(|(span, message)| Diagnostic::error(span, message)).collect(), left_out: vec![] })
     }
     ast.roots.clone_from(&roots);
-    let runs = deps.iter().flat_map(|d| &d.unit.runs).map(|(name, tactics)| (*name, tactics));
+    let runs = deps.iter().flat_map(|d| &d.segment.meta.runs).map(|(name, tactics)| (name.as_str(), tactics.as_ref()));
     let start = Arc::new(Start::of(text, &ast, runs, &view, scope, &skip_spans));
     let infos: Vec<_> = roots.iter().map(|&root| RootInfo::of(text, &ast, root)).collect();
     let index = lazy::Index::new(&deps, &slots, slot_ids, start.scope.as_ref(), &view)?;
@@ -1405,8 +1405,8 @@ fn detect_unused_imports(source: &str, ast: &s::Ast<'_>, build: &Build, imports:
         let Some(seg) = build.modules.get(dep.as_str()) else { continue };
         // Check if any public symbol exported by `dep` (or its transitive chain) is mentioned.
         let mut used = false;
-        for sym in &seg.visible {
-            if seg.hidden.contains(sym) || sym.name.starts_with(['#', '$']) {
+        for sym in seg.public().list() {
+            if sym.is_synthetic() {
                 continue;
             }
             if let Some(sel) = &filter.selection && !sel.contains(&sym.name) {
@@ -1426,7 +1426,7 @@ fn detect_unused_imports(source: &str, ast: &s::Ast<'_>, build: &Build, imports:
             continue;
         }
         // Check registries (operators, instances, tactics, omega/grind rules) in `dep` and its deps.
-        for mod_name in std::iter::once(dep).chain(seg.dependencies.iter()) {
+        for mod_name in std::iter::once(dep).chain(seg.dependencies().iter()) {
             let Some(mseg) = build.modules.get(mod_name.as_str()) else { continue };
             let delta = &mseg.registry_delta;
             if delta.designations.iter().any(|d| tokens.contains(d.op.as_str())) {

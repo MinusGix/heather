@@ -136,13 +136,34 @@ impl Delta {
     }
 }
 
+/// Pinned segment coordinates, header/export hashes, and module outline stored
+/// in a Case-A [`Receipt`] so settled dependencies can open directly from
+/// [`PackStore`] in `O(|own_rows|)` without re-parsing ASTs or re-planning
+/// 30,000 transitive slots.
+#[derive(Clone, Debug)]
+pub(super) struct SettledPin {
+    pub segment_key: Hash,
+    pub header_hash: Hash,
+    pub interface: Hash,
+    pub exported_rows_hash: Hash,
+    pub import_phase: u8,
+    pub has_test_reads: bool,
+    pub scope_is_none: bool,
+    pub trivial_vis: bool,
+    pub rows: Vec<(String, u8)>,
+    pub widths: Vec<u16>,
+    pub private: BTreeSet<String>,
+    pub filters: Vec<super::Filter>,
+    pub runs: Vec<(String, Vec<String>)>,
+}
+
 type TailData = (OwnSurface, Option<SkipInfo>);
 
 const IDX_FILE: &str = "receipts.idx";
 const TAIL_FILE: &str = "receipts.tail";
 const LOCK_FILE: &str = "receipts.lock";
-const IDX_MAGIC: &[u8; 4] = b"K1I1";
-const TAIL_MAGIC: &[u8; 4] = b"K1T1";
+const IDX_MAGIC: &[u8; 4] = b"K1I2";
+const TAIL_MAGIC: &[u8; 4] = b"K1T2";
 const IDX_HEADER: usize = 16;
 const IDX_DIR_ENTRY: usize = 24;
 const TAIL_HEADER: usize = 12;
@@ -262,6 +283,7 @@ pub struct Receipt {
     pub tests_checked: bool,
     own_outline: Hash,
     own_proofs: Hash,
+    pub(super) settled: Option<Box<SettledPin>>,
     tail: Tail,
 }
 
@@ -303,9 +325,10 @@ impl Offer {
     }
 
     pub fn of(segment: &Segment, declared: &Declared, imports: &[(&str, Offer)]) -> Self {
+        let own = segment.own.as_ref().expect("segment built with receipt metadata");
         Self::of_parts(
-            segment.own.own_outline,
-            segment.own.own_proofs,
+            own.own_outline,
+            own.own_proofs,
             segment.kernel_axioms(),
             !declared.axioms.is_empty(),
             imports,
@@ -389,13 +412,14 @@ impl Receipt {
         mut declared: Declared,
         warnings: Vec<Warning>,
         tests_checked: bool,
+        settled: Option<Box<SettledPin>>,
         own: OwnSurface,
         skip: Option<SkipInfo>,
     ) -> Self {
         declared.kernel_axioms = offer.axioms;
         let tests_checked = tests_checked || declared.tests == 0;
         let (own_outline, own_proofs) = (own.own_outline, own.own_proofs);
-        Self { text, stamp, offer, declared, warnings, tests_checked, own_outline, own_proofs, tail: Tail::Parsed(Box::new((own, skip))) }
+        Self { text, stamp, offer, declared, warnings, tests_checked, own_outline, own_proofs, settled, tail: Tail::Parsed(Box::new((own, skip))) }
     }
 
     pub fn matches(&self, stamp: Hash) -> bool { self.stamp == stamp }
@@ -518,6 +542,7 @@ impl Receipt {
             imports,
         );
         self.stamp = stamp(name, self.text, imports);
+        self.settled = None;
     }
 }
 
@@ -771,15 +796,136 @@ fn encode_receipt_tail(receipt: &Receipt) -> Option<Vec<u8>> {
     }
 }
 
+fn write_settled_pin(out: &mut Vec<u8>, pin: &SettledPin) {
+    out.extend(pin.segment_key);
+    out.extend(pin.header_hash);
+    out.extend(pin.interface);
+    out.extend(pin.exported_rows_hash);
+    out.push(pin.import_phase);
+    let pflags = u8::from(pin.has_test_reads)
+        | (u8::from(pin.scope_is_none) << 1)
+        | (u8::from(pin.trivial_vis) << 2);
+    out.push(pflags);
+    put_u32(out, pin.rows.len());
+    for (name, tag) in &pin.rows {
+        put_str(out, name);
+        out.push(*tag);
+    }
+    put_u32(out, pin.widths.len());
+    for &w in &pin.widths {
+        out.extend(w.to_le_bytes());
+    }
+    put_u32(out, pin.private.len());
+    for p in &pin.private {
+        put_str(out, p);
+    }
+    let has_non_plain_filters = pin.filters.iter().any(|f| f.export || f.selection.is_some());
+    out.push(u8::from(has_non_plain_filters));
+    if has_non_plain_filters {
+        put_u32(out, pin.filters.len());
+        for f in &pin.filters {
+            let fflags = u8::from(f.export) | (u8::from(f.selection.is_some()) << 1);
+            out.push(fflags);
+            if let Some(sel) = &f.selection {
+                put_u32(out, sel.len());
+                for s in sel {
+                    put_str(out, s);
+                }
+            }
+        }
+    }
+    put_u32(out, pin.runs.len());
+    for (head, tactics) in &pin.runs {
+        put_str(out, head);
+        write_strings(out, tactics);
+    }
+}
+
+fn read_settled_pin(data: &mut &[u8]) -> Option<Box<SettledPin>> {
+    let segment_key = hash(data)?;
+    let header_hash = hash(data)?;
+    let interface = hash(data)?;
+    let exported_rows_hash = hash(data)?;
+    let import_phase = *data.split_off_first()?;
+    let pflags = *data.split_off_first()?;
+    let has_test_reads = (pflags & 1) != 0;
+    let scope_is_none = (pflags & 2) != 0;
+    let trivial_vis = (pflags & 4) != 0;
+    let row_count = count32(data)?;
+    let mut rows = Vec::with_capacity(row_count);
+    for _ in 0..row_count {
+        let name = string(data)?;
+        let tag = *data.split_off_first()?;
+        rows.push((name, tag));
+    }
+    let width_count = count32(data)?;
+    let mut widths = Vec::with_capacity(width_count);
+    for _ in 0..width_count {
+        widths.push(u16_le(data)?);
+    }
+    let priv_count = count32(data)?;
+    let mut private = BTreeSet::new();
+    for _ in 0..priv_count {
+        private.insert(string(data)?);
+    }
+    let has_filters = *data.split_off_first()? != 0;
+    let filters = if has_filters {
+        let fcount = count32(data)?;
+        let mut out = Vec::with_capacity(fcount);
+        for _ in 0..fcount {
+            let fflags = *data.split_off_first()?;
+            let export = (fflags & 1) != 0;
+            let selection = if (fflags & 2) != 0 {
+                let scount = count32(data)?;
+                let mut sel = BTreeSet::new();
+                for _ in 0..scount {
+                    sel.insert(string(data)?);
+                }
+                Some(sel)
+            } else {
+                None
+            };
+            out.push(super::Filter { export, selection });
+        }
+        out
+    } else {
+        Vec::new()
+    };
+    let run_count = count32(data)?;
+    let mut runs = Vec::with_capacity(run_count);
+    for _ in 0..run_count {
+        let head = string(data)?;
+        let tactics = read_strings(data)?;
+        runs.push((head, tactics));
+    }
+    Some(Box::new(SettledPin {
+        segment_key,
+        header_hash,
+        interface,
+        exported_rows_hash,
+        import_phase,
+        has_test_reads,
+        scope_is_none,
+        trivial_vis,
+        rows,
+        widths,
+        private,
+        filters,
+        runs,
+    }))
+}
+
 fn encode_hot_record(receipt: &Receipt, tail_off: u64, tail_len: u32, tail_sum: u64) -> Vec<u8> {
-    let mut out = Vec::with_capacity(256);
+    let mut out = Vec::with_capacity(512);
     out.extend(receipt.text);
     out.extend(receipt.stamp);
     out.extend(receipt.offer.names);
     out.extend(receipt.offer.proofs);
     out.extend(receipt.own_outline);
     out.extend(receipt.own_proofs);
-    let flags = u8::from(receipt.offer.assumes) | (u8::from(receipt.tests_checked) << 1);
+    let flags = u8::from(receipt.offer.assumes)
+        | (u8::from(receipt.tests_checked) << 1)
+        | (u8::from(receipt.settled.is_some()) << 2);
     out.push(flags);
     write_warnings(&mut out, &receipt.warnings);
     out.extend((receipt.declared.count as u64).to_le_bytes());
@@ -791,6 +937,9 @@ fn encode_hot_record(receipt: &Receipt, tail_off: u64, tail_len: u32, tail_sum: 
         put_str(&mut out, &ext.name);
         put_str(&mut out, &ext.abi);
         put_str(&mut out, &ext.symbol);
+    }
+    if let Some(pin) = &receipt.settled {
+        write_settled_pin(&mut out, pin);
     }
     out.extend_from_slice(&tail_off.to_le_bytes());
     out.extend_from_slice(&tail_len.to_le_bytes());
@@ -805,6 +954,7 @@ fn decode_hot_record(mut data: &[u8], tail_file: Arc<TailFile>) -> Option<Receip
     let flags = *data.split_off_first()?;
     let assumes = (flags & 1) != 0;
     let tests_checked = (flags & 2) != 0;
+    let has_settled = (flags & 4) != 0;
     let warnings = read_warnings(data).ok()?;
     if heather_elab_v2_arena::strict() && !warnings.is_empty() { return None }
     let count = number(data)?;
@@ -821,6 +971,7 @@ fn decode_hot_record(mut data: &[u8], tail_file: Arc<TailFile>) -> Option<Receip
         let symbol = string(data)?;
         extern_fns.push(super::ExternFnDecl { name, abi, symbol });
     }
+    let settled = if has_settled { Some(read_settled_pin(data)?) } else { None };
     let tail_off = u64::from_le_bytes(data.split_off(..8)?.try_into().ok()?);
     let tail_len = u32::from_le_bytes(data.split_off(..4)?.try_into().ok()?);
     let tail_sum = u64::from_le_bytes(data.split_off(..8)?.try_into().ok()?);
@@ -834,6 +985,7 @@ fn decode_hot_record(mut data: &[u8], tail_file: Arc<TailFile>) -> Option<Receip
         tests_checked,
         own_outline,
         own_proofs,
+        settled,
         tail: Tail::Disk {
             file: tail_file,
             offset: tail_off,
@@ -1015,7 +1167,22 @@ mod tests {
         };
         let offer = Offer { names: h(seed.wrapping_add(3)), proofs: h(seed.wrapping_add(4)), assumes: false, axioms: 0 };
         let declared = Declared { count: usize::from(seed), tests: 0, axioms: vec![], extern_fns: vec![], kernel_axioms: 0 };
-        Receipt::new(h(seed.wrapping_add(5)), h(seed.wrapping_add(6)), offer, declared, vec![], true, own, None)
+        let settled = (seed == 1).then(|| Box::new(SettledPin {
+            segment_key: h(9),
+            header_hash: h(10),
+            interface: h(11),
+            exported_rows_hash: h(12),
+            import_phase: 1,
+            has_test_reads: false,
+            scope_is_none: true,
+            trivial_vis: true,
+            rows: vec![(format!("f_{seed}"), 1)],
+            widths: vec![1],
+            private: BTreeSet::new(),
+            filters: vec![],
+            runs: vec![],
+        }));
+        Receipt::new(h(seed.wrapping_add(5)), h(seed.wrapping_add(6)), offer, declared, vec![], true, settled, own, None)
     }
 
     #[test]
@@ -1032,6 +1199,8 @@ mod tests {
         let got2 = store.get("b::two").unwrap();
         assert!(store.get("missing").is_none());
         assert_eq!(got1.text, r1.text);
+        assert_eq!(got1.settled.as_ref().unwrap().segment_key, [9; 32]);
+        assert!(got2.settled.is_none());
         assert_eq!(got2.declared.count, 2);
         // Tail is lazily loaded via pread only when `own()` is requested.
         assert_eq!(got1.own().unwrap().dependencies, vec!["base"]);

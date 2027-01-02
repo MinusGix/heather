@@ -106,6 +106,7 @@ impl Symbol {
         Self(label)
     }
 
+    pub fn module_str(self) -> &'static str { &self.0.module }
     pub fn text(self) -> &'static str { &self.0.name }
     pub fn is_helper(self) -> bool { self.0.is_helper }
     pub fn is_lifted(self) -> bool { self.0.is_lifted }

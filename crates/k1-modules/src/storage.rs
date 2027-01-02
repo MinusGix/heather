@@ -102,12 +102,170 @@ pub(super) struct PhasePart {
 
 pub(super) type InstBinderSlot = OnceLock<Option<Box<[RawInstBinder]>>>;
 
+/// Compact DAG node retained by every opened [`Segment`], enabling lazy on-demand
+/// reconstruction of transitive `dependencies`, `visible` slot order, and
+/// `RegistryView` without eagerly allocating 30,000-slot tables on every settled import.
+#[derive(Debug)]
+pub(super) struct SettledNode {
+    pub name: String,
+    pub direct_deps: Box<[Arc<SettledNode>]>,
+    deps_cell: OnceLock<Arc<[String]>>,
+    trans_cell: OnceLock<Box<[Arc<SettledNode>]>>,
+    pub own_symbols: Box<[Symbol]>,
+    pub slots: Box<[Symbol]>,
+    pub has_helpers: bool,
+    pub phase_parts: Box<[PhasePart]>,
+    pub registry_delta: Arc<RegistryDelta>,
+}
+
+impl SettledNode {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn new(
+        name: String,
+        direct_deps: Box<[Arc<SettledNode>]>,
+        deps_opt: Option<Arc<[String]>>,
+        own_symbols: Box<[Symbol]>,
+        slots: Box<[Symbol]>,
+        has_helpers: bool,
+        phase_parts: Box<[PhasePart]>,
+        registry_delta: Arc<RegistryDelta>,
+    ) -> Arc<Self> {
+        let deps_cell = OnceLock::new();
+        if let Some(d) = deps_opt {
+            let _ = deps_cell.set(d);
+        }
+        Arc::new(Self {
+            name,
+            direct_deps,
+            deps_cell,
+            trans_cell: OnceLock::new(),
+            own_symbols,
+            slots,
+            has_helpers,
+            phase_parts,
+            registry_delta,
+        })
+    }
+
+    pub(super) fn transitive_nodes(&self) -> &[Arc<SettledNode>] {
+        self.trans_cell.get_or_init(|| {
+            let mut seen = HashSet::default();
+            let mut nodes = Vec::new();
+            for dep in &self.direct_deps {
+                for anc in dep.transitive_nodes() {
+                    if seen.insert(anc.name.as_str()) {
+                        nodes.push(Arc::clone(anc));
+                    }
+                }
+                if seen.insert(dep.name.as_str()) {
+                    nodes.push(Arc::clone(dep));
+                }
+            }
+            nodes.into_boxed_slice()
+        })
+    }
+
+    pub(super) fn dependencies(&self) -> &Arc<[String]> {
+        self.deps_cell.get_or_init(|| {
+            self.transitive_nodes().iter().map(|n| n.name.clone()).collect::<Vec<_>>().into()
+        })
+    }
+
+    pub(super) fn imported_slots(&self) -> Vec<Symbol> {
+        let trans = self.transitive_nodes();
+        let mut parts: Vec<(&SettledNode, &PhasePart)> = Vec::with_capacity(trans.len());
+        let mut cap = 0usize;
+        for node in trans {
+            cap += node.own_symbols.len();
+            for p in &node.phase_parts {
+                parts.push((node, p));
+            }
+        }
+        parts.sort_by_key(|&(_, p)| p.phase);
+        let mut slots = Vec::with_capacity(cap);
+        let mut seen_helpers = HashSet::default();
+        for (node, part) in parts {
+            let own = &node.own_symbols[part.rows.clone()];
+            if !node.has_helpers {
+                slots.extend_from_slice(own);
+            } else {
+                for &sym in own {
+                    if sym.is_helper() && !seen_helpers.insert(sym.text()) {
+                        continue;
+                    }
+                    slots.push(sym);
+                }
+            }
+        }
+        slots
+    }
+
+    pub(super) fn registry_view(&self) -> Arc<RegistryView> {
+        let slots = self.imported_slots();
+        let ids = Slots::of(&slots);
+        let trans = self.transitive_nodes();
+        let mut nodes: Vec<&SettledNode> = Vec::new();
+        let mut raw_deltas: Vec<&RegistryDelta> = Vec::new();
+        for node in trans {
+            if node.registry_delta.is_empty() { continue; }
+            nodes.push(node);
+            raw_deltas.push(&node.registry_delta);
+        }
+        let view = RegistryView::merge_relocated(&raw_deltas, |idx, id| {
+            let sym = nodes[idx].slots.get(id as usize).ok_or_else(|| invalid("registry slot"))?;
+            ids.get(sym).ok_or_else(|| invalid("registry import"))
+        }).unwrap_or_default();
+        Arc::new(view)
+    }
+}
+
+/// On-demand [`RegistryView`] handle on [`Segment`]. Pre-populated when a segment
+/// is compiled or planned directly, and computed lazily on first dereference for
+/// Case-A settled dependency segments.
+#[derive(Clone)]
+pub struct LazyRegistryView {
+    cell: Arc<OnceLock<Arc<RegistryView>>>,
+    node: Option<Arc<SettledNode>>,
+}
+
+impl LazyRegistryView {
+    pub(super) fn ready(view: Arc<RegistryView>) -> Self {
+        Self { cell: Arc::new(OnceLock::from(view)), node: None }
+    }
+
+    pub(super) fn deferred(node: Arc<SettledNode>) -> Self {
+        Self { cell: Arc::new(OnceLock::new()), node: Some(node) }
+    }
+
+    pub(super) fn arc(&self) -> &Arc<RegistryView> {
+        self.cell.get_or_init(|| {
+            self.node.as_ref().map_or_else(|| Arc::new(RegistryView::default()), |n| n.registry_view())
+        })
+    }
+}
+
+impl std::ops::Deref for LazyRegistryView {
+    type Target = RegistryView;
+    fn deref(&self) -> &RegistryView { self.arc() }
+}
+
+impl PartialEq for LazyRegistryView {
+    fn eq(&self, other: &Self) -> bool { **self == **other }
+}
+
+impl std::fmt::Debug for LazyRegistryView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { (**self).fmt(f) }
+}
+
 /// Precomputed per-segment intrinsic metadata, computed once at segment creation
 /// so every downstream importer avoids rescanning declarations or re-parsing names.
 #[derive(Debug)]
 pub(super) struct SegmentMeta {
+    pub init_phase: u8,
     pub has_helpers: bool,
     pub phase_parts: Box<[PhasePart]>,
+    pub widths: Box<[u16]>,
+    pub runs: Box<[(String, Box<[String]>)]>,
     /// For each own row when `!has_helpers`: `(root, group_first_local, group_width)`.
     pub row_groups: Box<[(u32, u32, u32)]>,
     pub nominal_heads: Box<[(&'static str, Symbol)]>,
@@ -128,6 +286,11 @@ pub struct Segment {
     pub restarts: usize,
     pub(super) source: String,
     key: Hash,
+    header_hash: Hash,
+    exported_rows_hash: Hash,
+    has_test_reads: bool,
+    seen_ok: bool,
+    row_tags: Box<[u8]>,
     pack: Arc<pack::PackStore>,
     hot_file: Arc<pack::PackFile>,
     hot_off: u64,
@@ -142,16 +305,20 @@ pub struct Segment {
     pub registry_reads: RegistryReads,
     /// Deduplicated transitive imports in this segment's slot numbering.
     /// With the numbers that [Self::visible] takes.
-    pub registry_view: Arc<RegistryView>,
-    pub(super) dependencies: Arc<[String]>,
+    pub registry_view: LazyRegistryView,
+    pub(super) settled_node: Arc<SettledNode>,
     imports: Vec<String>,
     /// The declarations that a number in here stands for: the imports that it
     /// loaded, and then its own. So nothing here changes if an import has one more.
     slots: Vec<Symbol>,
     /// Lazy reverse map from `Symbol` to compacted index in `slots`.
     slot_index: OnceLock<HashMap<Symbol, u32>>,
-    /// All that it could use, in the order of this build, and then its own.
-    pub(super) visible: Vec<Symbol>,
+    /// Bitset of all transitive imported symbols (`slots` before `own_symbols`).
+    pub(super) imported_set: Symbols,
+    /// Bitset of all transitive imported + own symbols.
+    pub(super) all_set: Symbols,
+    /// Ordered `[imported_slots..., own_symbols...]`, materialized on demand for settled modules.
+    visible_cell: OnceLock<Vec<Symbol>>,
     pub(super) hidden: Symbols,
     pub(super) scope: Option<Symbols>,
     public: OnceLock<Symbols>,
@@ -169,13 +336,51 @@ pub struct Segment {
     signatures: Vec<u8>,
     bodies: Vec<Body>,
     pub(super) meta: SegmentMeta,
-    pub(super) own: receipt::OwnSurface,
+    pub(super) own: Option<receipt::OwnSurface>,
     pub(super) skip: Option<receipt::SkipInfo>,
 }
 
 impl Segment {
     fn rows_opaque(&self) -> bool {
         self.rows.iter().any(|row| row.module_opaque)
+    }
+    pub(super) fn own_opt(&self) -> Option<&receipt::OwnSurface> {
+        self.own.as_ref()
+    }
+    pub(super) fn dependencies(&self) -> &[String] {
+        self.settled_node.dependencies()
+    }
+    pub(super) fn dependencies_arc(&self) -> Arc<[String]> {
+        Arc::clone(self.settled_node.dependencies())
+    }
+    pub(super) fn visible_slice(&self) -> &[Symbol] {
+        self.visible_cell.get_or_init(|| {
+            let mut v = self.settled_node.imported_slots();
+            v.extend_from_slice(self.own_symbols());
+            v
+        })
+    }
+    pub(super) fn settled_pin_opt(&self, filters: &[Filter]) -> Option<Box<receipt::SettledPin>> {
+        self.seen_ok.then(|| Box::new(self.settled_pin(filters)))
+    }
+    pub(super) fn settled_pin(&self, filters: &[Filter]) -> receipt::SettledPin {
+        let rows = self.rows.iter().zip(&self.row_tags).map(|(r, &t)| (r.name.clone(), t)).collect();
+        let runs = self.meta.runs.iter().map(|(h, ts)| (h.clone(), ts.to_vec())).collect();
+        receipt::SettledPin {
+            segment_key: self.key,
+            header_hash: self.header_hash,
+            interface: self.interface,
+            exported_rows_hash: self.exported_rows_hash,
+            import_phase: self.meta.init_phase,
+            has_test_reads: self.has_test_reads,
+            scope_is_none: self.scope.is_none(),
+            trivial_vis: self.scope.is_none() && self.hidden.is_empty(),
+            rows,
+            widths: self.meta.widths.to_vec(),
+            private: self.private.clone(),
+            filters: filters.to_vec(),
+            runs,
+        }
     }
     pub(super) fn local_symbol(&self, i: usize) -> &Symbol {
         &self.slots[self.slots.len() - self.rows.len() + i]
@@ -199,12 +404,38 @@ impl Segment {
             .as_deref()
     }
     /// What a full name in its registrations is about.
-    pub(super) fn known_as(&self, name: &str) -> Option<&Symbol> {
-        known_as_in(&self.name, &self.visible, self.scope.as_ref(), name)
+    pub(super) fn known_as(&self, name: &str) -> Option<Symbol> {
+        if let Some(s) = Symbol::find(&self.name, name)
+            && self.all_set.contains(&s)
+            && self.own_symbols().contains(&s)
+        {
+            return Some(s);
+        }
+        let table = Symbol::read_table();
+        let mut first = None;
+        let mut second = false;
+        for &s in table.named(name) {
+            if self.imported_set.contains(&s) && self.scope.as_ref().is_none_or(|sc| sc.contains(&s)) {
+                if first.is_none() {
+                    first = Some(s);
+                } else {
+                    second = true;
+                    break;
+                }
+            }
+        }
+        drop(table);
+        if !second {
+            return first;
+        }
+        known_as_in(&self.name, self.visible_slice(), self.scope.as_ref(), name).copied()
     }
     pub(super) fn import_count(&self) -> usize { self.slots.len() - self.rows.len() }
     /// All that it could import.
-    pub(super) fn imported(&self) -> &[Symbol] { &self.visible[..self.visible.len() - self.rows.len()] }
+    pub(super) fn imported(&self) -> &[Symbol] {
+        let v = self.visible_slice();
+        &v[..v.len() - self.rows.len()]
+    }
     /// How many slots a row takes with those that are generated for it.
     pub(super) fn width(&self, i: usize) -> usize { self.blocks.get(&i).and_then(nominal::layout).map_or(1, |(_, width)| width) }
     /// What an importer had for this row, once one was compared with its content.
@@ -216,7 +447,7 @@ impl Segment {
     /// One hash for the modules behind it, in whatever order.
     pub(super) fn rests(&self) -> Hash {
         *self.rests.get_or_init(|| {
-            let mut names: Vec<_> = self.dependencies.iter().collect();
+            let mut names: Vec<_> = self.dependencies().iter().collect();
             names.sort_unstable();
             let mut bytes = vec![];
             for name in names { field(&mut bytes, name.as_bytes()) }
@@ -226,7 +457,7 @@ impl Segment {
     /// The names that an import can have from here.
     pub(super) fn public(&self) -> &Symbols {
         self.public.get_or_init(|| {
-            let mut all: Symbols = self.visible.iter().copied().collect();
+            let mut all = self.all_set.clone();
             all.remove(&self.hidden);
             all
         })
@@ -306,7 +537,7 @@ impl Segment {
     /// Whether local declaration `name` is marked `priv`.
     pub fn is_private(&self, name: &str) -> bool { self.private.contains(name) }
     /// All that it could use has another number, which changes with its imports.
-    pub fn visible(&self, id: u32) -> Option<&Symbol> { self.visible.get(id as usize) }
+    pub fn visible(&self, id: u32) -> Option<&Symbol> { self.visible_slice().get(id as usize) }
     /// The number of a declaration in here, if it is one of its own or was loaded.
     pub fn id(&self, module: &str, name: &str) -> Option<u32> {
         self.slots.iter().position(|s| s.module == module && s.name == name).map(|i| i as u32)
@@ -1115,6 +1346,23 @@ fn read_reads<'a>(
     Ok((reads, local_hyps, reads_stamp, (age_pairs, brings_dst)))
 }
 
+fn read_reads_fast(data: &mut &[u8]) -> Result<RegistryReads> {
+    let mut reads = RegistryReads::default();
+    for keys in [&mut reads.classes, &mut reads.tables] {
+        for _ in 0..number(data)? { keys.insert(string(data)?); }
+    }
+    match take(data, 1)?[0] {
+        0 => {}
+        1 => {
+            let n = number(data)? as usize;
+            for _ in 0..n { let _ = text(data)?; }
+        }
+        _ => return Err(invalid("local hyps flag")),
+    }
+    let _ = hash(data)?;
+    Ok(reads)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_receipt_meta<'a, 'b>(
     name: &str,
@@ -1440,13 +1688,30 @@ fn build_segment_meta(
     init_phase: u8,
     instance_binders: Box<[InstBinderSlot]>,
 ) -> SegmentMeta {
+    let widths: Box<[u16]> = unit.widths.iter().map(|&w| u16::try_from(w).unwrap_or(u16::MAX)).collect();
+    let runs: Box<[(String, Box<[String]>)]> = unit.runs.iter()
+        .map(|(h, ts)| ((*h).to_owned(), ts.clone().into_boxed_slice()))
+        .collect();
+    build_segment_meta_from_parts(&widths, runs, rows, own_syms, blocks, init_phase, instance_binders)
+}
+
+fn build_segment_meta_from_parts(
+    widths: &[u16],
+    runs: Box<[(String, Box<[String]>)]>,
+    rows: &[Signature],
+    own_syms: &[Symbol],
+    blocks: &BTreeMap<usize, Decl>,
+    init_phase: u8,
+    instance_binders: Box<[InstBinderSlot]>,
+) -> SegmentMeta {
     let has_helpers = own_syms.iter().any(|s| s.is_helper());
     let mut phase_parts = Vec::new();
     let mut cur_phase = init_phase;
     let mut row = 0usize;
     let mut first_root = 0usize;
     let mut start_row = 0usize;
-    for (root, &width) in unit.widths.iter().enumerate() {
+    for (root, &w16) in widths.iter().enumerate() {
+        let width = usize::from(w16);
         let mut new_phase = cur_phase;
         let before = row;
         while width != 0 && own_syms[row].is_helper() {
@@ -1467,13 +1732,14 @@ fn build_segment_meta(
             row += 1;
         }
     }
-    phase_parts.push(PhasePart { roots: first_root..unit.widths.len(), rows: start_row..row, phase: cur_phase });
+    phase_parts.push(PhasePart { roots: first_root..widths.len(), rows: start_row..row, phase: cur_phase });
 
     let mut row_groups = Vec::new();
     if !has_helpers {
         row_groups.reserve(rows.len());
         let mut local = 0usize;
-        for (root, &width) in unit.widths.iter().enumerate() {
+        for (root, &w16) in widths.iter().enumerate() {
+            let width = usize::from(w16);
             if width == 0 { continue }
             let group_start = local;
             let mut seen = 0usize;
@@ -1506,8 +1772,11 @@ fn build_segment_meta(
     }
 
     SegmentMeta {
+        init_phase,
         has_helpers,
         phase_parts: phase_parts.into_boxed_slice(),
+        widths: widths.into(),
+        runs,
         row_groups: row_groups.into_boxed_slice(),
         nominal_heads: nominal_heads.into_boxed_slice(),
         reducible_heads: reducible_heads.into_boxed_slice(),
@@ -1602,19 +1871,324 @@ fn capture_own_verified(
     (verified, support)
 }
 
+fn helper_flags_pairs(rows: &[(String, u8)]) -> impl Iterator<Item = u16> + '_ {
+    rows.iter().scan(0, |flags, (name, _)| {
+        *flags |= match name.as_str() {
+            "#nat/0" => 1,
+            "#acc/0" => 2,
+            _ => 0,
+        };
+        Some(*flags)
+    })
+}
+
+/// Fast `O(|own_rows| + |direct_imports|)` segment opener for Case-A settled
+/// modules whose [`Receipt`] stamp already matched `KEY`, source text hash, and
+/// direct dependency offers. Verifies hot pack slice checksum, cold pack bounds,
+/// `header_hash`, `segment_key`, inline `RegistryDelta` digest, row tags/flags/layout,
+/// and `exported_rows_hash`. Any mismatch returns `Err` so the caller falls back
+/// cleanly to full `build_one`.
+pub(super) fn open_settled(
+    pack: &Arc<pack::PackStore>,
+    name: &str,
+    source: &str,
+    imports: &[String],
+    pin: &receipt::SettledPin,
+    done: &impl Finished,
+) -> Result<Segment> {
+    let _reading = trace::phase("read cache");
+    let try_slot = |slot: u8| -> Result<Segment> {
+        let pack_entry = pack.lookup(pin.segment_key, slot).ok_or_else(|| invalid("cache miss"))?;
+        let (hot_file, bytes) = pack.read_hot(&pack_entry)?;
+        if pack_entry.cold_len > 0 {
+            let cold_end = pack_entry.cold_off.checked_add(u64::from(pack_entry.cold_len))
+                .ok_or_else(|| invalid("cold bounds"))?;
+            pack.check_cold_bounds(pack_entry.cold_pack, cold_end)?;
+        }
+        let db = store::Segment::open(&bytes).map_err(invalid)?;
+        let header_entry = db.get(0).ok_or_else(|| invalid("module header"))?;
+        if header_entry.kind != MODULE || header_entry.flags != 0 {
+            return Err(invalid("module header"));
+        }
+        let raw_header = header_entry.interface().map_err(invalid)?;
+        if digest(raw_header) != pin.header_hash {
+            return Err(invalid("module header hash"));
+        }
+        let (actual, mut data, delta_body, delta_ref) = module_header(&db)?;
+        if actual != pin.segment_key {
+            return Err(invalid("module header"));
+        }
+        let delta_location = delta_ref.map(|r| BodyLoc::Hot {
+            file: Arc::clone(&hot_file),
+            offset: pack_entry.hot_off + u64::from(r.offset()),
+            len: r.len(),
+            checksum: r.checksum(),
+        });
+        let mut imported_set = Symbols::new();
+        let mut direct_deps = Vec::with_capacity(imports.len());
+        for dep in imports {
+            let dseg = &done[dep.as_str()];
+            imported_set.add(&dseg.all_set);
+            direct_deps.push(Arc::clone(&dseg.settled_node));
+        }
+        let registry_hash = hash(&mut data)?;
+        let loaded_codes = seen::Record::read_loaded_only(&mut data)?;
+        let loaded_len = loaded_codes.len();
+        let mut numbered = Vec::with_capacity(loaded_len + pin.rows.len());
+        {
+            let table = Symbol::read_table();
+            for code in loaded_codes {
+                let sym = table.by_code(code).ok_or_else(|| invalid("missing loaded symbol"))?;
+                if !imported_set.contains(&sym) {
+                    return Err(invalid("loaded symbol outside imports"));
+                }
+                numbered.push(sym);
+            }
+        }
+        for (rname, _) in &pin.rows {
+            numbered.push(symbol(name, rname));
+        }
+        let registry_reads = read_reads_fast(&mut data)?;
+        if pin.has_test_reads {
+            let _ = read_reads_fast(&mut data)?;
+        }
+        let delta = decode_inline_delta(delta_body, registry_hash)?;
+        let learned = read_learned(&mut data)?;
+        let warnings = read_warnings(&mut data)?;
+        if heather_elab_v2_arena::strict() && !warnings.is_empty() {
+            return Err(invalid("checked for `scripts/respell`"));
+        }
+        if db.len() != pin.rows.len() + 1 {
+            return Err(invalid("row count"));
+        }
+
+        let instance_ids: BTreeSet<_> = delta.instances.iter().map(|r| r.decl_id as usize).collect();
+        let mut exported_rows = Sha256::new();
+        let mut rows = Vec::with_capacity(pin.rows.len());
+        let mut row_tags = Vec::with_capacity(pin.rows.len());
+        let mut signatures = Vec::new();
+        let mut blocks = BTreeMap::new();
+        let mut block_end = 0;
+        let mut bodies = Vec::with_capacity(pin.rows.len());
+
+        for (i, ((rname, tag), flags)) in pin.rows.iter().zip(helper_flags_pairs(&pin.rows)).enumerate() {
+            let entry = db.get(i + 1).unwrap();
+            let mut rdata = entry.interface().map_err(invalid)?;
+            if entry.kind != u16::from(*tag) || (entry.flags & !(CLASS_ALIAS_FLAG | COLD_BODY_FLAG)) != flags {
+                return Err(invalid("frontend facts"));
+            }
+            let facts = hash(&mut rdata)?;
+            let may_be_class_alias = (entry.flags & CLASS_ALIAS_FLAG) != 0;
+            let is_cold = (entry.flags & COLD_BODY_FLAG) != 0;
+            if !matches!(*tag, 0 | 1 | 2 | MODULE_OPAQUE | nominal::IND | nominal::COIND | nominal::GENERATED) {
+                return Err(invalid("declaration kind"));
+            }
+            let has_body = matches!(*tag, 1 | 2 | MODULE_OPAQUE);
+            let location = if is_cold {
+                if !matches!(*tag, 2 | MODULE_OPAQUE) { return Err(invalid("body presence")) }
+                let (rel_off, len, checksum) = decode_cold_stub(entry.body().map_err(invalid)?)?;
+                let end = u64::from(rel_off).checked_add(u64::from(len)).ok_or_else(|| invalid("cold body bounds"))?;
+                if len == 0 || pack_entry.cold_pack == 0 || end > u64::from(pack_entry.cold_len) {
+                    return Err(invalid("cold body bounds"));
+                }
+                Some(BodyLoc::Cold {
+                    store: Arc::clone(pack),
+                    pack_id: pack_entry.cold_pack,
+                    offset: pack_entry.cold_off + u64::from(rel_off),
+                    len,
+                    checksum,
+                })
+            } else {
+                let body_ref = entry.body_ref().map_err(invalid)?;
+                if body_ref.is_some() != has_body { return Err(invalid("body presence")) }
+                body_ref.map(|r| BodyLoc::Hot {
+                    file: Arc::clone(&hot_file),
+                    offset: pack_entry.hot_off + u64::from(r.offset()),
+                    len: r.len(),
+                    checksum: r.checksum(),
+                })
+            };
+            let content = hash(&mut rdata)?;
+            let value = if has_body { hash(&mut rdata)? } else { [0; 32] };
+            if (i < block_end) != (*tag == nominal::GENERATED) {
+                return Err(invalid("block width"));
+            }
+            let (univ_params, ty_cell) = if matches!(*tag, nominal::IND | nominal::COIND) {
+                let mut envelope = wire::decode(rdata).map_err(invalid)?;
+                let block = envelope.pop().ok_or_else(|| invalid("missing block"))?;
+                let (kind, width) = nominal::layout(&block).ok_or_else(|| invalid("block"))?;
+                if kind != *tag || width == 0 || width > pin.rows.len() - i {
+                    return Err(invalid("block layout"));
+                }
+                block_end = i + width;
+                blocks.insert(i, block);
+                if envelope.len() != 1 { return Err(invalid("signature count")) }
+                let Decl::Axiom { ty, univ_params } = envelope.pop().unwrap()
+                    else { return Err(invalid("signature")) };
+                (univ_params, OnceLock::from(ty))
+            } else {
+                (k1_arena::parse_axiom_wire_arity(rdata).map_err(invalid)?, OnceLock::new())
+            };
+            let learned_by = learned.get(&i).map(|l| learned_hash(l, &numbered, univ_params)).transpose()?;
+            let mut iface_hash = Sha256::new();
+            iface_hash.update(&facts[..]);
+            iface_hash.update(&content);
+            if let Some(l) = &learned_by { iface_hash.update(l); }
+            let interface = iface_hash.finish();
+            if !instance_ids.contains(&(loaded_len + i)) {
+                exported_rows.update(&(rname.len() as u64).to_le_bytes());
+                exported_rows.update(rname.as_bytes());
+                exported_rows.update(&interface);
+            }
+            rows.push(Signature {
+                name: rname.clone(),
+                univ_params,
+                content,
+                interface,
+                unfolding: (*tag == 1).then_some(value),
+                proof: matches!(*tag, 2 | MODULE_OPAQUE).then_some(value),
+                module_opaque: *tag == MODULE_OPAQUE,
+                axiom: *tag == 0,
+                may_be_class_alias,
+            });
+            row_tags.push(*tag);
+            let start = signatures.len();
+            signatures.extend_from_slice(rdata);
+            let signature = start..signatures.len();
+            bodies.push(Body {
+                location,
+                signature,
+                ty: ty_cell,
+                decoded: OnceLock::new(),
+                bytes: OnceLock::new(),
+                constants: Default::default(),
+                written: OnceLock::new(),
+                verified: OnceLock::new(),
+                support_verified: OnceLock::new(),
+            });
+        }
+
+        if exported_rows.finish() != pin.exported_rows_hash {
+            return Err(invalid("exported rows hash"));
+        }
+
+        let own_syms = &numbered[loaded_len..];
+        let instance_binders: Box<[_]> = (0..delta.instances.len()).map(|_| OnceLock::new()).collect();
+        let widths: Box<[u16]> = pin.widths.clone().into_boxed_slice();
+        let runs: Box<[(String, Box<[String]>)]> = pin.runs.iter()
+            .map(|(h, ts)| (h.clone(), ts.clone().into_boxed_slice()))
+            .collect();
+        let meta = build_segment_meta_from_parts(
+            &widths, runs, &rows, own_syms, &blocks, pin.import_phase, instance_binders,
+        );
+
+        let mut all_set = imported_set.clone();
+        all_set.extend(own_syms.iter().copied());
+
+        let (scope, hidden) = if pin.trivial_vis {
+            (None, Symbols::new())
+        } else if pin.scope_is_none {
+            let mut hidden = Symbols::new();
+            let table = Symbol::read_table();
+            for (rname, _) in &pin.rows {
+                if !rname.starts_with(['#', '$']) {
+                    for &s in table.named(rname) {
+                        if imported_set.contains(&s) {
+                            hidden.insert(s);
+                        }
+                    }
+                }
+            }
+            drop(table);
+            for p in &pin.private {
+                hidden.insert(symbol(name, p));
+            }
+            (None, hidden)
+        } else {
+            let filters: std::borrow::Cow<'_, [Filter]> = if pin.filters.is_empty() && !imports.is_empty() {
+                std::borrow::Cow::Owned(vec![Filter { export: false, selection: None }; imports.len()])
+            } else {
+                std::borrow::Cow::Borrowed(&pin.filters)
+            };
+            super::visibility_settled(name, imports, &filters, &pin.rows, &pin.private, done, &imported_set)?
+        };
+
+        let settled_node = SettledNode::new(
+            name.to_owned(),
+            direct_deps.into_boxed_slice(),
+            None,
+            own_syms.to_vec().into_boxed_slice(),
+            numbered.clone().into_boxed_slice(),
+            meta.has_helpers,
+            meta.phase_parts.clone(),
+            Arc::new(delta.clone()),
+        );
+        let registry_view = LazyRegistryView::deferred(Arc::clone(&settled_node));
+
+        Ok(Segment {
+            name: name.into(),
+            private: pin.private.clone(),
+            hydrated: 0,
+            restarts: 0,
+            source: source.into(),
+            key: pin.segment_key,
+            header_hash: pin.header_hash,
+            exported_rows_hash: pin.exported_rows_hash,
+            has_test_reads: pin.has_test_reads,
+            seen_ok: true,
+            row_tags: row_tags.into_boxed_slice(),
+            pack: Arc::clone(pack),
+            hot_file,
+            hot_off: pack_entry.hot_off,
+            hot_len: pack_entry.hot_len,
+            cold_pack: pack_entry.cold_pack,
+            cold_off: pack_entry.cold_off,
+            cold_len: pack_entry.cold_len,
+            registry_hash,
+            delta_location,
+            registry_delta: delta,
+            registry_reads,
+            registry_view,
+            settled_node,
+            imports: imports.to_vec(),
+            slots: numbered,
+            slot_index: OnceLock::new(),
+            imported_set,
+            all_set,
+            visible_cell: OnceLock::new(),
+            hidden,
+            scope,
+            public: OnceLock::new(),
+            rests: OnceLock::new(),
+            numbers: OnceLock::new(),
+            rows,
+            blocks,
+            learned,
+            warnings,
+            interface: pin.interface,
+            signatures,
+            bodies,
+            meta,
+            own: None,
+            skip: None,
+        })
+    };
+    try_slot(0).or_else(|_| try_slot(1))
+}
+
 /// `context` is all that the module depends on whatever it asks for, and `forwarded` what
 /// its imports offer. With `whole`, it depends on all of that plus `whole_behind`.
 #[allow(clippy::type_complexity)]
 pub(super) fn materialize(pack: &Arc<pack::PackStore>, name: &str, unit: &Unit<'_>,
-    (context, forwarded, whole_behind, whole, test_context, check_tests): (Vec<u8>, Vec<u8>, Vec<u8>, bool, Option<(Vec<u8>, bool)>, bool),
-    (contents, slot_ids, scope, selection_names): (&Contents<'_>, Arc<Slots>, Option<&Symbols>, Vec<String>),
+    (context, forwarded, whole_behind, whole, test_context, check_tests, need_receipt_meta): (Vec<u8>, Vec<u8>, Vec<u8>, bool, Option<(Vec<u8>, bool)>, bool, bool),
+    (contents, slot_ids, scope, hidden, imported_set, direct_deps, selection_names): (&Contents<'_>, Arc<Slots>, Option<Symbols>, Symbols, Symbols, Box<[Arc<SettledNode>]>, Vec<String>),
     (dependencies, imports, targets, import_phase): (Vec<String>, registry_cache::Imports, BTreeMap<String, Hash>, u8),
-    compile: impl FnOnce(&[Symbol], &Arc<Slots>, &Arc<RegistryView>, bool) -> Result<(Compiled, Module)>)
+    compile: impl FnOnce(&[Symbol], &Arc<Slots>, Option<&Symbols>, &Arc<RegistryView>, bool) -> Result<(Compiled, Module)>)
     -> Result<(Segment, bool, bool)>
 {
     let slots = contents.names;
     let reading = trace::phase("read cache");
-    let seen = Seen::new(contents, Arc::clone(&slot_ids), scope, &imports.view);
+    let seen = Seen::new(contents, Arc::clone(&slot_ids), scope.as_ref(), &imports.view);
     // Local names are already bound by the non-test token hash. The visible interface
     // never depends on `test theorem`s so importers' keys and `Offer` stay identical.
     let mut visible = Sha256::new();
@@ -1662,6 +2236,7 @@ pub(super) fn materialize(pack: &Arc<pack::PackStore>, name: &str, unit: &Unit<'
             pack.check_cold_bounds(pack_entry.cold_pack, cold_end)?;
         }
         let db = store::Segment::open(&bytes).map_err(invalid)?;
+        let header_hash = digest(db.get(0).ok_or_else(|| invalid("module header"))?.interface().map_err(invalid)?);
         let (actual, mut data, delta_body, delta_ref) = module_header(&db)?;
         if actual != key { return Err(invalid("module header")) }
         let delta_location = delta_ref.map(|r| BodyLoc::Hot {
@@ -1690,13 +2265,15 @@ pub(super) fn materialize(pack: &Arc<pack::PackStore>, name: &str, unit: &Unit<'
         if db.len() != schema.len() + 1 { return Err(invalid("row count")) }
         let mut exported = visible.clone();
         exported.update(&reads_stamp);
+        let mut exported_rows = Sha256::new();
         let instance_ids: BTreeSet<_> = delta.instances.iter().map(|r| r.decl_id as usize).collect();
         let mut rows = Vec::with_capacity(schema.len());
+        let mut row_tags = Vec::with_capacity(schema.len());
         let mut signatures = Vec::new();
         let mut blocks = BTreeMap::new();
         let mut block_end = 0;
         let mut bodies = Vec::with_capacity(schema.len());
-        for (i, ((name, tag, facts), flags)) in schema.iter().zip(helper_flags(&schema)).enumerate() {
+        for (i, ((rname, tag, facts), flags)) in schema.iter().zip(helper_flags(&schema)).enumerate() {
             let entry = db.get(i + 1).unwrap();
             let mut data = entry.interface().map_err(invalid)?;
             if entry.kind != u16::from(*tag) || (entry.flags & !(CLASS_ALIAS_FLAG | COLD_BODY_FLAG)) != flags || hash(&mut data)? != *facts {
@@ -1760,13 +2337,17 @@ pub(super) fn materialize(pack: &Arc<pack::PackStore>, name: &str, unit: &Unit<'
             if let Some(l) = &learned_by { iface_hash.update(l); }
             let interface = iface_hash.finish();
             if !instance_ids.contains(&(loaded.len() + i)) {
-                exported.update(&(name.len() as u64).to_le_bytes());
-                exported.update(name.as_bytes());
+                exported.update(&(rname.len() as u64).to_le_bytes());
+                exported.update(rname.as_bytes());
                 exported.update(&interface);
+                exported_rows.update(&(rname.len() as u64).to_le_bytes());
+                exported_rows.update(rname.as_bytes());
+                exported_rows.update(&interface);
             }
-            rows.push(Signature { name: name.clone(), univ_params, content, interface,
+            rows.push(Signature { name: rname.clone(), univ_params, content, interface,
                 unfolding: (*tag == 1).then_some(value), proof: matches!(*tag, 2 | MODULE_OPAQUE).then_some(value),
                 module_opaque: *tag == MODULE_OPAQUE, axiom: *tag == 0, may_be_class_alias });
+            row_tags.push(*tag);
             let start = signatures.len();
             signatures.extend_from_slice(data);
             let signature = start..signatures.len();
@@ -1779,18 +2360,40 @@ pub(super) fn materialize(pack: &Arc<pack::PackStore>, name: &str, unit: &Unit<'
         let instance_binders: Box<[_]> = (0..delta.instances.len()).map(|_| OnceLock::new()).collect();
         let meta = build_segment_meta(unit, &rows, &numbered[loaded.len()..], &blocks, phase, instance_binders);
         let eligible = !whole && (!has_test_reads || !whole_with_tests);
-        let (own, skip) = build_receipt_meta(
-            name, unit, phase, &dependencies, &rows, &numbered, &all, scope,
-            registry_hash, &delta, &registry_reads, &reads_stamp, test_reads.as_ref(), reads_age, test_age,
-            &imports, &targets, record.asked_strs(),
-            eligible, &selection_names,
-        )?;
+        let (own, skip) = if need_receipt_meta {
+            let (own, skip) = build_receipt_meta(
+                name, unit, phase, &dependencies, &rows, &numbered, &all, scope.as_ref(),
+                registry_hash, &delta, &registry_reads, &reads_stamp, test_reads.as_ref(), reads_age, test_age,
+                &imports, &targets, record.asked_strs(),
+                eligible, &selection_names,
+            )?;
+            (Some(own), skip)
+        } else {
+            (None, None)
+        };
+        let own_syms = &numbered[loaded.len()..];
+        let mut all_set = imported_set.clone();
+        all_set.extend(own_syms.iter().copied());
+        let deps_arc: Arc<[String]> = dependencies.clone().into();
+        let settled_node = SettledNode::new(
+            name.to_owned(),
+            direct_deps.clone(),
+            Some(deps_arc),
+            own_syms.to_vec().into_boxed_slice(),
+            numbered.clone().into_boxed_slice(),
+            meta.has_helpers,
+            meta.phase_parts.clone(),
+            Arc::new(delta.clone()),
+        );
         Ok(Segment { name: name.into(), private: unit.private.clone(), hydrated: 0, restarts: 0, source: unit.source.into(),
-            key, pack: Arc::clone(pack), hot_file, hot_off: pack_entry.hot_off, hot_len: pack_entry.hot_len,
+            key, header_hash, exported_rows_hash: exported_rows.finish(), has_test_reads, seen_ok: true, row_tags: row_tags.into_boxed_slice(),
+            pack: Arc::clone(pack), hot_file, hot_off: pack_entry.hot_off, hot_len: pack_entry.hot_len,
             cold_pack: pack_entry.cold_pack, cold_off: pack_entry.cold_off, cold_len: pack_entry.cold_len,
-            registry_hash, delta_location, dependencies: dependencies.clone().into(),
-            imports: unit.imports.clone(), hidden: Symbols::new(), scope: None, public: OnceLock::new(), rests: OnceLock::new(), numbers: OnceLock::new(), slots: numbered, slot_index: OnceLock::new(), visible: all, rows, blocks, learned, warnings, interface: exported.finish(), signatures,
-            bodies, meta, registry_delta: delta, registry_reads, registry_view: Arc::new(RegistryView::default()), own, skip })
+            registry_hash, delta_location, settled_node,
+            imports: unit.imports.clone(), hidden: hidden.clone(), scope: scope.clone(), public: OnceLock::new(), rests: OnceLock::new(), numbers: OnceLock::new(),
+            slots: numbered, slot_index: OnceLock::new(), imported_set: imported_set.clone(), all_set, visible_cell: OnceLock::from(all),
+            rows, blocks, learned, warnings, interface: exported.finish(), signatures,
+            bodies, meta, registry_delta: delta, registry_reads, registry_view: LazyRegistryView::ready(Arc::new(RegistryView::default())), own, skip })
     };
     let try_open = |k: Hash, has_test_reads: bool| {
         let one = |slot: u8| {
@@ -1812,7 +2415,7 @@ pub(super) fn materialize(pack: &Arc<pack::PackStore>, name: &str, unit: &Unit<'
         try_open(key_notest, false).map(|seg| (seg, true))
     };
     if let Ok((mut seg, tests_checked)) = kept {
-        seg.registry_view = imports.view;
+        seg.registry_view = LazyRegistryView::ready(imports.view);
         return Ok((seg, false, tests_checked))
     }
     drop(reading);
@@ -1821,7 +2424,7 @@ pub(super) fn materialize(pack: &Arc<pack::PackStore>, name: &str, unit: &Unit<'
         Some(_) => (key_notest, false, false),
         None => (key_notest, false, true),
     };
-    let (mut compiled, module) = compile(slots, &slot_ids, &imports.view, has_test_reads)?;
+    let (mut compiled, module) = compile(slots, &slot_ids, scope.as_ref(), &imports.view, has_test_reads)?;
     let _writing = trace::phase("write cache");
     let (schema, all) = expand(unit, &compiled.layout, name, slots)?;
     let content_hashes = contents.own(&module, &all, &schema)?;
@@ -1862,7 +2465,8 @@ pub(super) fn materialize(pack: &Arc<pack::PackStore>, name: &str, unit: &Unit<'
     }
     let (registry_hash, delta_bytes) = encode_delta(&compiled.delta)?;
     header.extend(registry_hash);
-    if !seen.note(&mut header, &loaded, &compiled.asked) {
+    let seen_ok = seen.note(&mut header, &loaded, &compiled.asked);
+    if !seen_ok {
         // Whatever is wrong with the record, the module is correct. It's checked again
         // next time, and `scripts/test` looks for this name in the profile.
         let _refused = trace::phase_of("not kept", name);
@@ -1871,6 +2475,7 @@ pub(super) fn materialize(pack: &Arc<pack::PackStore>, name: &str, unit: &Unit<'
     let test_age = has_test_reads.then(|| reads_header(&mut header, &imports, &compiled.test_reads, &loaded, None).1);
     header.extend(learned_bytes);
     header.extend(compiled.layout);
+    let header_hash = digest(&header);
     let (hot_bytes, cold_bytes, refs, cold_locs) = join_tiered(&header, &delta_bytes, &parts, &schema)?;
     let (pack_entry, hot_file) = pack.append(key, &hot_bytes, &cold_bytes)?;
     drop((hot_bytes, cold_bytes));
@@ -1886,8 +2491,10 @@ pub(super) fn materialize(pack: &Arc<pack::PackStore>, name: &str, unit: &Unit<'
     // avoiding re-reading the segment from disk and re-decoding every signature.
     let mut exported = visible;
     exported.update(&reads_stamp);
+    let mut exported_rows = Sha256::new();
     let instance_ids: BTreeSet<_> = compiled.delta.instances.iter().map(|r| r.decl_id as usize).collect();
     let mut rows = Vec::with_capacity(schema.len());
+    let mut row_tags = Vec::with_capacity(schema.len());
     let mut signatures = Vec::new();
     let mut blocks = BTreeMap::new();
     let mut bodies = Vec::with_capacity(schema.len());
@@ -1910,6 +2517,9 @@ pub(super) fn materialize(pack: &Arc<pack::PackStore>, name: &str, unit: &Unit<'
             exported.update(&(row_name.len() as u64).to_le_bytes());
             exported.update(row_name.as_bytes());
             exported.update(&interface);
+            exported_rows.update(&(row_name.len() as u64).to_le_bytes());
+            exported_rows.update(row_name.as_bytes());
+            exported_rows.update(&interface);
         }
         rows.push(Signature {
             name: row_name.clone(),
@@ -1917,11 +2527,12 @@ pub(super) fn materialize(pack: &Arc<pack::PackStore>, name: &str, unit: &Unit<'
             content,
             interface,
             unfolding: (*tag == 1).then_some(part.value),
-            proof: matches!(*tag, 2 | MODULE_OPAQUE).then_some(part.value),
+            proof: matches!(*tag, 2 | MODULE_OPAQUE).then_some(value_or_zero(*tag, part.value)),
             module_opaque: *tag == MODULE_OPAQUE,
             axiom: *tag == 0,
             may_be_class_alias: part.may_be_class_alias,
         });
+        row_tags.push(*tag);
         let start = signatures.len();
         signatures.extend_from_slice(&part.interface[part.sig_offset..]);
         let signature = start..signatures.len();
@@ -1952,13 +2563,32 @@ pub(super) fn materialize(pack: &Arc<pack::PackStore>, name: &str, unit: &Unit<'
     let phase = import_phase;
     let meta = build_segment_meta(unit, &rows, &numbered[loaded.len()..], &blocks, phase, instance_binders);
     let eligible = !whole && (!has_test_reads || !whole_with_tests);
-    let (own, skip) = build_receipt_meta(
-        name, unit, phase, &dependencies, &rows, &numbered, &all, scope,
-        registry_hash, &compiled.delta, &compiled.reads, &reads_stamp,
-        has_test_reads.then_some(&compiled.test_reads), reads_age, test_age,
-        &imports, &targets, compiled.asked.iter().map(Arc::as_ref),
-        eligible, &selection_names,
-    )?;
+    let (own, skip) = if need_receipt_meta {
+        let (own, skip) = build_receipt_meta(
+            name, unit, phase, &dependencies, &rows, &numbered, &all, scope.as_ref(),
+            registry_hash, &compiled.delta, &compiled.reads, &reads_stamp,
+            has_test_reads.then_some(&compiled.test_reads), reads_age, test_age,
+            &imports, &targets, compiled.asked.iter().map(Arc::as_ref),
+            eligible, &selection_names,
+        )?;
+        (Some(own), skip)
+    } else {
+        (None, None)
+    };
+    let own_syms = &numbered[loaded.len()..];
+    let mut all_set = imported_set.clone();
+    all_set.extend(own_syms.iter().copied());
+    let deps_arc: Arc<[String]> = dependencies.into();
+    let settled_node = SettledNode::new(
+        name.to_owned(),
+        direct_deps,
+        Some(deps_arc),
+        own_syms.to_vec().into_boxed_slice(),
+        numbered.clone().into_boxed_slice(),
+        meta.has_helpers,
+        meta.phase_parts.clone(),
+        Arc::new(compiled.delta.clone()),
+    );
     let segment = Segment {
         name: name.into(),
         private: unit.private.clone(),
@@ -1966,6 +2596,11 @@ pub(super) fn materialize(pack: &Arc<pack::PackStore>, name: &str, unit: &Unit<'
         restarts: compiled.restarts,
         source: unit.source.into(),
         key,
+        header_hash,
+        exported_rows_hash: exported_rows.finish(),
+        has_test_reads,
+        seen_ok,
+        row_tags: row_tags.into_boxed_slice(),
         pack: Arc::clone(pack),
         hot_file,
         hot_off: pack_entry.hot_off,
@@ -1975,16 +2610,18 @@ pub(super) fn materialize(pack: &Arc<pack::PackStore>, name: &str, unit: &Unit<'
         cold_len: pack_entry.cold_len,
         registry_hash,
         delta_location,
-        dependencies: dependencies.into(),
+        settled_node,
         imports: unit.imports.clone(),
-        hidden: Symbols::new(),
-        scope: None,
+        hidden,
+        scope,
         public: OnceLock::new(),
         rests: OnceLock::new(),
         numbers: OnceLock::from(names),
         slots: numbered,
         slot_index: OnceLock::new(),
-        visible: all,
+        imported_set,
+        all_set,
+        visible_cell: OnceLock::from(all),
         rows,
         blocks,
         learned: compiled.learned,
@@ -1995,12 +2632,15 @@ pub(super) fn materialize(pack: &Arc<pack::PackStore>, name: &str, unit: &Unit<'
         meta,
         registry_delta: compiled.delta,
         registry_reads: compiled.reads,
-        registry_view: imports.view,
+        registry_view: LazyRegistryView::ready(imports.view),
         own,
         skip,
     };
     Ok((segment, true, tests_checked))
 }
+
+#[inline]
+fn value_or_zero(_tag: u8, v: Hash) -> Hash { v }
 
 /// Checked declarations of a whole project in one slot numbering.
 #[derive(Debug, Default)]
@@ -2247,9 +2887,27 @@ impl Build {
     /// The declaration that a name means at the end of a module.
     pub fn resolve(&self, module: &str, name: &str) -> Result<Option<Symbol>> {
         let seg = self.modules.get(module).ok_or_else(|| invalid(("missing", module)))?;
-        let (imports, own) = seg.visible.split_at(seg.visible.len() - seg.rows.len());
-        if let Some(sym) = own.iter().find(|s| s.name == name) { return Ok(Some(*sym)) }
-        let open: Vec<_> = imports.iter().filter(|s| s.name == name
+        if let Some(sym) = seg.own_symbols().iter().find(|s| s.name == name) {
+            return Ok(Some(*sym));
+        }
+        let table = Symbol::read_table();
+        let mut first = None;
+        let mut many = false;
+        for &s in table.named(name) {
+            if seg.imported_set.contains(&s) && seg.scope.as_ref().is_none_or(|scope| scope.contains(&s)) {
+                if first.is_none() {
+                    first = Some(s);
+                } else {
+                    many = true;
+                    break;
+                }
+            }
+        }
+        drop(table);
+        if !many {
+            return Ok(first);
+        }
+        let open: Vec<_> = seg.imported().iter().filter(|s| s.name == name
             && seg.scope.as_ref().is_none_or(|scope| scope.contains(s))).collect();
         match open.as_slice() {
             [a, b, ..] => Err(io::Error::new(io::ErrorKind::InvalidInput,
@@ -2263,7 +2921,7 @@ impl Build {
     {
         let order = if let Some(name) = target {
             let seg = self.modules.get(name).ok_or_else(|| invalid(("missing", name)))?;
-            seg.dependencies.iter().map(String::as_str).chain([name]).collect()
+            seg.dependencies().iter().map(String::as_str).chain([name]).collect()
         } else {
             self.batches.iter().flatten().map(String::as_str).collect()
         };
