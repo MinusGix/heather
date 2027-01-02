@@ -82,6 +82,39 @@ In separate measurements of one discovery pass, a single worker found the same p
 
 These counts measure redundant lookups. The second case took 2.14 and 2.41 CPU seconds respectively in a single pair on a busy host. System time fell from 0.50 to 0.25 seconds. Measure a complete build on an idle machine before estimating elapsed time saved.
 
+## Wave A measurements on an idle 4-core host (`1d5c704c`)
+
+Measured on an idle 4-core Xeon VM (15 GiB RAM, Ubuntu 24.04, `rustc 1.101.0`, system `gcc`/`clang 18.1.3`, separate `target/` and `target/k1-cache`):
+
+- **Compile time (separated from tests)**: `cargo build --release -p heather-k1-cli --bin heather` took **3m 05s**; `cargo test --workspace --no-run` (debug) took **567.16 s** (9m 27s).
+- **Small native build (`by.hthr`, warm library cache)**:
+
+| Build | Mode | Wall | CPU (user + sys) | `statx` calls |
+| --- | --- | ---: | ---: | ---: |
+| Cold (warm lib cache) | release | 7.01 s | 15.16 s (14.02 + 1.14) | — |
+| Hit | release | 0.35 s | 0.92 s (0.78 + 0.14) | 2,003 (54 errors) |
+| `--timings` | release | 6.68 s | 14.58 s (13.40 + 1.17) | 2,464 (54 errors) |
+| Cold (warm lib cache) | debug | 8.00 s | 17.05 s (15.71 + 1.34) | — |
+| Hit | debug | 0.36 s | 0.97 s (0.84 + 0.12) | — |
+| `--timings` | debug | 7.59 s | 16.47 s (15.20 + 1.27) | — |
+
+  `--timings` `statx` calls fell from **108,953** to **2,464** (**44.2× fewer**). The `dev` vs `release` multiplier is only ~12% here: the dominant cost in every fresh `heather` process is `read cache` (5.84 s release / 6.80 s debug), `plan imports` (3.88 / 4.34 s), `open the library` (3.17 / 3.61 s), `parse` (1.35 / 1.52 s), and `load imports` (1.00 / 1.05 s), vs 0.30–1.09 s each for actual compile/prove questions. `strace -f` also observed **1,448** thread attaches across the two release builds (~700 per build) from `schedule::map` spawning fresh `nesting::spawn` threads per call.
+- **1 vs 2 binaries × 1 vs 4 test threads** (`blocks` 3 tests + `contracts` 4 tests, debug, all `rc=0`):
+
+| Cell | State | Wall | CPU (user + sys) | Effective |
+| --- | --- | ---: | ---: | ---: |
+| 1 bin × 1 thr (`blocks`) | cold proof builds | 82.77 s | 108.96 s (100.04 + 8.93) | 1.32× |
+| 1 bin × 4 thr (`blocks`) | cache hits | 1.52 s | 4.71 s (4.21 + 0.50) | 3.10× |
+| 1 bin × 1 thr (`contracts`) | cold proof builds | 286.37 s | 461.00 s (426.81 + 34.19) | 1.61× |
+| 1 bin × 4 thr (`contracts`) | warm/repeated | 51.25 s | 128.96 s (120.25 + 8.71) | 2.52× |
+| 2 bin × 1 thr | warm/repeated | 77.45 s | 129.82 s (119.93 + 9.89) | 1.68× |
+| 2 bin × 4 thr | warm/repeated | 52.41 s | 131.94 s (122.71 + 9.22) | 2.52× |
+
+  On the same warm work, total CPU stays nearly flat (`128.96–131.94 s`, +2.3% at 2×4), while 4 threads raises effective parallelism from 1.68× to 2.52× because `blocks` finishes in 1.5 s and leaves `contracts` running alone under 1 thread. Cold proof builds populated the cache (`blocks` 23× less CPU warm; `contracts` 3.6× less CPU warm).
+- **Standalone full suite (`scripts/test`, default `HEATHER_TEST_JOBS=2`, `RUST_TEST_THREADS=4`, warm cache)**: **178/178 binaries PASS**, **1,707 passed, 0 failed, 11 ignored**, **11,655 s CPU**, **4,077 s wall** (down from 27,005 s CPU / 11,397 s wall at `881705b8dac1`). The runner stayed around **7.5–7.6% CPU** (~77 s after 16m 49s) with `b52b7c6eb`, down from >4,300 s earlier. CLI binaries remain **9,972.7 s / 11,654.5 s (85.6%)** of CPU: `race.rs` (1,239.3 s CPU / 333.9 s wall / 4.3 GiB), `objects.rs` (1,227.1 s / 334.3 s / 6.5 GiB), `executables_with_resources.rs` (1,074.7 s / 410.0 s / 6.0 GiB), `projects.rs` (995.6 s / 376.7 s / 5.7 GiB), `executables_with_memory.rs` (778.2 s / 257.5 s / 5.0 GiB), `library.rs` (721.9 s / 192.4 s / 2.1 GiB), `executables.rs` (575.4 s / 159.9 s / 2.0 GiB), `extern_c.rs` (555.0 s / 151.4 s / 3.1 GiB).
+- **Remaining systematic costs**: (1) each CLI test invocation pays ~15–17 CPU-s reopening/planning/reading the cached library in a fresh process (addressed structurally by Wave B shared `World` / warm manifest), (2) `scripts/run-test-binaries`'s `RESERVE = 8 GiB` serializes the 5–6.5 GiB binaries on 15–16 GiB hosts, (3) `scripts/race` uses `JOBS = os.cpu_count() or 1` without respecting cgroup quotas or `CARGO_BUILD_JOBS`/`HEATHER_TEST_JOBS`, and (4) `schedule::map` spawns fresh OS threads per call (~700 per tiny build).
+
 ## Next check
 
 Compare one and two test binaries with one and four test threads on the same machine, separating hits from builds after a change. Measure file discovery, import planning and reading cached modules. Preserve the existing proof, execution, replay, error and resource checks, and test edits that invalidate an answer. Account for nested workers in `scripts/race` and the compiler. The suite monitor also spent a quarter of a CPU scanning unrelated processes on this host. That part was addressed in `b52b7c6eb`.
+

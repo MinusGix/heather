@@ -1,11 +1,11 @@
 ---
 title: Rechecking remembered calls in the native library exceeds the memory limit
-status: open
+status: closed
 labels: [k1,testing,performance,memory]
 area: kernel
 milestone: [none]
 created: 2027-01-01
-updated: 2027-01-01
+updated: 2027-01-02
 ---
 
 ## Wave A regression
@@ -37,3 +37,7 @@ With both comparisons in place, a two-worker replay of the linked native declara
 ## 🔴 ALSO FAILING ON MASTER
 
 On that same master commit the small kernel reached its limit on the last theorem (1 of 327 entries) with both `heather replay --allow-axioms --fuel 5000000` and `--fuel 100000000`. The fast-kernel memory regression is specific to Wave A.
+
+## Log
+
+- 2027-01-02: Verified on perf/100x-wave-a (1d5c704c): all three normal `remembered` replays passed with 0 unfinished (`native`: types 6,692,517, calls 14,589,750, computed 5,589,160, vm_checks 1,200,756 in 46,691 decls; `std`: vm_checks 457,858 in 38,186 decls; `x86+k1`: vm_checks 526,294 in 28,869 decls; 130.37s release). In full standalone `scripts/test`, `remembered.rs` passed in 172.0s / 527.5s CPU / 2.4 GiB peak.
