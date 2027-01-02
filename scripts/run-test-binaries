@@ -87,7 +87,10 @@ RESERVE = (
 )
 UNKNOWN = 512 * MIB  # assumed peak of an ordinary binary with no record
 HEAVY_UNKNOWN = 3 * GIB
-HEAVY_BINARIES = frozenset({
+VERY_HEAVY_BINARIES = frozenset({
+    "crates/k1-corpus/tests/k1_in_k1.rs",
+})
+HEAVY_BINARIES = VERY_HEAVY_BINARIES | frozenset({
     "crates/k1-cli/tests/contracts.rs",
     "crates/k1-cli/tests/elf_corpus.rs",
     "crates/k1-cli/tests/executables.rs",
@@ -102,6 +105,16 @@ HEAVY_BINARIES = frozenset({
     "crates/k1-cli/tests/race.rs",
     "crates/k1-modules/tests/read_back.rs",
     "crates/k1-modules/tests/remembered.rs",
+})
+LONG_LIGHT_BINARIES = frozenset({
+    "crates/k1-arena/tests/agree.rs",
+    "crates/k1-corpus/tests/damage.rs",
+    "crates/k1-corpus/tests/full_data.rs",
+    "crates/k1-corpus/tests/growth.rs",
+    "crates/k1-corpus/tests/selfcheck.rs",
+    "crates/k1-corpus/tests/trait_bounds_and_syntax.rs",
+    "crates/k1-modules/tests/project.rs",
+    "crates/syntax-v2/tests/format_source.rs",
 })
 
 # GitHub runs each part on a machine of its own (.github/workflows/web.yml). A
@@ -269,8 +282,12 @@ def finish(job, status, usage, count):
 
 
 def cold_default(name):
+    if name in VERY_HEAVY_BINARIES:
+        return (1e12, max(UNKNOWN, 6 * GIB))
     if name in HEAVY_BINARIES:
         return (1e12, max(UNKNOWN, HEAVY_UNKNOWN))
+    if name in LONG_LIGHT_BINARIES:
+        return (1e11, UNKNOWN)
     return (1e9, UNKNOWN)
 
 
