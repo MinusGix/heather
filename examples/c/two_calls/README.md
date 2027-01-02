@@ -160,10 +160,59 @@ steps per declaration. Checking just the 16 directory proofs and
 their byte round trips took 1,264 entries in both kernels at a limit
 of 40 million.
 
-Python [compares both object relocations](../record_link.py) with the
-linked bytes. Heather checks the two callee objects, caller decode,
-linked bytes and execution. The proof assumes the specified text is
-present in memory. It does not model the ELF or Windows loader.
+The proof assumes the specified text is present in memory. It does
+not model the ELF or Windows loader.
+
+### Check the caller object too
+
+Find the theorem given by `driver.libraries[i].built` in
+`driver.hthr`. Its [statement](built.hthr) combines three things.
+
+* The installed library and the original machine return theorem.
+* A [reconstruction of the caller](original.hthr) from the file in
+  `driver.callers`. Both undefined symbols have the names of the
+  parsed callees. Each relocation is on the four bytes immediately
+  following its own opcode. The supplied addresses are the same two
+  destinations proved in the final library.
+* A [verified procedure](../record/bridge.hthr) for each callee.
+  Its external entry, file, offset, length, features and decoded
+  instructions have to be the ones used at the call.
+
+In `relocated.hthr`, `original` includes an instance of
+[`Reloc::Rebuilt`](../object/relocated.hthr).
+`Original::changes` gives the address equation for each field and
+equality to the input byte everywhere else. Compare the two fixups
+in [the arithmetic proof](../object/direct_field.hthr). ELF64 uses
+PLT32 and an explicit addend of −4. AMD64 COFF uses REL32, a zero
+initial word and a base four bytes past the field. In both cases a
+nonnegative encoded displacement must fit in 31 bits. The
+[field rule](../object/replace.hthr) copies each intervening prefix
+and supplies the next four bytes.
+
+On the packet example there are five different caller reconstructions.
+The two Windows Clang invocations produced the same object. The same
+Linux Clang caller was placed at two different addresses. Both kernels
+checked the five proofs together with their byte round trips and
+`Original::changes` in 4,724 entries with a limit of 40 million
+steps per declaration.
+
+[Negative tests](../record_input_checks.py) leave the final library
+alone and change each unresolved name, offset, relocation type,
+symbol index and addend in the input. Both transfers are tested.
+All 50 changes failed at their own declarations. Every changed
+claim has a passing original.
+
+The result checks these files together. It does not certify the
+compiler, linker or provenance of the files. In particular the
+inputs are preprocessed C. Exception unwinding, indirect calls,
+import stubs, interposition and general linker relaxations remain
+outside this example.
+
+The combined run checked 378 named results in 17,456 entries with
+both kernels, including both source-to-object proofs and the caller
+object. The arena checked all 35,487 entries. Both had zero axioms
+and zero unfinished declarations. All 35 library hashes matched
+the earlier run.
 
 ### Call the exports
 

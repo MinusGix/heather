@@ -1,0 +1,61 @@
+// Connect the original E8 and E9 placeholders to the two imported
+// symbols. Their ELF PLT32 and COFF REL32 records use different
+// addends but must produce the exact decoded bytes at the linked PC.
+export import self::placed;
+export import examples::c::object::replace;
+export import examples::c::object::reference;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::window;
+import std::word;
+import x86::Thread::Path;
+
+namespace C::Object::Reloc {
+    fn Edge::fixup(e: Edge, t: Target) → Field {
+        let addend := match t {
+            sysv => Some(bv(minus_four, 64)),
+            windows => None,
+        };
+        Field::mk(e.next - 4, e.symbol, call_use(t), addend)
+    }
+
+    struct BindingAt(t: Target, file, name: List<Byte>, part: Interval, book: Addresses, e: Edge, op: Byte) {
+        room: 5 <= e.next,
+        original: part.before.slice(e.next - 5, 5) = Some([op, 0, 0, 0, 0]),
+        symbol: undefined(t, file, part, e.symbol) = Some(name),
+        record: part.rows.get(e.index) = Some(e.fixup(t)),
+        address: book(e.symbol, call_use(t)) = Some(bv(e.dest, 64)),
+    }
+}
+
+namespace C::Object::TwoCalls {
+    struct Original(r: Routine, file, label, first, second: List<Byte>, entry: ℕ) {
+        part: Reloc::Interval,
+        book: Reloc::Addresses,
+        whole: Reloc::Decoded(r.form.abi(), file, label, part, book, [], r.form.code(r.a, r.b)),
+        global: part.binding = Binding::external,
+        start: part.start = 0,
+        skip: part.skip = 0,
+        size: part.length = r.form.size(),
+        address: part.pc = bv(entry, 64),
+        fixed: part.relaxed = [],
+        both: part.rows.len() = 2,
+        order: r.first.index = 0,
+        last: r.last.index = 1,
+        call: Reloc::BindingAt(r.form.abi(), file, first, part, book, r.first, 232),
+        jump: Reloc::BindingAt(r.form.abi(), file, second, part, book, r.last, 233),
+    }
+
+    theorem Original::changes(
+        { r: Routine }, { file, label, first, second: List<Byte> }, { entry: ℕ },
+        proof: Original(r, file, label, first, second, entry),
+    ): Reloc::Agreement(proof.part.text, proof.book, proof.part.rows, proof.part.index(),
+        proof.part.before, r.form.code(r.a, r.b).bytes())
+    {
+        have prepared := proof.whole.rebuilt.opcodes;
+        rw(proof.fixed) in prepared;
+        have keep: proof.part.before = proof.part.fixed := Option::some_inj(prepared);
+        rw(keep, proof.whole.assembled);
+        proof.whole.rebuilt.changes
+    }
+}

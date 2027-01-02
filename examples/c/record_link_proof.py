@@ -3,7 +3,8 @@
 IMPORTS = """import self::chain;
 import self::caller;
 import self::images;
-import examples::c::two_calls::installed;
+import self::relocated;
+import examples::c::two_calls::built;
 import examples::c::tactic::placed;
 import examples::c::decode::block;
 import std::data::list::list;
@@ -40,7 +41,19 @@ def routine(name, r):
     }}"""
 
 
-def block(plan, name, library, r, caller, left, right):
+def callee(plan, side, label):
+    key = plan.model.upper()
+    abi = "sysv" if plan.model == "lp64" else "windows"
+    h = f"{side}::{key}::{label}::old_file"
+    return f"""    theorem proof{label}: Forward::Callee(Object::Target::{abi}, bin{label},
+        {side}::Old::Expanded::file, {side}::decls.signature.name)
+    {{
+        Forward::Callee::mk({h}, Refl(), Refl(), {h}.entry)
+    }}"""
+
+
+def block(plan, name, library, r, origin, left, right):
+    caller = origin + "::caller"
     args = plan.first.args
     e = r.entry
     return f"""    namespace {name} {{
@@ -65,6 +78,7 @@ def block(plan, name, library, r, caller, left, right):
         {{
             calls({args}).execute_linked(linked({args}, argument(a), Refl()))
         }}
+
         theorem installed({plan.first.bind}):
             Forward::Installed({library}::object, Outer::Expanded::file, Outer::label,
                 Forward::outer(First::{plan.model.upper()}::interface, Outer::label),
@@ -75,24 +89,35 @@ def block(plan, name, library, r, caller, left, right):
                 First::{plan.model.upper()}::old.defined_name, Second::{plan.model.upper()}::old.defined_name,
                 {library}::intact, placed, returned({args}))
         }}
+
+        theorem built({plan.first.bind}):
+            Forward::Built({origin}::object, {library}::object, Outer::Expanded::file, Outer::label,
+                Forward::outer(First::{plan.model.upper()}::interface, Outer::label),
+                {caller}, text, {e}, first({args}), second({args}, argument(a)),
+                bin{left}, bin{right}, saved({args}))
+        {{
+            installed({args}).build(First::{plan.model.upper()}::old.defined_name,
+                Second::{plan.model.upper()}::old.defined_name, {origin}::original, proof{left}, proof{right})
+        }}
     }}"""
 
 
-def proof(plans, items, links):
+def proof(plans, items, links, inputs):
     sections = [IMPORTS]
     roots = ["c_placed", "c_linked", "C::Source::Records::Forward::Returned::source"]
     for key, plan in plans.items():
-        seen = {}
+        seen = set()
         body = [params(plan)]
         for model, i, _, r, left, right in items:
             if model != key:
                 continue
-            if r not in seen:
-                seen[r] = "caller" + str(len(seen))
-                body.append(routine(seen[r], r))
+            for side, obj in (("First", left), ("Second", right)):
+                if obj not in seen:
+                    seen.add(obj)
+                    body.append(callee(plan, side, obj))
             name = f"Image{i}"
-            body.append(block(plan, name, links[i], r, seen[r], left, right))
-            roots.extend(plan.name + "::" + name + "::" + result for result in ("linked", "returned", "installed"))
+            body.append(block(plan, name, links[i], r, inputs[i], left, right))
+            roots.extend(plan.name + "::" + name + "::" + result for result in ("linked", "returned", "installed", "built"))
         if seen:
             sections.append(f"namespace {plan.name} {{\n" + "\n\n".join(body) + "\n}")
     return "\n\n".join(sections) + "\n", roots

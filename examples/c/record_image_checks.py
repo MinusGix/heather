@@ -58,10 +58,16 @@ def group(i, library, caller):
     ns = library["directory"].removesuffix("::intact")
     data = Path(library["image"]).read_bytes()
     tests = linux(data, caller) if library["model"] == "lp64" else windows(data, library["exports"])
+    tests = list(tests)
+    at = library["offset"]
+    require(all(not (at <= pos < at + len(bytes.fromhex(library["text"]))) for _, pos, _ in tests),
+            "changed machine code")
+    return claims(ns, i, data, tests)
+
+
+def claims(ns, i, data, tests):
     lines, names = [f"namespace {ns} {{"], []
     for key, pos, expr in tests:
-        at = library["offset"]
-        require(not (at <= pos < at + len(bytes.fromhex(library["text"]))), "changed machine code")
         name = f"altered_{key}_{i}"
         names.append(name)
         file = f"wrong_{key}_{i}"
@@ -88,11 +94,16 @@ import std::word;"""
         if im["directory"] not in seen:
             groups.append(group(i, im, report["function"]))
             seen.add(im["directory"])
+    total = run(out, "directory", groups, header)
+    print(f"  rejected {total} library mutations with unchanged instructions")
+    return total
+
+
+def run(out, kind, groups, header):
     total = 0
     for start in range(0, len(groups), 8):
         code, goals = [[x for xs in col for x in xs] for col in zip(*groups[start:start + 8])]
-        actual = refuses(out / f"bad_directory{start}.hthr", "\n\n".join([header] + code) + "\n", goals)
+        actual = refuses(out / f"bad_{kind}{start}.hthr", "\n\n".join([header] + code) + "\n", goals)
         require(all("proves an equality only when both sides compute to the same value" in msg for msg in actual), actual)
         total += len(goals)
-    print(f"  rejected {total} library mutations with unchanged instructions")
     return total

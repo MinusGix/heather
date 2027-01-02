@@ -1,0 +1,41 @@
+// Name all three object files in the same judgment as the final
+// library. The two callee witnesses are the original source-to-object
+// proofs. Their exact code and placement become the caller's inputs.
+export import self::installed;
+export import self::original;
+import std::core::option;
+import x86::Thread::Path;
+
+namespace C::Source::Records::Forward {
+    struct Callee(t: Object::Target, bin: Named::Binary, src, name: Text) {
+        verified: Call::Verified(t, src, bin.image.file, name),
+        image: verified.image() = bin.image,
+        code: verified.machine.code.lines = bin.code,
+        external: verified.machine.code.Entry(Object::Binding::external),
+    }
+
+    struct Built(input, file, src, label: Text, f: Interface,
+        r: Object::TwoCalls::Routine, text: Object::Fragment, entry: ℕ,
+        first, second: Named::Invocation, left, right: Named::Binary, saved: Questions) {
+        run: Installed(file, src, label, f, r, text, entry, first, second, left, right, saved),
+        caller: Object::TwoCalls::Original(r, input, label, run.one, run.two, entry),
+        call: Callee(r.form.abi(), left, first.src, run.one),
+        jump: Callee(r.form.abi(), right, second.src, run.two),
+    }
+
+    theorem Installed::build(
+        { input, file, src, label, one, two: Text }, { f: Interface }, { r: Object::TwoCalls::Routine },
+        { text: Object::Fragment }, { entry: ℕ }, { first, second: Named::Invocation }, { left, right: Named::Binary },
+        { saved: Questions },
+        run: Installed(file, src, label, f, r, text, entry, first, second, left, right, saved),
+        begin: defined(first.src) = Some(one),
+        end: defined(second.src) = Some(two),
+        caller: Object::TwoCalls::Original(r, input, label, one, two, entry),
+        call: Callee(r.form.abi(), left, first.src, one),
+        jump: Callee(r.form.abi(), right, second.src, two),
+    ): Built(input, file, src, label, f, r, text, entry, first, second, left, right, saved) {
+        have a: run.one = one := Option::some_inj(run.begin.symm.trans(begin));
+        have b: run.two = two := Option::some_inj(run.end.symm.trans(end));
+        Built::mk(run, { rw(a, b); caller }, { rw(a); call }, { rw(b); jump })
+    }
+}

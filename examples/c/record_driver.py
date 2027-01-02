@@ -12,6 +12,8 @@ import record_caller_proof
 import record_link as link
 import record_link_proof
 import record_images
+import record_inputs
+import record_input_checks
 import record_image_checks
 import record_driver_checks
 from record_text import declarations
@@ -56,7 +58,7 @@ def checked_input(args, first, second, plans):
 def build(args, inputs, plans, first, second, generated):
     data, labels, keys = inputs
     callers = [link.compile_caller(data, key, args.out, args.opt) for key in keys]
-    items, libraries = [], []
+    items, libraries, inputs_used = [], [], []
     for c, one, two in product(callers, first["objects"], second["objects"]):
         linux = BUILDS[c["build"]] == "linux"
         model = "lp64" if linux else "llp64"
@@ -65,6 +67,7 @@ def build(args, inputs, plans, first, second, generated):
         i = len(items)
         image = link.library(args.out, f"link{i}", linux, labels, (c, one, two))
         r = link.locate(image, labels, c, one, two)
+        inputs_used.append(c)
         items.append((model, i, image, r, one["label"], two["label"]))
         libraries.append(dict(**image, caller=c["build"], first=one["label"], second=two["label"],
                               model=model, routine=asdict(r), theorem=plans[model].name + f"::Image{i}::returned"))
@@ -79,11 +82,18 @@ def build(args, inputs, plans, first, second, generated):
         image_file.write_text(source)
         generated[image_file] = source
         roots.extend(checked)
+        relocated = args.out / "relocated.hthr"
+        source, checked, refs = record_inputs.proof(labels, items, inputs_used)
+        relocated.write_text(source)
+        generated[relocated] = source
+        roots.extend(checked)
         for i, im in enumerate(libraries):
+            im["original"] = refs[i] + "::original"
+            im["built"] = im["theorem"].removesuffix("returned") + "built"
             im["directory"] = links[i] + "::intact"
             im["installed"] = im["theorem"].removesuffix("returned") + "installed"
         main = args.out / "driver.hthr"
-        source, extra = record_link_proof.proof(plans, items, links)
+        source, extra = record_link_proof.proof(plans, items, links, refs)
         main.write_text(source)
         generated[main] = source
         roots.extend(extra)
@@ -91,12 +101,14 @@ def build(args, inputs, plans, first, second, generated):
     return main, roots, report, items
 
 
-def controls(out, report, data, plans, items):
+def controls(out, report, inputs, plans, items):
+    data, labels, _ = inputs
     report["rejected_callers"] = record_driver_checks.caller(out, data, plans)
     report["rejected_bindings"] = record_driver_checks.bindings(out, plans)
     if items:
         report["rejected"] = record_driver_checks.rejected(out, plans, items)
         report["rejected_directory"] = record_image_checks.rejected(out, report)
+        report["rejected_objects"] = record_input_checks.rejected(out, report, labels[1:])
 
 
 def unchanged(path, driver):

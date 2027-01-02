@@ -99,7 +99,7 @@ def run(args):
     full = check(main, wire=wire, seconds=1200, arena_fuel=3_000_000_000)
     replay = slice_proof(main, wire, roots, allow_partial=False, ref_fuel=250_000_000)
     if args.controls:
-        record_driver.controls(out, details["driver"], driver[0], plans, items)
+        record_driver.controls(out, details["driver"], driver, plans, items)
     for unit, samples, report in [(first, left, one), (second, right, two)]:
         require(unit.path.read_bytes() == unit.file.data, f"changed {unit.path}")
         record_build.unchanged(samples, report["objects"])
