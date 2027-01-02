@@ -21,7 +21,7 @@ import x86::Thread::Fetch;
 import x86::Thread::Placed;
 
 namespace C::Decode::Group {
-    theorem positive(op: ℕ, w: Bool, bs: List<Byte>): 0 < encoded(op, w, bs).length() {
+    theorem positive(op: ℕ, w: Shape, bs: List<Byte>): 0 < encoded(op, w, bs).length() {
         match w {
             _ => by omega,
         }
@@ -36,8 +36,8 @@ namespace C::Decode::Group {
             bound: a.raw(op).length() <= Head::maxLength,
             done: (cpu: CpuModel, apx: Bool) → Address::run(r, a.start(cpu, apx, op), a.bytes) = Some(((i, a.end(cpu, apx, op)), [])),
         ): AsmLine::Right(AsmLine::mk(a.raw(op), i)) {
-            AsmLine::Right::mk(positive(op, a.wide, [a.m, ..a.bytes]), λ cpu apx =>
-                accepts(op, a.wide, cpu, apx, a.m, a.bytes, i, n, r, a.end(cpu, apx, op), p, route, digit, bound, done(cpu, apx), Refl(), Refl()))
+            AsmLine::Right::mk(positive(op, a.shape, [a.m, ..a.bytes]), λ cpu apx =>
+                accepts(op, a.shape, cpu, apx, a.m, a.bytes, i, n, r, a.end(cpu, apx, op), p, route, digit, bound, done(cpu, apx), Refl(), Refl()))
         }
 
         fn move(a: Operand) → Instr {
@@ -52,13 +52,13 @@ namespace C::Decode::Group {
             line(a, 0xC7, 0, store, a.move(), prefix_c7, mov, digit, bound, λ cpu apx => {
                 have enough: Nat::min(a.sz().bits(), 32) = 32 := {
                     rw(sz);
-                    match a.wide {
+                    match a.shape {
                         _ => Refl(),
                     }
                 };
                 have value := four(a.end(cpu, apx, 0xC7), a.sz(), a.rest, enough, tail);
                 have xy := pair(a, cpu, apx, 0xC7, ok, Field::fullImm, _, value);
-                rw(store, step(size_or_byte(cpu, apx, 0xC7, a.wide, a.m, a.bytes, prefix_c7)), step(xy));
+                rw(store, step(size_or_byte(cpu, apx, 0xC7, a.shape, a.m, a.bytes, prefix_c7)), step(xy));
                 Refl()
             })
         }
@@ -82,7 +82,7 @@ namespace C::Decode::Group {
                     rw(Field::rmwDest, step(cached(s, a.m, a.bytes, Refl())), ok.mem, step(unlocked(s, a.bytes, Refl(), Refl())), step(ok.read(cpu, apx, 0xFF)), tail);
                     Refl()
                 };
-                rw(unary, step(size_or_byte(cpu, apx, 0xFF, a.wide, a.m, a.bytes, prefix_ff)), step(dst));
+                rw(unary, step(size_or_byte(cpu, apx, 0xFF, a.shape, a.m, a.bytes, prefix_ff)), step(dst));
                 Refl()
             })
         }
@@ -114,7 +114,7 @@ namespace C::Decode::Group {
                     rw(Field::rmwOperands, step(xy), Field::inPlace, step(unlocked(t, [], Refl(), Refl())));
                     Refl()
                 };
-                rw(alu, step(size(cpu, apx, 0x83, a.wide, a.m, a.bytes)), step(both));
+                rw(alu, step(size(cpu, apx, 0x83, a.shape, a.m, a.bytes)), step(both));
                 Refl()
             })
         }

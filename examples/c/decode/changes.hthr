@@ -20,7 +20,8 @@ namespace C::Decode::Group::Operand {
         displacement: a.m.field(6, 2) = mode → a.Delta(),
         yes: (v: Valid(a)) → Head::regOf(a.m) = digit → AsmLine::Right(AsmLine::mk(a.raw(op), i)),
     ) → Reads(a.raw(op)) {
-        let ok := Nat::eq_bool(a.m.field(6, 2), mode) && (Nat::eq_bool(Head::regOf(a.m), digit) && Store::valid(a.m));
+        let ok :=
+            Nat::eq_bool(a.m.field(6, 2), mode) && (Nat::eq_bool(Head::regOf(a.m), digit) && Store::allowed(a.shape.form(), a.m));
         Reads::mk(i, ok, λ h => {
             have ⟨form, t⟩ := Bool::and_true_split(h);
             have ⟨which, mem⟩ := Bool::and_true_split(t);
@@ -67,51 +68,94 @@ namespace C::Decode::Group::Operand {
         }
     }
 
-    inst fn put32({ m, a, b, c, d: Byte }) → Reads([bv(0xC7, 8), m, a, b, c, d]) {
-        put(bare(false, m, [a, b, c, d]), 0, no_byte(false, m, [a, b, c, d]), Refl(), by decide)
+    // Keep the opcode and suffix visible to instance search. The
+    // prefix affects the result and the length, never the split point.
+    class Grouped(k: Shape, op: Byte, bs: List<Byte>) {
+        read: Reads(k.emit([op, ..bs])),
     }
 
-    inst fn put32_at({ m, off, a, b, c, d: Byte }) → Reads([bv(0xC7, 8), m, off, a, b, c, d]) {
-        put(short(false, m, off, [a, b, c, d]), 1, one_byte(false, m, off, [a, b, c, d]), Refl(), by decide)
+    inst fn put_read({ k: Shape }, { m, a, b, c, d: Byte }) → Grouped(k, bv(0xC7, 8), [m, a, b, c, d]) {
+        Grouped::mk(put(bare(k, m, [a, b, c, d]), 0, no_byte(k, m, [a, b, c, d]), Refl(), match k {
+            _ => by decide,
+        }))
     }
 
-    inst fn put64({ m, a, b, c, d: Byte }) → Reads([bv(0x48, 8), bv(0xC7, 8), m, a, b, c, d]) {
-        put(bare(true, m, [a, b, c, d]), 0, no_byte(true, m, [a, b, c, d]), Refl(), by decide)
+    inst fn put_read_at({ k: Shape }, { m, off, a, b, c, d: Byte }) → Grouped(k, bv(0xC7, 8), [m, off, a, b, c, d]) {
+        Grouped::mk(put(short(k, m, off, [a, b, c, d]), 1, one_byte(k, m, off, [a, b, c, d]), Refl(), match k {
+            _ => by decide,
+        }))
     }
 
-    inst fn put64_at({ m, off, a, b, c, d: Byte }) → Reads([bv(0x48, 8), bv(0xC7, 8), m, off, a, b, c, d]) {
-        put(short(true, m, off, [a, b, c, d]), 1, one_byte(true, m, off, [a, b, c, d]), Refl(), by decide)
+    inst fn put_read_far(
+        { k: Shape },
+        { m, w, x, y, z, a, b, c, d: Byte },
+    ) → Grouped(k, bv(0xC7, 8), [m, w, x, y, z, a, b, c, d]) {
+        Grouped::mk(put(long(k, m, [w, x, y, z], [a, b, c, d]), 2, four_bytes(k, m, [w, x, y, z], [a, b, c, d], Refl()), Refl(), match k {
+            _ => by decide,
+        }))
     }
 
-    inst fn bump32({ m: Byte }) → Reads([bv(0xFF, 8), m]) {
-        bump(bare(false, m, []), 0, no_byte(false, m, []), Refl(), by decide)
+    inst fn bump_read({ k: Shape }, { m: Byte }) → Grouped(k, bv(0xFF, 8), [m]) {
+        Grouped::mk(bump(bare(k, m, []), 0, no_byte(k, m, []), Refl(), match k {
+            _ => by decide,
+        }))
     }
 
-    inst fn bump32_at({ m, off: Byte }) → Reads([bv(0xFF, 8), m, off]) {
-        bump(short(false, m, off, []), 1, one_byte(false, m, off, []), Refl(), by decide)
+    inst fn bump_read_at({ k: Shape }, { m, off: Byte }) → Grouped(k, bv(0xFF, 8), [m, off]) {
+        Grouped::mk(bump(short(k, m, off, []), 1, one_byte(k, m, off, []), Refl(), match k {
+            _ => by decide,
+        }))
     }
 
-    inst fn bump64({ m: Byte }) → Reads([bv(0x48, 8), bv(0xFF, 8), m]) {
-        bump(bare(true, m, []), 0, no_byte(true, m, []), Refl(), by decide)
+    inst fn bump_read_far({ k: Shape }, { m, w, x, y, z: Byte }) → Grouped(k, bv(0xFF, 8), [m, w, x, y, z]) {
+        Grouped::mk(bump(long(k, m, [w, x, y, z], []), 2, four_bytes(k, m, [w, x, y, z], [], Refl()), Refl(), match k {
+            _ => by decide,
+        }))
     }
 
-    inst fn bump64_at({ m, off: Byte }) → Reads([bv(0x48, 8), bv(0xFF, 8), m, off]) {
-        bump(short(true, m, off, []), 1, one_byte(true, m, off, []), Refl(), by decide)
+    inst fn adjust_by_read({ k: Shape }, { m, b: Byte }) → Grouped(k, bv(0x83, 8), [m, b]) {
+        Grouped::mk(adjust_by(bare(k, m, [b]), 0, no_byte(k, m, [b]), b, Refl(), match k {
+            _ => by decide,
+        }))
     }
 
-    inst fn adjust32({ m, b: Byte }) → Reads([bv(0x83, 8), m, b]) {
-        adjust_by(bare(false, m, [b]), 0, no_byte(false, m, [b]), b, Refl(), by decide)
+    inst fn adjust_by_read_at({ k: Shape }, { m, off, b: Byte }) → Grouped(k, bv(0x83, 8), [m, off, b]) {
+        Grouped::mk(adjust_by(short(k, m, off, [b]), 1, one_byte(k, m, off, [b]), b, Refl(), match k {
+            _ => by decide,
+        }))
     }
 
-    inst fn adjust32_at({ m, off, b: Byte }) → Reads([bv(0x83, 8), m, off, b]) {
-        adjust_by(short(false, m, off, [b]), 1, one_byte(false, m, off, [b]), b, Refl(), by decide)
+    inst fn adjust_by_read_far({ k: Shape }, { m, w, x, y, z, b: Byte }) → Grouped(k, bv(0x83, 8), [m, w, x, y, z, b]) {
+        Grouped::mk(adjust_by(long(k, m, [w, x, y, z], [b]), 2, four_bytes(k, m, [w, x, y, z], [b], Refl()), b, Refl(), match k {
+            _ => by decide,
+        }))
     }
 
-    inst fn adjust64({ m, b: Byte }) → Reads([bv(0x48, 8), bv(0x83, 8), m, b]) {
-        adjust_by(bare(true, m, [b]), 0, no_byte(true, m, [b]), b, Refl(), by decide)
+    inst fn low32_read({ op: Byte }, { bs: List<Byte> }, inst g: Grouped(Shape::low32, op, bs)) → Reads([op, ..bs]) {
+        g.read
     }
 
-    inst fn adjust64_at({ m, off, b: Byte }) → Reads([bv(0x48, 8), bv(0x83, 8), m, off, b]) {
-        adjust_by(short(true, m, off, [b]), 1, one_byte(true, m, off, [b]), b, Refl(), by decide)
+    inst fn high32_read(
+        { op: Byte },
+        { bs: List<Byte> },
+        inst g: Grouped(Shape::high32, op, bs),
+    ) → Reads([bv(0x41, 8), op, ..bs]) {
+        g.read
+    }
+
+    inst fn low64_read(
+        { op: Byte },
+        { bs: List<Byte> },
+        inst g: Grouped(Shape::low64, op, bs),
+    ) → Reads([bv(0x48, 8), op, ..bs]) {
+        g.read
+    }
+
+    inst fn high64_read(
+        { op: Byte },
+        { bs: List<Byte> },
+        inst g: Grouped(Shape::high64, op, bs),
+    ) → Reads([bv(0x49, 8), op, ..bs]) {
+        g.read
     }
 }

@@ -1,4 +1,6 @@
-// Headers for the unprefixed and REX.W forms of the same opcode.
+// The group digit is unextended. REX.W selects width and REX.B
+// selects a base register in the upper half of the register file.
+export import self::rex;
 export import self::groups;
 import self::maps;
 import std::core::option;
@@ -20,11 +22,35 @@ import x86::Syntax::Instr;
 import x86::Syntax::Operand;
 
 namespace C::Decode::Group {
-    fn header(op: ℕ, wide: Bool) → Head { Head::empty with { opcode = bv(op, 8), rex = wide, w = wide } }
+    inductive Shape {
+        low32,
+        high32,
+        low64,
+        high64,
+    }
 
-    fn encoded(op: ℕ, wide: Bool, rest: List<Byte>) → List<Byte> {
-        let tail := [bv(op, 8), ..rest];
-        if wide { [bv(0x48, 8), ..tail] } else { tail }
+    fn Shape::form(k: Shape) → Store::Form {
+        match k {
+            low32 => Store::Form::mk(false, false, 0, 0),
+            high32 => Store::Form::mk(true, false, 0, 8),
+            low64 => Store::Form::mk(true, true, 0, 0),
+            high64 => Store::Form::mk(true, true, 0, 8),
+        }
+    }
+
+    fn Shape::emit(k: Shape, tail: List<Byte>) → List<Byte> {
+        match k {
+            low32 => tail,
+            high32 => [bv(0x41, 8), ..tail],
+            low64 => [bv(0x48, 8), ..tail],
+            high64 => [bv(0x49, 8), ..tail],
+        }
+    }
+
+    fn header(op: ℕ, k: Shape) → Head { k.form().for_opcode(op) }
+
+    fn encoded(op: ℕ, k: Shape, rest: List<Byte>) → List<Byte> {
+        k.emit([bv(op, 8), ..rest])
     }
 
     // The opcode has no other prefixes and no competing vendor form.
@@ -32,12 +58,12 @@ namespace C::Decode::Group {
         small: op < 256,
         byte: bv(op, 8).to_nat() = op,
         word: Bits::bit(bv(op, 8), 0) = true,
-        parse: (cpu: CpuModel, apx, wide: Bool, rest: List<Byte>) →
-            Head::parse(platform(cpu, apx), Head::maxLength, Head::empty).feed(encoded(op, wide, rest)) = Some((header(op, wide), rest)),
-        defined: (wide: Bool) → header(op, wide).isUdWithOperand() = false,
-        valid: (cpu: CpuModel, apx, wide: Bool) → ordinary(plain(platform(cpu, apx), header(op, wide))),
-        amd: (d: Dialect, wide: Bool) → Decoder::withoutPrefix(plain(d, header(op, wide))) = Parser::invalid,
-        intel: (d: Dialect, wide: Bool) → Decoder::onSomeIntel(plain(d, header(op, wide))) = Parser::invalid,
+        parse: (cpu: CpuModel, apx: Bool, shape: Shape, rest: List<Byte>) →
+            Head::parse(platform(cpu, apx), Head::maxLength, Head::empty).feed(encoded(op, shape, rest)) = Some((header(op, shape), rest)),
+        defined: (shape: Shape) → header(op, shape).isUdWithOperand() = false,
+        valid: (cpu: CpuModel, apx: Bool, shape: Shape) → ordinary(plain(platform(cpu, apx), header(op, shape))),
+        amd: (d: Dialect, shape: Shape) → Decoder::withoutPrefix(plain(d, header(op, shape))) = Parser::invalid,
+        intel: (d: Dialect, shape: Shape) → Decoder::onSomeIntel(plain(d, header(op, shape))) = Parser::invalid,
     }
 
     theorem prefix_c7: Prefix(0xC7) {
@@ -45,7 +71,7 @@ namespace C::Decode::Group {
             by decide,
             Refl(),
             Refl(),
-            λ _ _ wide _ => match wide {
+            λ _ _ shape _ => match shape {
                 _ => Refl(),
             },
             λ _ => Refl(),
@@ -60,7 +86,7 @@ namespace C::Decode::Group {
             by decide,
             Refl(),
             Refl(),
-            λ _ _ wide _ => match wide {
+            λ _ _ shape _ => match shape {
                 _ => Refl(),
             },
             λ _ => Refl(),
@@ -75,7 +101,7 @@ namespace C::Decode::Group {
             by decide,
             Refl(),
             Refl(),
-            λ _ _ wide _ => match wide {
+            λ _ _ shape _ => match shape {
                 _ => Refl(),
             },
             λ _ => Refl(),
@@ -86,23 +112,23 @@ namespace C::Decode::Group {
     }
 
     theorem accepts(
-        op: ℕ, wide: Bool, cpu: CpuModel, apx: Bool, m: Byte, bs: List<Byte>, i: Instr, n: ℕ, r: DecodeM(Instr),
+        op: ℕ, shape: Shape, cpu: CpuModel, apx: Bool, m: Byte, bs: List<Byte>, i: Instr, n: ℕ, r: DecodeM(Instr),
         t: DecodeState,
         front: Prefix(op),
         route: slot(n, 0, members(op), r),
         digit: Head::regOf(m) = n,
-        size: encoded(op, wide, [m, ..bs]).length() <= Head::maxLength,
-        done: Address::run(r, loaded(plain(platform(cpu, apx), header(op, wide)), m), bs) = Some(((i, t), [])),
+        size: encoded(op, shape, [m, ..bs]).length() <= Head::maxLength,
+        done: Address::run(r, loaded(plain(platform(cpu, apx), header(op, shape)), m), bs) = Some(((i, t), [])),
         clear: t.unused = [], len: t.head.isLongScalar() = false,
-    ): Encodable::decodeBytes(platform(cpu, apx), encoded(op, wide, [m, ..bs])) = Some(i) {
+    ): Encodable::decodeBytes(platform(cpu, apx), encoded(op, shape, [m, ..bs])) = Some(i) {
         let d := platform(cpu, apx);
-        let h := header(op, wide);
+        let h := header(op, shape);
         let s := plain(d, h);
         have pick := select(n, 0, members(op), r, s, loaded(s, m), t, [m, ..bs], bs, m, i,
             route, load(s, m, bs, Refl()), Refl(), by omega, done, clear);
         have tail := sequence(s, t, 0, op, Index::routes(0, op), members(op), [m, ..bs], i, Refl(), front.byte,
-            Index::routes_eq(0, op, front.small), Refl(), pick, Refl(), front.amd(d, wide), front.intel(d, wide), len);
-        accepted(d, encoded(op, wide, [m, ..bs]), i, h, [m, ..bs], size, front.parse(cpu, apx, wide, [m, ..bs]),
-            after(d, h, [m, ..bs], i, front.defined(wide), front.valid(cpu, apx, wide), tail))
+            Index::routes_eq(0, op, front.small), Refl(), pick, Refl(), front.amd(d, shape), front.intel(d, shape), len);
+        accepted(d, encoded(op, shape, [m, ..bs]), i, h, [m, ..bs], size, front.parse(cpu, apx, shape, [m, ..bs]),
+            after(d, h, [m, ..bs], i, front.defined(shape), front.valid(cpu, apx, shape), tail))
     }
 }

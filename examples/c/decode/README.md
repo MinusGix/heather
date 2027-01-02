@@ -207,8 +207,8 @@ For a grouped opcode, bits 3–5 of the next byte select the operation.
 that byte just once. [The rules](changes.hthr) cover `C7 /0` (store a
 four-byte constant), `FF /0` and `FF /1` (increment and decrement), and
 `83 /0` and `83 /5` (add and subtract a signed byte). They accept 32-
-and 64-bit destinations with an unextended base register and either
-no displacement or a one-byte displacement. A locked update needs a different proof.
+and 64-bit destinations with a simple low or high base register and
+zero, one or four bytes of displacement. A locked update needs a different proof.
 
 For small constants `by c_decode` suffices. Large unsigned values make
 direct reduction expensive in the reference kernel. To check a store
@@ -230,3 +230,24 @@ took 2.70 seconds for 3,881 declarations at 16 million steps each.
 [The rejection tests](../decoder_checks.py) include the wrong operation
 in a group, reading a negative byte as positive, and treating a
 four-byte −1 as zero-extended when writing a 64-bit field.
+
+## Separate an offset from an immediate
+
+Updating a field through a third pointer argument can put its address
+in `r8` on Windows. MinGW GCC emitted `41 83 68 0c 01` for a decrement.
+The same update compiled by Clang used `41 ff 48 0c`. Both decodes use
+`by c_decode`, with different instruction claims.
+
+| Bytes | Prefix | Operation | Base and displacement | Immediate |
+| --- | --- | --- | --- | --- |
+| `41 83 68 0c 01` | extended base | subtract, 32 bits | `r8 + 12` | 1 |
+| `41 ff 48 0c` | extended base | decrement, 32 bits | `r8 + 12` | none |
+| `49 c7 81 88 00 00 00 ff 01 00 00` | extended base, wide operand | store, 64 bits | `r9 + 136` | 511 |
+
+The last example tests two adjacent four-byte values. [The prefix](prefix.hthr)
+selects a register bank and a width. The addressing mode fixes the number
+of bytes to read before the immediate. [The displacement proof](rules.hthr)
+leaves the entire remaining list intact. [The next proof](literal.hthr)
+must consume exactly that list. In a run of [all 21 examples](change_tests.hthr)
+including both blocks, both kernels checked 3,929 entries. Reference replay
+took 7.28 seconds with a limit of 40 million steps per declaration.

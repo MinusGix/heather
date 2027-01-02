@@ -2,6 +2,7 @@
 // reader separate from the literal, which starts at exactly `rest`.
 export import self::literal;
 export import self::rules;
+import self::magnitude;
 import std::core::bool;
 import std::core::option;
 import std::data::bitvec::ring;
@@ -22,7 +23,7 @@ import x86::Syntax::Operand;
 
 namespace C::Decode::Group {
     record Operand {
-        wide: Bool,
+        shape: Shape,
         m: Byte,
         bytes: List<Byte>,
         disp: Bits(64),
@@ -30,16 +31,16 @@ namespace C::Decode::Group {
     }
 
     namespace Operand {
-        fn sz(a: Operand) → Size { width(a.wide).size() }
+        fn sz(a: Operand) → Size { width(a.shape).size() }
 
-        fn dst(a: Operand) → Address { addr(Store::base(a.m), a.disp) }
+        fn dst(a: Operand) → Address { addr(Store::target(a.shape.form(), a.m), a.disp) }
 
-        fn raw(a: Operand, op: ℕ) → List<Byte> { encoded(op, a.wide, [a.m, ..a.bytes]) }
+        fn raw(a: Operand, op: ℕ) → List<Byte> { encoded(op, a.shape, [a.m, ..a.bytes]) }
 
-        fn start(a: Operand, cpu: CpuModel, apx: Bool, op: ℕ) → DecodeState { begin(cpu, apx, op, a.wide, a.m) }
+        fn start(a: Operand, cpu: CpuModel, apx: Bool, op: ℕ) → DecodeState { begin(cpu, apx, op, a.shape, a.m) }
 
         fn end(a: Operand, cpu: CpuModel, apx: Bool, op: ℕ) → DecodeState {
-            end_mem(plain(platform(cpu, apx), header(op, a.wide)), a.m, a.disp)
+            end_mem(plain(platform(cpu, apx), header(op, a.shape)), a.m, a.disp)
         }
 
         fn Delta(a: Operand) → Sort {
@@ -47,23 +48,34 @@ namespace C::Decode::Group {
                 = Some(((a.disp, a.start(cpu, apx, op)), a.rest))
         }
 
-        fn bare(wide: Bool, m: Byte, tail: List<Byte>) → Operand {
-            Operand(wide = wide, m = m, bytes = tail, disp = bv(0, 64), rest = tail)
+        fn bare(shape: Shape, m: Byte, tail: List<Byte>) → Operand {
+            Operand(shape = shape, m = m, bytes = tail, disp = bv(0, 64), rest = tail)
         }
 
-        fn short(wide: Bool, m, d: Byte, tail: List<Byte>) → Operand {
-            Operand(wide = wide, m = m, bytes = [d, ..tail], disp = Bits::sext(64, d), rest = tail)
+        fn short(shape: Shape, m, d: Byte, tail: List<Byte>) → Operand {
+            Operand(shape = shape, m = m, bytes = [d, ..tail], disp = Bits::sext(64, d), rest = tail)
         }
 
-        theorem no_byte(wide: Bool, m: Byte, tail: List<Byte>, mode: m.field(6, 2) = 0): Delta(bare(wide, m, tail)) {
-            λ cpu apx op => no_disp(begin(cpu, apx, op, wide, m), m, tail, Refl(), mode)
+        fn long(shape: Shape, m: Byte, d, tail: List<Byte>) → Operand {
+            Operand(shape = shape, m = m, bytes = d ++ tail, disp = Immediate::literal(64, d), rest = tail)
+        }
+
+        theorem four_bytes(
+            shape: Shape, m: Byte, ds, tail: List<Byte>,
+            four: ds.length() = 4, mode: m.field(6, 2) = 2,
+        ): Delta(long(shape, m, ds, tail)) {
+            λ cpu apx op => Store::full_disp(begin(cpu, apx, op, shape, m), m, ds, tail, Refl(), mode, four)
+        }
+
+        theorem no_byte(shape: Shape, m: Byte, tail: List<Byte>, mode: m.field(6, 2) = 0): Delta(bare(shape, m, tail)) {
+            λ cpu apx op => no_disp(begin(cpu, apx, op, shape, m), m, tail, Refl(), mode)
         }
 
         theorem one_byte(
-            wide: Bool, m, d: Byte, tail: List<Byte>,
+            shape: Shape, m, d: Byte, tail: List<Byte>,
             mode: m.field(6, 2) = 1,
-        ): Delta(short(wide, m, d, tail)) {
-            λ cpu apx op => short_disp(begin(cpu, apx, op, wide, m), m, d, tail, _, Refl(), mode, BitVec::mul_one(Bits::sext(64, d)))
+        ): Delta(short(shape, m, d, tail)) {
+            λ cpu apx op => short_disp(begin(cpu, apx, op, shape, m), m, d, tail, _, Refl(), mode, BitVec::mul_one(Bits::sext(64, d)))
         }
 
         struct Valid(a: Operand) {
@@ -72,14 +84,14 @@ namespace C::Decode::Group {
                 Some(((a.dst(), a.end(cpu, apx, op)), a.rest)),
         }
 
-        theorem valid(a: Operand, ok: Store::valid(a.m) = true, delta: a.Delta()): Valid(a) {
+        theorem valid(a: Operand, ok: Store::allowed(a.shape.form(), a.m) = true, delta: a.Delta()): Valid(a) {
             have ⟨mem, p⟩ := Bool::and_true_split(ok);
             have ⟨ds, q⟩ := Bool::and_true_split(p);
             have ⟨simple, r⟩ := Bool::and_true_split(q);
             have ⟨present, _⟩ := Bool::and_true_split(r);
             Valid::mk(Bool::not_true_split(mem), λ cpu apx op =>
-                by_base(plain(platform(cpu, apx), header(op, a.wide)), a.m, a.bytes, a.rest, Store::base(a.m), a.disp,
-                    Bool::not_true_split(mem), Refl(), Store::data(Store::base(a.m), ds), Refl(), Refl(), Refl(),
+                by_base(plain(platform(cpu, apx), header(op, a.shape)), a.m, a.bytes, a.rest, Store::target(a.shape.form(), a.m), a.disp,
+                    Bool::not_true_split(mem), Refl(), Store::data(Store::target(a.shape.form(), a.m), ds), Refl(), Refl(), Refl(),
                     Bool::not_true_split(simple), Refl(), Bool::not_true_split(present), delta(cpu, apx, op)))
         }
 

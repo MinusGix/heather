@@ -113,4 +113,45 @@ namespace C::Decode::Changes {
     theorem inc64: AsmLine::Right(AsmLine::mk(b"\x48\xff\x07", bump(UnaryOp::inc, Size::b64, Gpr::rdi, 0))) {
         by c_decode
     }
+
+    theorem win_sub: AsmLine::Right(AsmLine::mk(b"\x41\x83\x68\x0c\x01", add(AluOp::sub, Size::b32, Gpr::r8, 12, 1))) {
+        by c_decode
+    }
+
+    theorem win_dec: AsmLine::Right(AsmLine::mk(b"\x41\xff\x48\x0c", bump(UnaryOp::dec, Size::b32, Gpr::r8, 12))) {
+        by c_decode
+    }
+
+    theorem big_value:
+        AsmLine::Right(AsmLine::mk(b"\x49\xc7\x81\x88\x00\x00\x00\xff\x01\x00\x00", write(Size::b64, Gpr::r9, 136, 511)))
+    {
+        rw(write, -Immediate::plus(64, b"\xff\x01\x00\x00", 511));
+        by c_decode
+    }
+
+    theorem big_inc:
+        AsmLine::Right(AsmLine::mk(b"\x49\xff\x80\x88\x00\x00\x00", bump(UnaryOp::inc, Size::b64, Gpr::r8, 136)))
+    {
+        by c_decode
+    }
+
+    theorem big_adjust:
+        AsmLine::Right(AsmLine::mk(b"\x41\x83\xa8\x88\x00\x00\x00\x07", add(AluOp::sub, Size::b32, Gpr::r8, 136, 7)))
+    {
+        by c_decode
+    }
+
+    theorem no_rex:
+        AsmLine::Right(AsmLine::mk(b"\xff\x89\x88\x00\x00\x00", bump(UnaryOp::dec, Size::b32, Gpr::rcx, 136)))
+    {
+        by c_decode
+    }
+
+    theorem base_only: AsmLine::Right(AsmLine::mk(b"\x49\xc7\x00\x01\x00\x00\x00", write(Size::b64, Gpr::r8, 0, 1))) {
+        by c_decode
+    }
+
+    theorem adjust_high: AsmLine::Right(AsmLine::mk(b"\x49\x83\x01\x01", add(AluOp::add, Size::b64, Gpr::r9, 0, 1))) {
+        by c_decode
+    }
 }

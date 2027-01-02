@@ -132,15 +132,15 @@ def has_readers(row):
             return mov[1] >> 6 == {2: 0, 3: 1, 6: 2}[len(mov)] and mov[1] & 7 not in (4, 5)
         if raw[:2] == b"\x0f\x11" and len(raw) in (3, 4):
             return raw[2] >> 6 == len(raw) - 3 and raw[2] & 7 not in (4, 5)
-        body = raw.removeprefix(b"\x48")
+        body = raw[1:] if raw[:1] in (b"\x41", b"\x48", b"\x49") else raw
         if len(body) < 2:
             return False
         op, m = body[:2]
         mode, digit = m >> 6, (m >> 3) & 7
-        if mode > 1 or m & 7 in (4, 5):
+        if mode > 2 or m & 7 in (4, 5):
             return False
         # C7 /0 imm32, FF /0 or /1, 83 /0 or /5 imm8.
-        extra = len(body) - 2 - mode
+        extra = len(body) - 2 - (0, 1, 4)[mode]
         return ((op == 0xc7 and digit == 0 and extra == 4)
                 or (op == 0xff and digit in (0, 1) and extra == 0)
                 or (op == 0x83 and digit in (0, 5) and extra == 1))

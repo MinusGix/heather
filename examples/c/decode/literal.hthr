@@ -21,26 +21,26 @@ import x86::Syntax::General;
 import x86::Syntax::Operand;
 
 namespace C::Decode::Group {
-    fn width(wide: Bool) → Size16Up { if wide { Size16Up::b64 } else { Size16Up::b32 } }
+    fn width(shape: Shape) → Size16Up { shape.form().width() }
 
-    fn begin(cpu: CpuModel, apx: Bool, op: ℕ, wide: Bool, m: Byte) → DecodeState {
-        loaded(plain(platform(cpu, apx), header(op, wide)), m)
+    fn begin(cpu: CpuModel, apx: Bool, op: ℕ, shape: Shape, m: Byte) → DecodeState {
+        loaded(plain(platform(cpu, apx), header(op, shape)), m)
     }
 
-    theorem size(cpu: CpuModel, apx: Bool, op: ℕ, wide: Bool, m: Byte, bs: List<Byte>):
-        Address::run(DecodeM::opSize, begin(cpu, apx, op, wide, m), bs) = Some(((width(wide), begin(cpu, apx, op, wide, m)), bs))
+    theorem size(cpu: CpuModel, apx: Bool, op: ℕ, shape: Shape, m: Byte, bs: List<Byte>):
+        Address::run(DecodeM::opSize, begin(cpu, apx, op, shape, m), bs) = Some(((width(shape), begin(cpu, apx, op, shape, m)), bs))
     {
-        match wide {
+        match shape {
             _ => Refl(),
         }
     }
 
-    theorem size_or_byte(cpu: CpuModel, apx: Bool, op: ℕ, wide: Bool, m: Byte, bs: List<Byte>, p: Prefix(op)):
-        Address::run(DecodeM::opSizeOrByte, begin(cpu, apx, op, wide, m), bs) = Some(((width(wide).size(), begin(cpu, apx, op, wide, m)), bs))
+    theorem size_or_byte(cpu: CpuModel, apx: Bool, op: ℕ, shape: Shape, m: Byte, bs: List<Byte>, p: Prefix(op)):
+        Address::run(DecodeM::opSizeOrByte, begin(cpu, apx, op, shape, m), bs) = Some(((width(shape).size(), begin(cpu, apx, op, shape, m)), bs))
     {
-        let s := begin(cpu, apx, op, wide, m);
+        let s := begin(cpu, apx, op, shape, m);
         have odd: s.head.opcode.bit(0) = true := p.word;
-        rw(DecodeM::opSizeOrByte, step(Address::run_head(s, bs)), odd, step(size(cpu, apx, op, wide, m, bs)));
+        rw(DecodeM::opSizeOrByte, step(Address::run_head(s, bs)), odd, step(size(cpu, apx, op, shape, m, bs)));
         Refl()
     }
 

@@ -1,4 +1,4 @@
-// MOV r/m, reg in long mode. W chooses the operand width, R
+// Register operands in long mode. W chooses the operand width, R
 // extends the source and B extends the base. No SIB or REX.X.
 import self::table;
 import std::core::option;
@@ -19,9 +19,11 @@ namespace C::Decode::Store {
         b: ℕ,
     }
 
-    fn Form::head(f: Form) → Head {
-        Head::empty with { opcode = bv(0x89, 8), rex = f.rex, w = f.wide, r = f.r, b = f.b }
+    fn Form::for_opcode(f: Form, op: ℕ) → Head {
+        Head::empty with { opcode = bv(op, 8), rex = f.rex, w = f.wide, r = f.r, b = f.b }
     }
+
+    fn Form::head(f: Form) → Head { f.for_opcode(0x89) }
 
     fn Form::width(f: Form) → Size16Up { if f.wide { Size16Up::b64 } else { Size16Up::b32 } }
 

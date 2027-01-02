@@ -106,12 +106,31 @@ The returned count is `prior1 + 1` modulo 2⁶⁴ on LP64 or 2³² on LLP64.
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `describe`, original only | 5 | 5 | 82 | 14,810 | 91 |
 | `activate`, original and edit | 10 | 20 | 186 | 15,311 | 172 |
+| [`finish`](finish.c), original only | 5 | 5 | 82 | 14,993 | 91 |
+| [`uv__queue_init`](#ask-only-for-the-two-links), original and edit | 10 | 20 | 184 | 15,349 | 154 |
 
-The tests above include 12 and 16 changes to the inferred contracts.
+For `describe` and `activate` these tests include 12 and 16 changes to the inferred contracts.
 They omit one effect, replace one assigned value with an arbitrary
 value of the same type or reverse a counter update. The original C
-input remains fixed. Both selected proofs replayed with zero axioms
+input remains fixed. All four selected proofs replayed with zero axioms
 or gaps.
+
+## Check a decrement through the third argument
+
+```sh
+python3 examples/c/record_edits.py examples/c/record/finish.c \
+  --infer --compile all --require-both --controls --out target/finish
+```
+
+[`finish`](finish.c) takes two pointers to the same type of node. It
+writes through `head`, the third argument, and installs `tail` as the
+new `head->next`. It stores the enum argument in `head->state` and
+decrements `head->pending` modulo 2³². Only the count needs an initial
+value. If that value is zero the final count is 4,294,967,295.
+
+The Windows address comes from `r8`. [GCC and Clang](../decode/README.md#separate-an-offset-from-an-immediate)
+use different instructions for the decrement. The return contract
+does not use either compiler's choice of instruction or store order.
 
 ### Ask whether the counter increased
 
