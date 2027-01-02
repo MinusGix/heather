@@ -1,0 +1,73 @@
+// Compare another recurrence at the same signature, or give a concrete
+// input at which the parsed function returns a different value.
+export import self::folding;
+export import self::unique;
+import std::data::list::pointwise;
+import std::data::bitvec::resize;
+import std::data::bitvec::nat;
+import std::num::nat;
+
+namespace C::Contract::Folds({ w, r: ℕ }) {
+    theorem revise(
+        { q: Input }, { seed: BitVec(r) }, { step: BitVec(r) → BitVec(w) → BitVec(r) },
+        proved: Folds(q, w, r, seed, step),
+        start: BitVec(r), op: BitVec(r) → BitVec(w) → BitVec(r),
+        first: seed = start,
+        same: ∀ acc: BitVec(r), ∀ x: BitVec(w), step(acc, x) = op(acc, x),
+    ): Folds(q, w, r, start, op) {
+        λ xs n count => {
+            have old := proved(xs, n, count);
+            rw(foldl_ext(xs, step, op, same, seed), first) in old;
+            old
+        }
+    }
+
+    fn Refuted(
+        q: Input,
+        start: BitVec(r),
+        op: BitVec(r) → BitVec(w) → BitVec(r),
+        xs: List<BitVec(w)>,
+        n: u64,
+        actual, proposed: BitVec(r),
+    ) → Sort {
+        n.to_nat() = xs.len()
+            ∧ q.Only(signature(w, r), (), (xs, n, ()), actual)
+            ∧ xs.foldl(op, start) = proposed
+            ∧ ¬(actual = proposed)
+            ∧ ¬Folds(q, w, r, start, op)
+    }
+
+    theorem refute(
+        { q: Input }, { seed: BitVec(r) }, { step: BitVec(r) → BitVec(w) → BitVec(r) },
+        proved: Folds(q, w, r, seed, step),
+        start: BitVec(r), op: BitVec(r) → BitVec(w) → BitVec(r), xs: List<BitVec(w)>, n: u64,
+        actual, proposed: BitVec(r),
+        count: n.to_nat() = xs.len(),
+        left: xs.foldl(step, seed) = actual,
+        right: xs.foldl(op, start) = proposed,
+        different: ¬(actual = proposed),
+    ): Refuted(q, start, op, xs, n, actual, proposed) {
+        have old := proved(xs, n, count);
+        rw(left) in old;
+        ⟨count, old, right, different, λ other => {
+            have attempt := other(xs, n, count);
+            rw(right) in attempt;
+            different(Input::unique(old, attempt))
+        }⟩
+    }
+}
+
+namespace C::Contract::Folds {
+    theorem different(
+        r, a, b: ℕ,
+        low: a < 2 ^ r,
+        high: b < 2 ^ r,
+        ne: ¬(a = b),
+    ): ¬(BitVec::of_nat(a, n := r) = BitVec::of_nat(b)) {
+        λ h => ne(BitVec::to_nat_of_nat(r, a, low).symm.trans(cong_fn(λ t => t.to_nat(), h)).trans(BitVec::to_nat_of_nat(r, b, high)))
+    }
+
+    theorem extend(w, r, n: ℕ, fits: n < 2 ^ w): BitVec::of_nat(n, n := w).resize(r) = BitVec::of_nat(n) {
+        cong_fn(λ m => BitVec::of_nat(m, n := r), BitVec::to_nat_of_nat(w, n, fits))
+    }
+}

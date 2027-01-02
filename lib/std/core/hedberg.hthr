@@ -1,0 +1,38 @@
+// Hedberg's theorem. Decidable equality implies uniqueness of equality
+// proofs on this type. This also lets two records with the same index
+// be compared at a field whose type depends on that index.
+import std::core::condition;
+import std::core::equality;
+
+namespace DecEq {
+    // Pick one equality whenever the decision procedure succeeds.
+    priv fn pick<A: DecEq>({ x, y: A }, p: x = y) → x = y {
+        A.eq_reflects(x, y).left(Decide::bit_of(DecEq::decides, p))
+    }
+
+    priv theorem same_pick<A: DecEq>({ x, y: A }, p, q: x = y): pick(p) = pick(q) {
+        cong_fn(A.eq_reflects(x, y).left, Bool::yes_unique(_, _))
+    }
+
+    priv theorem back<A>({ x, y: A }, p: x = y): p.symm.trans(p) = Refl(y) {
+        J(λ y h => h.symm.trans(h) = Refl(y), Refl(), p)
+    }
+
+    priv theorem recover<A: DecEq>({ x, y: A }, p: x = y): pick(Refl(x)).symm.trans(pick(p)) = p {
+        J(λ y h => pick(Refl(x)).symm.trans(pick(h)) = h, back(pick(Refl(x))), p)
+    }
+
+    theorem proof_unique<A: DecEq>({ x, y: A }, p, q: x = y): p = q {
+        recover(p).symm.trans(cong_fn(λ h => pick(Refl(x)).symm.trans(h), same_pick(p, q))).trans(recover(q))
+    }
+
+    // Transport a dependent field along either proof of the index equality.
+    theorem project<X, A: DecEq>(
+        key: X → A, V: A → Sort, field: (x: X) → V(key(x)), { x, y: X },
+        same: x = y,
+        h: key(x) = key(y),
+    ): J(λ a _ => V(a), field(x), h) = field(y) {
+        J(λ b _ => (e: key(x) = key(b)) → J(λ a _ => V(a), field(x), e) = field(b),
+            λ e => { rw(proof_unique(e, Refl())); Refl() }, same)(h)
+    }
+}

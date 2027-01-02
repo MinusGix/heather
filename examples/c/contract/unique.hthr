@@ -1,0 +1,38 @@
+// The statement is indexed by the signature. The signature can be
+// compared, so equality of parsed bodies with the same signature
+// determines the statement in that signature.
+export import self::result;
+import std::core::hedberg;
+import std::data::list::equal;
+import std::data::bitvec::nat;
+import std::core::option;
+import std::core::result;
+
+namespace C {
+    generate decidable_eq(Param);
+
+    generate decidable_eq(Prototype);
+
+    generate decidable_eq(Signature);
+
+    theorem Source::Body::same(
+        { s: Signature }, { a, b: Statement(s) }, { ca: a.closed() = true }, { cb: b.closed() = true },
+        e: Source::Body::mk(s, a, ca) = Source::Body::mk(s, b, cb),
+    ): a = b {
+        DecEq::project(λ (body: Source::Body) => body.sig, Statement, λ body => body.stmt,
+            x = Source::Body::mk(s, a, ca), y = Source::Body::mk(s, b, cb), e, Refl())
+    }
+
+    theorem Contract::Input::unique(
+        { q: Contract::Input }, { s: Signature }, { links: Links(s) }, { args: Args(s) }, { x, y: BitVec(s.result) },
+        found: q.Only(s, links, args, x),
+        other: q.Only(s, links, args, y),
+    ): x = y {
+        have ⟨a, ca, read, first⟩ := found;
+        have ⟨b, cb, parsed, second⟩ := other;
+        have same := Source::Body::same(Option::some_inj(read.symm.trans(parsed)));
+        rw(same) in first;
+        have equal: Ok<BitVec(s.result), Fault>(x) = Ok(y) := second(Ok(x)).mp(first(Ok(x)).mpr(Refl()));
+        cong_fn(λ v => v.unwrap_or(x), equal)
+    }
+}
