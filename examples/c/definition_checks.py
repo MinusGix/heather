@@ -1,6 +1,6 @@
 """Check whole definitions, including refusals where the edit still parses."""
 
-from definitions import IMPORTS, PREFIX, certificate, certificate_pair
+from definitions import EXTREMUM, IMPORTS, PREFIX, TYPING, certificate, certificate_pair, semantic
 from field_checks import refuses
 from k1 import check
 from rapid import slice_proof
@@ -22,11 +22,25 @@ def exercise(tmp):
     ]
     for attr in (b"default", b"hidden", b"internal", b"protected"):
         samples.append((b'unsigned __attribute__((visibility("' + attr + b'"))) f(void){return 0;}', []))
-    pieces, roots = [pair], [f"{PREFIX}::Change::elaboration"]
+    minimum = b"uint32_t less(uint32_t a, uint32_t b) { if (a < b) return a; return b; }"
+    swapped = b"static unsigned less(unsigned x, unsigned y) { return y >= x ? x : y; }"
+    pair_result, _, root = semantic([minimum, swapped], [], "minimum", prefix="Result")
+    pair_result = pair_result.removeprefix(IMPORTS + TYPING + EXTREMUM)
+    pieces, roots = [TYPING + EXTREMUM + pair, pair_result], [f"{PREFIX}::Change::elaboration"]
+    roots.append(f"{PREFIX}::{root}")
+    for i, data in enumerate((
+            b"size_t larger(size_t a,size_t b) { return a <= b ? b : a; }",
+            b"static inline unsigned f(unsigned a,unsigned b) { if (a>b) {return a;} else {return b;} }",
+            b"uint32_t f(uint32_t a,uint32_t b){ if (b<a) return a; return b; }",
+            b"uint64_t f(uint64_t a,uint64_t b){ return a>=b ? a : b; }")):
+        label = f"Maximum{i}"
+        pieces.append(certificate(data, [], label, order="maximum")[0].removeprefix(IMPORTS + TYPING + EXTREMUM))
+        roots.append(f"{PREFIX}::{label}::correct")
     for i, (data, types) in enumerate(samples):
         label = f"Definition{i}"
-        pieces.append(certificate(data, types, label)[0].removeprefix(IMPORTS))
-        roots.append(f"{PREFIX}::{label}::parsed")
+        infer = i in (0, 1, 3, 4, 5)
+        pieces.append(certificate(data, types, label, typed=infer)[0].removeprefix(IMPORTS + (TYPING if infer else "")))
+        roots.append(f"{PREFIX}::{label}::" + ("loaded" if infer else "parsed"))
         roots.extend(f"{PREFIX}::{label}::alias{n}" for n in range(len(types)))
     path = tmp / "definitions.hthr"
     wire = path.with_suffix(".k1")
@@ -56,4 +70,13 @@ def exercise(tmp):
         except (ValueError, RuntimeError):
             continue
         raise ValueError(f"unexpected proposal for {data!r}")
-    return len(changes)
+    wrong = [
+        (minimum, "maximum"),
+        (swapped.replace(b">=", b"<="), "minimum"),
+        (minimum.replace(b"return b", b"return a"), "minimum"),
+        (minimum.replace(b"a < b", b"(a >> 1) < b"), "minimum"),
+    ]
+    for i, (data, order) in enumerate(wrong):
+        bad, _, _ = semantic([data], [], order)
+        refuses(tmp / f"wrong{i}.hthr", bad, "correct", "C::Select::Correct", marker="c_extremum")
+    return len(changes) + len(wrong)

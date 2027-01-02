@@ -274,7 +274,8 @@ def proposal(data, typedefs):
 def run(args, generate=proposal):
     out = args.out.resolve()
     require(Path.cwd() == ROOT and out.is_relative_to(ROOT), "run inside the checkout and write beneath its root")
-    paths = [args.input] + ([args.same_tree] if args.same_tree else [])
+    other = getattr(args, "same_result", None) or args.same_tree
+    paths = [args.input] + ([other] if other else [])
     data = [path.read_bytes() for path in paths]
     source, trees, root = generate(data, args.typedef)
     for path, tree in zip(paths, trees, strict=True):
@@ -289,7 +290,8 @@ def run(args, generate=proposal):
     replay = slice_proof(path, wire, roots, allow_partial=False, ref_fuel=40_000_000)
     require(data == [p.read_bytes() for p in paths] and source == path.read_text(), "changed input or generated proof")
     inputs = [dict(path=str(p), sha256=sha256(d), tree=t) for p, d, t in zip(paths, data, trees, strict=True)]
-    save(out / "report.json", dict(inputs=inputs, typedefs={t.decode(): w for t, w in args.typedef},
+    save(out / "report.json", dict(inputs=inputs, root=roots[0], property=getattr(args, "prove_as", None),
+                                   typedefs={t.decode(): w for t, w in args.typedef},
                                    certificate_sha256=digest(path), wire_sha256=digest(wire), full=full, replay=replay))
     print(f"Both kernels checked {root}. See {path} and {out / 'report.json'}.")
 

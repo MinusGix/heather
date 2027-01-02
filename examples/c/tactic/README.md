@@ -1032,6 +1032,49 @@ Try changing `<` to `<=`. For these two unsigned arguments both
 versions still compute the minimum, but the command trees differ.
 Proving this change requires reasoning about values.
 
+## Prove the same result with a different test
+
+This time compare `if (x < y) return x; else return y;` with
+[`return right >= left ? left : right;`](../select/inclusive.c).
+When the arguments agree the two functions choose *different*
+arguments. A comparison of syntax or branch traces would miss why
+the replacement works.
+
+```sh
+python3 examples/c/definitions.py examples/c/syntax/branch.c \
+  --prove-as minimum --same-result examples/c/select/inclusive.c \
+  --out target/prove-smaller
+```
+
+| Option | What the checked theorem gives you |
+| --- | --- |
+| `--typed` on one definition | A successful read into a closed graph. The reader needs no imported functions. |
+| `--prove-as minimum` or `--prove-as maximum` | The typed graph plus the exact result on **all** pairs of unsigned words. |
+| Add `--same-result FILE` | Both functions have exactly the same successful result on each input pair. |
+
+[The theorem](../select/extremum.hthr) keeps each file's type environment,
+linkage and name separate. A successful read supplies an actual statement
+tree in [`Subject::Only`](../syntax/subject.hthr). A run of those statements
+exists for the given return value and every run returns that value. The
+proof uses [agreement with the graph](../flow/agreement.hthr) and uniqueness
+of execution. This is a result about the two function bodies. Linking,
+preprocessing and binary code are separate questions.
+
+[`c_in_scope`](translate.hthr) infers the statement under the proposed
+parameter and local table, then `c_statements` checks it against the whole
+definition. There is no Clang graph in this command. For shorter proofs
+`c_translate(d)` also infers the table. The selection rules recognize a
+branch and two returns, including a guard with an early return. They cover
+`<`, `>`, `<=`, `>=`, swapped operands and switched return arms. The two
+parameters and return must have the same word width. The underlying
+[`c_choose`](choose.hthr) accepts more general expressions given proofs
+of their values.
+
+Try asking for `maximum` on the first file. The tactic fails at
+`c_extremum`. This is a refusal to certify, not a proof of the opposite
+property. [The controls](../definition_checks.py) also change one return,
+shift a comparison operand and flip a relation.
+
 ## Where does the conversion happen?
 
 Give `a` type `uint32_t` and `b` type `uint64_t`. Return a `uint64_t`.
