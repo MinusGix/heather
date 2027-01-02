@@ -1,14 +1,19 @@
 //! Resolve one entry's reachable source snapshot in import order.
 //! Module paths select files. Namespaces are declared in the files themselves.
-use heather_k1::hash::HashMap;
+use heather_k1::hash::{HashMap, HashSet};
+use heather_k1_store as store;
 use heather_syntax_v2::{self as syntax, Item, Span};
 use std::{
     collections::BTreeMap,
-    fs, io,
+    fs,
+    io::{self, Write},
     path::{Path, PathBuf},
+    sync::{
+        Arc, OnceLock, RwLock,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
-
-use std::sync::{Arc, OnceLock, RwLock};
 
 #[derive(Clone, Default)]
 pub struct Source {
@@ -256,13 +261,32 @@ fn resolve_import_cached(roots: &Roots, path: &Path, names: &[&str], cache: Opti
     Ok(resolved)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+type RawImport = (Vec<String>, Span);
+
+const MAX_DISK_CACHE_ENTRIES: usize = 8192;
+const MAX_STAT_MANIFEST_ENTRIES: usize = 16384;
+const MAX_STAT_MANIFEST_BYTES: u64 = 64 * 1024 * 1024;
+const STAT_MANIFEST_FILE: &str = "files-stat-v1.bin";
+const STAT_MANIFEST_MAGIC: &[u8; 8] = b"K1FS0001";
+#[cfg(unix)]
+const STAT_PLATFORM_TAG: u8 = 1;
+#[cfg(not(unix))]
+const STAT_PLATFORM_TAG: u8 = 2;
+
+#[cfg(unix)]
+fn unix_duration(sec: i64, nsec: i64) -> Option<Duration> {
+    let s = u64::try_from(sec).ok()?;
+    let ns = u32::try_from(nsec).ok().filter(|&n| n < 1_000_000_000)?;
+    Some(Duration::new(s, ns))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct FileStamp {
     len: u64,
     #[cfg(unix)]
     unix: (i64, i64, i64, i64, u64, u64),
     #[cfg(not(unix))]
-    modified: Option<std::time::SystemTime>,
+    modified: Option<SystemTime>,
 }
 
 impl FileStamp {
@@ -280,55 +304,526 @@ impl FileStamp {
             Self { len: meta.len(), modified: meta.modified().ok() }
         }
     }
+
+    /// Racy-clean guard: a file's `mtime` (and `ctime` on Unix) must be strictly
+    /// more than 2 seconds older than `now` before its metadata stamp can be
+    /// trusted or cached without re-reading disk contents.
+    fn is_racy_clean(&self, now: SystemTime) -> bool {
+        #[cfg(unix)]
+        {
+            let (m_sec, m_nsec, c_sec, c_nsec, _, _) = self.unix;
+            let (Some(m), Some(c), Ok(now_dur)) = (
+                unix_duration(m_sec, m_nsec),
+                unix_duration(c_sec, c_nsec),
+                now.duration_since(UNIX_EPOCH),
+            ) else {
+                return false;
+            };
+            m.max(c).checked_add(Duration::from_secs(2)).is_some_and(|t| t < now_dur)
+        }
+        #[cfg(not(unix))]
+        {
+            self.modified
+                .and_then(|m| m.checked_add(Duration::from_secs(2)))
+                .is_some_and(|t| t < now)
+        }
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) -> bool {
+        #[cfg(unix)]
+        {
+            out.extend_from_slice(&self.len.to_le_bytes());
+            let (ms, mns, cs, cns, ino, dev) = self.unix;
+            out.extend_from_slice(&ms.to_le_bytes());
+            out.extend_from_slice(&mns.to_le_bytes());
+            out.extend_from_slice(&cs.to_le_bytes());
+            out.extend_from_slice(&cns.to_le_bytes());
+            out.extend_from_slice(&ino.to_le_bytes());
+            out.extend_from_slice(&dev.to_le_bytes());
+            true
+        }
+        #[cfg(not(unix))]
+        {
+            let Some(dur) = self.modified.and_then(|m| m.duration_since(UNIX_EPOCH).ok()) else {
+                return false;
+            };
+            out.extend_from_slice(&self.len.to_le_bytes());
+            out.extend_from_slice(&dur.as_secs().to_le_bytes());
+            out.extend_from_slice(&dur.subsec_nanos().to_le_bytes());
+            true
+        }
+    }
+
+    fn decode(data: &mut &[u8]) -> Option<Self> {
+        let len = u64::from_le_bytes(data.split_off(..8)?.try_into().ok()?);
+        #[cfg(unix)]
+        {
+            let ms = i64::from_le_bytes(data.split_off(..8)?.try_into().ok()?);
+            let mns = i64::from_le_bytes(data.split_off(..8)?.try_into().ok()?);
+            let cs = i64::from_le_bytes(data.split_off(..8)?.try_into().ok()?);
+            let cns = i64::from_le_bytes(data.split_off(..8)?.try_into().ok()?);
+            let ino = u64::from_le_bytes(data.split_off(..8)?.try_into().ok()?);
+            let dev = u64::from_le_bytes(data.split_off(..8)?.try_into().ok()?);
+            Some(Self { len, unix: (ms, mns, cs, cns, ino, dev) })
+        }
+        #[cfg(not(unix))]
+        {
+            let secs = u64::from_le_bytes(data.split_off(..8)?.try_into().ok()?);
+            let nanos = u32::from_le_bytes(data.split_off(..4)?.try_into().ok()?);
+            if nanos >= 1_000_000_000 { return None; }
+            let modified = UNIX_EPOCH.checked_add(Duration::new(secs, nanos))?;
+            Some(Self { len, modified: Some(modified) })
+        }
+    }
 }
 
 struct CachedDiskSource {
     stamp: FileStamp,
     text: String,
     hash: [u8; 32],
-    raw_imports: Vec<(Vec<String>, Span)>,
+    raw_imports: Arc<[RawImport]>,
     parse_errors: Vec<(Span, String)>,
 }
 
+#[derive(Clone)]
+struct StatManifestEntry {
+    stamp: FileStamp,
+    hash: [u8; 32],
+    raw_imports: Arc<[RawImport]>,
+}
+
+#[derive(Default)]
+struct StatCacheState {
+    dir: Option<PathBuf>,
+    loaded_for: Option<PathBuf>,
+    entries: HashMap<PathBuf, StatManifestEntry>,
+    evicted: HashSet<PathBuf>,
+    dirty: bool,
+}
+
+enum CacheUpdate {
+    None,
+    FromManifest(PathBuf, Arc<CachedDiskSource>),
+    FreshClean(PathBuf, Arc<CachedDiskSource>),
+    Evict(PathBuf),
+}
+
 static DISK_FILE_CACHE: OnceLock<RwLock<HashMap<PathBuf, Arc<CachedDiskSource>>>> = OnceLock::new();
+static STAT_CACHE: OnceLock<RwLock<StatCacheState>> = OnceLock::new();
 
 fn disk_cache() -> &'static RwLock<HashMap<PathBuf, Arc<CachedDiskSource>>> {
     DISK_FILE_CACHE.get_or_init(|| RwLock::new(HashMap::default()))
 }
 
-fn load_disk_source(path: &Path) -> io::Result<Arc<CachedDiskSource>> {
+fn stat_cache() -> &'static RwLock<StatCacheState> {
+    STAT_CACHE.get_or_init(|| RwLock::new(StatCacheState::default()))
+}
+
+/// Configure the cache directory where `files-stat-v1.bin` is lazily loaded and
+/// atomically updated with racy-clean `(canonical_path, FileStamp) -> (text_hash, raw_imports)`
+/// entries so warm `heather check` and `heather build` subprocesses skip SHA-256
+/// hashing and `parse_imports` across unchanged files.
+pub fn set_stat_cache_dir(dir: &Path) {
+    if let Ok(guard) = stat_cache().read()
+        && guard.dir.as_deref() == Some(dir)
+    {
+        return;
+    }
+    flush_stat_manifest();
+    if let Ok(mut guard) = stat_cache().write()
+        && guard.dir.as_deref() != Some(dir)
+    {
+        guard.dir = Some(dir.to_path_buf());
+        guard.loaded_for = None;
+        guard.entries.clear();
+        guard.evicted.clear();
+        guard.dirty = false;
+    }
+}
+
+fn put_u32(out: &mut Vec<u8>, n: usize) -> bool {
+    let Ok(v) = u32::try_from(n) else { return false };
+    out.extend_from_slice(&v.to_le_bytes());
+    true
+}
+
+fn put_str(out: &mut Vec<u8>, s: &str) -> bool {
+    if !put_u32(out, s.len()) { return false; }
+    out.extend_from_slice(s.as_bytes());
+    true
+}
+
+fn take_u32(data: &mut &[u8]) -> Option<u32> {
+    Some(u32::from_le_bytes(data.split_off(..4)?.try_into().ok()?))
+}
+
+fn take_str<'a>(data: &mut &'a [u8]) -> Option<&'a str> {
+    let len = take_u32(data)? as usize;
+    std::str::from_utf8(data.split_off(..len)?).ok()
+}
+
+fn encode_stat_manifest(entries: &HashMap<PathBuf, StatManifestEntry>) -> Vec<u8> {
+    let mut out = Vec::with_capacity(64 + entries.len() * 144);
+    out.extend_from_slice(STAT_MANIFEST_MAGIC);
+    out.push(STAT_PLATFORM_TAG);
+    let count_pos = out.len();
+    out.extend_from_slice(&0u32.to_le_bytes());
+    let mut written = 0u32;
+    let mut scratch = Vec::new();
+    for (path, entry) in entries {
+        let Some(path_str) = path.to_str() else { continue };
+        scratch.clear();
+        if !put_str(&mut scratch, path_str) { continue; }
+        if !entry.stamp.encode(&mut scratch) { continue; }
+        scratch.extend_from_slice(&entry.hash);
+        if !put_u32(&mut scratch, entry.raw_imports.len()) { continue; }
+        let mut ok = true;
+        for (parts, span) in entry.raw_imports.iter() {
+            scratch.extend_from_slice(&span.start.to_le_bytes());
+            scratch.extend_from_slice(&span.end.to_le_bytes());
+            if !put_u32(&mut scratch, parts.len()) {
+                ok = false;
+                break;
+            }
+            for p in parts {
+                if !put_str(&mut scratch, p) {
+                    ok = false;
+                    break;
+                }
+            }
+            if !ok { break; }
+        }
+        if ok && let Some(next_written) = written.checked_add(1) {
+            out.extend_from_slice(&scratch);
+            written = next_written;
+        }
+    }
+    out[count_pos..count_pos + 4].copy_from_slice(&written.to_le_bytes());
+    let sum = store::checksum(&out);
+    out.extend_from_slice(&sum.to_le_bytes());
+    out
+}
+
+fn decode_stat_manifest(bytes: &[u8]) -> Option<HashMap<PathBuf, StatManifestEntry>> {
+    if bytes.len() < 8 + 1 + 4 + 8 { return None; }
+    let (body, sum_bytes) = bytes.split_last_chunk::<8>()?;
+    if store::checksum(body) != u64::from_le_bytes(*sum_bytes) {
+        return None;
+    }
+    if &body[..8] != STAT_MANIFEST_MAGIC || body[8] != STAT_PLATFORM_TAG {
+        return None;
+    }
+    let mut data = &body[9..];
+    let count = take_u32(&mut data)? as usize;
+    if count > MAX_STAT_MANIFEST_ENTRIES * 2 {
+        return None;
+    }
+    let mut map = HashMap::with_capacity_and_hasher(count, Default::default());
+    for _ in 0..count {
+        let path_str = take_str(&mut data)?;
+        let stamp = FileStamp::decode(&mut data)?;
+        let hash: [u8; 32] = data.split_off(..32)?.try_into().ok()?;
+        let imp_count = take_u32(&mut data)? as usize;
+        if imp_count > 65536 { return None; }
+        let mut imports = Vec::with_capacity(imp_count);
+        for _ in 0..imp_count {
+            let start = take_u32(&mut data)?;
+            let end = take_u32(&mut data)?;
+            let part_count = take_u32(&mut data)? as usize;
+            if part_count > 1024 { return None; }
+            let mut parts = Vec::with_capacity(part_count);
+            for _ in 0..part_count {
+                parts.push(take_str(&mut data)?.to_owned());
+            }
+            imports.push((parts, Span { start, end }));
+        }
+        map.insert(
+            PathBuf::from(path_str),
+            StatManifestEntry { stamp, hash, raw_imports: imports.into() },
+        );
+    }
+    data.is_empty().then_some(map)
+}
+
+fn read_stat_manifest(path: &Path) -> Option<HashMap<PathBuf, StatManifestEntry>> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_STAT_MANIFEST_BYTES {
+        return None;
+    }
+    let bytes = fs::read(path).ok()?;
+    decode_stat_manifest(&bytes)
+}
+
+fn ensure_stat_manifest_loaded() {
+    let dir = {
+        let Ok(guard) = stat_cache().read() else { return };
+        let Some(dir) = &guard.dir else { return };
+        if guard.loaded_for.as_ref() == Some(dir) {
+            return;
+        }
+        dir.clone()
+    };
+    let loaded = read_stat_manifest(&dir.join(STAT_MANIFEST_FILE)).unwrap_or_default();
+    if let Ok(mut guard) = stat_cache().write()
+        && guard.dir.as_ref() == Some(&dir)
+        && guard.loaded_for.as_ref() != Some(&dir)
+    {
+        if guard.entries.is_empty() && guard.evicted.is_empty() {
+            guard.entries = loaded;
+        } else {
+            for (k, v) in loaded {
+                if !guard.evicted.contains(&k) {
+                    guard.entries.entry(k).or_insert(v);
+                }
+            }
+        }
+        guard.loaded_for = Some(dir);
+    }
+}
+
+fn flush_stat_manifest() {
+    {
+        let Ok(guard) = stat_cache().read() else { return };
+        if guard.dir.is_none() || !guard.dirty {
+            return;
+        }
+    }
+    let (dir, bytes) = {
+        let Ok(mut guard) = stat_cache().write() else { return };
+        if !guard.dirty {
+            return;
+        }
+        let Some(dir) = guard.dir.clone() else {
+            guard.dirty = false;
+            return;
+        };
+        guard.dirty = false;
+        if let Some(existing) = read_stat_manifest(&dir.join(STAT_MANIFEST_FILE)) {
+            for (k, v) in existing {
+                if !guard.evicted.contains(&k) {
+                    guard.entries.entry(k).or_insert(v);
+                }
+            }
+        }
+        guard.evicted.clear();
+        if guard.entries.len() > MAX_STAT_MANIFEST_ENTRIES {
+            let mut keep = false;
+            guard.entries.retain(|_, _| {
+                keep = !keep;
+                keep
+            });
+        }
+        (dir, encode_stat_manifest(&guard.entries))
+    };
+    let _ = write_stat_manifest_atomic(&dir, &bytes);
+}
+
+fn write_stat_manifest_atomic(dir: &Path, bytes: &[u8]) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    static NEXT_TMP: AtomicU64 = AtomicU64::new(0);
+    let tmp = dir.join(format!(
+        "{STAT_MANIFEST_FILE}.{}.{}.tmp",
+        std::process::id(),
+        NEXT_TMP.fetch_add(1, Ordering::Relaxed),
+    ));
+    let target = dir.join(STAT_MANIFEST_FILE);
+    let mut f = fs::File::options().write(true).create_new(true).open(&tmp)?;
+    let res = (|| {
+        f.write_all(bytes)?;
+        fs::rename(&tmp, &target)
+    })();
+    if res.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    res
+}
+
+fn parse_raw_imports(text: &str) -> (Arc<[RawImport]>, Vec<(Span, String)>) {
+    if text.len() > u32::MAX as usize {
+        return (Arc::from([]), Vec::new());
+    }
+    let ast = syntax::parse_imports(text);
+    let errors = ast.errors.iter().map(|e| (e.span, e.describe(text))).collect();
+    let mut imports = Vec::new();
+    for &id in &ast.roots {
+        if let Item::Import(parts) = &ast[id].kind.item {
+            let names = parts.iter().map(|n| ast[n.kind].to_owned()).collect();
+            imports.push((names, ast[id].span));
+        }
+    }
+    (imports.into(), errors)
+}
+
+fn read_disk_source_deferred(path: &Path, now: SystemTime) -> io::Result<(Arc<CachedDiskSource>, CacheUpdate)> {
     let meta = fs::metadata(path)?;
     let stamp = FileStamp::of(&meta);
-    if let Ok(guard) = disk_cache().read()
+    let clean = stamp.is_racy_clean(now);
+    if clean
+        && let Ok(guard) = disk_cache().read()
         && let Some(hit) = guard.get(path)
         && hit.stamp == stamp
     {
-        return Ok(Arc::clone(hit));
+        return Ok((Arc::clone(hit), CacheUpdate::None));
     }
+    let manifest_hit = if clean {
+        stat_cache().read().ok().and_then(|guard| {
+            let entry = guard.entries.get(path)?;
+            (entry.stamp == stamp).then(|| (entry.hash, Arc::clone(&entry.raw_imports)))
+        })
+    } else {
+        None
+    };
     let text = fs::read_to_string(path)?;
+    let clean = clean && text.len() as u64 == stamp.len;
+    if clean && text.len() <= u32::MAX as usize
+        && let Some((hash, raw_imports)) = manifest_hit
+    {
+        let entry = Arc::new(CachedDiskSource {
+            stamp,
+            text,
+            hash,
+            raw_imports,
+            parse_errors: Vec::new(),
+        });
+        return Ok((Arc::clone(&entry), CacheUpdate::FromManifest(path.to_path_buf(), entry)));
+    }
     let hash = super::digest(text.as_bytes());
-    let (raw_imports, parse_errors) = if text.len() <= u32::MAX as usize {
-        let ast = syntax::parse_imports(&text);
-        let errors = ast.errors.iter().map(|e| (e.span, e.describe(&text))).collect();
-        let mut imports = Vec::new();
-        for &id in &ast.roots {
-            if let Item::Import(parts) = &ast[id].kind.item {
-                let names = parts.iter().map(|n| ast[n.kind].to_owned()).collect();
-                imports.push((names, ast[id].span));
+    let (raw_imports, parse_errors) = parse_raw_imports(&text);
+    let entry = Arc::new(CachedDiskSource { stamp, text, hash, raw_imports, parse_errors });
+    let update = if clean {
+        CacheUpdate::FreshClean(path.to_path_buf(), Arc::clone(&entry))
+    } else {
+        CacheUpdate::Evict(path.to_path_buf())
+    };
+    Ok((entry, update))
+}
+
+fn apply_cache_updates(updates: impl IntoIterator<Item = CacheUpdate>) {
+    let mut mem_inserts: Vec<(PathBuf, Arc<CachedDiskSource>)> = Vec::new();
+    let mut mem_evicts: Vec<PathBuf> = Vec::new();
+    let mut stat_inserts: Vec<(PathBuf, StatManifestEntry)> = Vec::new();
+    let mut stat_evicts: Vec<PathBuf> = Vec::new();
+    for upd in updates {
+        match upd {
+            CacheUpdate::None => {}
+            CacheUpdate::FromManifest(path, entry) => {
+                mem_inserts.push((path, entry));
+            }
+            CacheUpdate::FreshClean(path, entry) => {
+                if entry.parse_errors.is_empty() && entry.text.len() <= u32::MAX as usize {
+                    stat_inserts.push((
+                        path.clone(),
+                        StatManifestEntry {
+                            stamp: entry.stamp,
+                            hash: entry.hash,
+                            raw_imports: Arc::clone(&entry.raw_imports),
+                        },
+                    ));
+                } else {
+                    stat_evicts.push(path.clone());
+                }
+                mem_inserts.push((path, entry));
+            }
+            CacheUpdate::Evict(path) => {
+                mem_evicts.push(path.clone());
+                stat_evicts.push(path);
             }
         }
-        (imports, errors)
-    } else {
-        (Vec::new(), Vec::new())
-    };
-    let entry = Arc::new(CachedDiskSource { stamp, text, hash, raw_imports, parse_errors });
-    if let Ok(mut guard) = disk_cache().write() {
-        if guard.len() >= 8192 {
-            guard.clear();
-        }
-        guard.insert(path.to_path_buf(), Arc::clone(&entry));
     }
-    Ok(entry)
+
+    let need_mem_write = !mem_inserts.is_empty()
+        || (!mem_evicts.is_empty()
+            && disk_cache().read().is_ok_and(|g| mem_evicts.iter().any(|p| g.contains_key(p))));
+    if need_mem_write && let Ok(mut guard) = disk_cache().write() {
+        for p in &mem_evicts {
+            guard.remove(p);
+        }
+        if !mem_inserts.is_empty() {
+            if guard.len().saturating_add(mem_inserts.len()) > MAX_DISK_CACHE_ENTRIES {
+                let mut keep = false;
+                guard.retain(|_, _| {
+                    keep = !keep;
+                    keep
+                });
+                if guard.len().saturating_add(mem_inserts.len()) > MAX_DISK_CACHE_ENTRIES {
+                    guard.clear();
+                }
+            }
+            for (path, entry) in mem_inserts {
+                guard.insert(path, entry);
+            }
+        }
+    }
+
+    let need_stat_write = stat_cache().read().is_ok_and(|g| {
+        g.dir.is_some()
+            && (!stat_inserts.is_empty() || stat_evicts.iter().any(|p| g.entries.contains_key(p)))
+    });
+    if need_stat_write && let Ok(mut guard) = stat_cache().write()
+        && guard.dir.is_some()
+    {
+        for p in stat_evicts {
+            if guard.entries.remove(&p).is_some() {
+                guard.evicted.insert(p);
+                guard.dirty = true;
+            }
+        }
+        for (path, entry) in stat_inserts {
+            guard.evicted.remove(&path);
+            let unchanged = guard.entries.get(&path).is_some_and(|old| {
+                old.stamp == entry.stamp && old.hash == entry.hash
+            });
+            if !unchanged {
+                guard.entries.insert(path, entry);
+                guard.dirty = true;
+            }
+        }
+    }
+}
+
+fn frame_from_disk_deferred(
+    roots: &Roots,
+    path: PathBuf,
+    overlays: &BTreeMap<PathBuf, String>,
+    cache: Option<&CanonCache>,
+    now: SystemTime,
+) -> Result<(Frame, CacheUpdate), Result<String, io::Error>> {
+    if let Some(overlay) = overlays.get(&path) {
+        return frame_cached(roots, path, overlay.clone(), cache)
+            .map(|f| (f, CacheUpdate::None))
+            .map_err(Ok);
+    }
+    let (cached, update) = read_disk_source_deferred(&path, now).map_err(Err)?;
+    if cached.text.len() > u32::MAX as usize {
+        apply_cache_updates([update]);
+        return Err(Ok(format!("{}: source exceeds 32-bit span limit", path.display())));
+    }
+    let mut refused = cached.parse_errors.clone();
+    let mut pending = Vec::with_capacity(cached.raw_imports.len());
+    for (names_owned, span) in cached.raw_imports.iter() {
+        let names: Vec<&str> = names_owned.iter().map(String::as_str).collect();
+        match resolve_import_cached(roots, &path, &names, cache) {
+            Ok(resolved) => pending.push((resolved, *span)),
+            Err(reason) => refused.push((*span, reason)),
+        }
+    }
+    let name = module_name(roots, &path);
+    Ok((
+        Frame {
+            file: Source {
+                library: roots.in_library(&path),
+                entry: false,
+                path,
+                text: cached.text.clone(),
+                name,
+                imports: Vec::new(),
+                refused,
+                cached_hash: OnceLock::from(cached.hash),
+            },
+            pending: pending.into_iter(),
+        },
+        update,
+    ))
 }
 
 fn frame_from_disk(
@@ -337,36 +832,9 @@ fn frame_from_disk(
     overlays: &BTreeMap<PathBuf, String>,
     cache: Option<&CanonCache>,
 ) -> Result<Frame, Result<String, io::Error>> {
-    if let Some(overlay) = overlays.get(&path) {
-        return frame_cached(roots, path, overlay.clone(), cache).map_err(Ok);
-    }
-    let cached = load_disk_source(&path).map_err(Err)?;
-    if cached.text.len() > u32::MAX as usize {
-        return Err(Ok(format!("{}: source exceeds 32-bit span limit", path.display())));
-    }
-    let mut refused = cached.parse_errors.clone();
-    let mut pending = Vec::with_capacity(cached.raw_imports.len());
-    for (names_owned, span) in &cached.raw_imports {
-        let names: Vec<&str> = names_owned.iter().map(String::as_str).collect();
-        match resolve_import_cached(roots, &path, &names, cache) {
-            Ok(resolved) => pending.push((resolved, *span)),
-            Err(reason) => refused.push((*span, reason)),
-        }
-    }
-    let name = module_name(roots, &path);
-    Ok(Frame {
-        file: Source {
-            library: roots.in_library(&path),
-            entry: false,
-            path,
-            text: cached.text.clone(),
-            name,
-            imports: Vec::new(),
-            refused,
-            cached_hash: OnceLock::from(cached.hash),
-        },
-        pending: pending.into_iter(),
-    })
+    let (frame, update) = frame_from_disk_deferred(roots, path, overlays, cache, SystemTime::now())?;
+    apply_cache_updates([update]);
+    Ok(frame)
 }
 
 fn frame(roots: &Roots, path: PathBuf, text: String) -> Result<Frame, String> {
@@ -510,6 +978,7 @@ pub fn discover_for_editor(
             }
         }
     }
+    flush_stat_manifest();
     Ok(OverlayDiscovery {
         entry_path,
         module_name: entry_name,
@@ -537,7 +1006,9 @@ pub fn discover(entry: &Path, root: Option<&Path>, text: String) -> Result<Vec<S
     let mut found = Search::new(root.as_path().into())?;
     let mut first = frame(&found.roots, entry, text)?;
     first.file.entry = true;
-    found.visit(first)?;
+    let res = found.visit(first);
+    flush_stat_manifest();
+    res?;
     Ok(found.order)
 }
 
@@ -555,32 +1026,48 @@ fn discover_entries(entries: &[&Path], mut found: Search) -> Result<Search, Stri
     let roots = &found.roots;
     let canon = &found.canon;
     let empty_overlays = BTreeMap::new();
-    let frames = super::schedule::map(entries, |entry| {
+    let now = SystemTime::now();
+    let results = super::schedule::map(entries, |entry| {
         let resolved = canonical_cached(entry, Some(canon)).map_err(|e| format!("{}: {e}", entry.display()))?;
-        let mut f = match frame_from_disk(roots, resolved, &empty_overlays, Some(canon)) {
-            Ok(f) => f,
+        let (mut f, upd) = match frame_from_disk_deferred(roots, resolved, &empty_overlays, Some(canon), now) {
+            Ok(pair) => pair,
             Err(Ok(msg)) => return Err(msg),
             Err(Err(e)) => return Err(format!("{}: {e}", entry.display())),
         };
         f.file.entry = true;
-        Ok(f)
+        Ok((f, upd))
     });
     // The first error is the one that reading them in turn would find.
     let mut first = None;
     let mut order = Vec::new();
-    for frame in frames {
-        match frame {
-            Ok(frame) => {
-                order.push(frame.file.path.clone());
-                found.read.insert(frame.file.path.clone(), frame);
+    let mut updates = Vec::with_capacity(results.len());
+    for res in results {
+        match res {
+            Ok((frame, upd)) => {
+                updates.push(upd);
+                if first.is_none() {
+                    order.push(frame.file.path.clone());
+                    found.read.insert(frame.file.path.clone(), frame);
+                }
             }
-            Err(e) => { first = Some(e); break }
+            Err(e) => {
+                if first.is_none() {
+                    first = Some(e);
+                }
+            }
         }
     }
+    apply_cache_updates(updates);
     for path in order {
         // Another entry may have imported it.
-        if let Some(frame) = found.read.remove(&path) { found.visit(frame)? }
+        if let Some(frame) = found.read.remove(&path)
+            && let Err(e) = found.visit(frame)
+        {
+            flush_stat_manifest();
+            return Err(e);
+        }
     }
+    flush_stat_manifest();
     first.map_or(Ok(found), Err)
 }
 
@@ -620,8 +1107,10 @@ impl Search {
     }
 
     fn new(roots: Roots) -> Result<Self, String> {
+        let roots = roots.canonical()?;
+        ensure_stat_manifest_loaded();
         Ok(Self {
-            roots: roots.canonical()?,
+            roots,
             every: false,
             canon: CanonCache::new(HashMap::default()),
             read: HashMap::default(),
@@ -650,9 +1139,19 @@ impl Search {
             if next.is_empty() { return }
             let roots = &self.roots;
             let canon = &self.canon;
-            let frames = super::schedule::map(&next, |path| frame_from_disk(roots, path.clone(), overlays, Some(canon)).ok());
-            next = frames.iter().flatten().flat_map(Frame::paths).collect();
-            self.read.extend(frames.into_iter().flatten().map(|frame| (frame.file.path.clone(), frame)));
+            let now = SystemTime::now();
+            let loaded = super::schedule::map(&next, |path| {
+                frame_from_disk_deferred(roots, path.clone(), overlays, Some(canon), now).ok()
+            });
+            let mut frames = Vec::with_capacity(loaded.len());
+            let mut updates = Vec::with_capacity(loaded.len());
+            for (frame, upd) in loaded.into_iter().flatten() {
+                frames.push(frame);
+                updates.push(upd);
+            }
+            apply_cache_updates(updates);
+            next = frames.iter().flat_map(Frame::paths).collect();
+            self.read.extend(frames.into_iter().map(|frame| (frame.file.path.clone(), frame)));
         }
     }
 
@@ -799,3 +1298,92 @@ pub fn diagnostic_with_notes(
     out += &details;
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn racy_clean_guard_and_overwrite_eviction() {
+        let base = UNIX_EPOCH + Duration::from_secs(10_000);
+        #[cfg(unix)]
+        {
+            let aged = FileStamp { len: 16, unix: (9_997, 0, 9_997, 0, 1, 1) };
+            let exact_2s = FileStamp { len: 16, unix: (9_998, 0, 9_998, 0, 1, 1) };
+            let fresh_ctime = FileStamp { len: 16, unix: (9_000, 0, 9_999, 0, 1, 1) };
+            let future = FileStamp { len: 16, unix: (10_005, 0, 10_005, 0, 1, 1) };
+            assert!(aged.is_racy_clean(base));
+            assert!(!exact_2s.is_racy_clean(base));
+            assert!(!fresh_ctime.is_racy_clean(base));
+            assert!(!future.is_racy_clean(base));
+        }
+
+        let dir = std::env::temp_dir().join(format!("k1-files-racy-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("a.hthr");
+        let b = dir.join("b.hthr");
+        let c = dir.join("c.hthr");
+        fs::write(&b, "fn one -> Nat { 1 }").unwrap();
+        fs::write(&c, "fn two -> Nat { 2 }").unwrap();
+        fs::write(&a, "import b;\nfn x -> Nat { 1 }").unwrap();
+        let canon_a = a.canonicalize().unwrap();
+
+        // Simulate an already-cached aged entry, then overwrite `a` with same byte length
+        // right away (< 2s old) and verify fresh read + cache eviction.
+        let future_now = SystemTime::now() + Duration::from_secs(10);
+        let (cached_v1, upd_v1) = read_disk_source_deferred(&canon_a, future_now).unwrap();
+        apply_cache_updates([upd_v1]);
+        assert!(disk_cache().read().unwrap().contains_key(&canon_a));
+        assert_eq!(cached_v1.raw_imports[0].0, vec!["b".to_owned()]);
+
+        fs::write(&a, "import c;\nfn x -> Nat { 2 }").unwrap();
+        let files = discover_all(&[a.as_path()], dir.as_path()).unwrap();
+        let found_a = files.iter().find(|s| s.name == "a").unwrap();
+        assert_eq!(found_a.imports, vec!["c".to_owned()]);
+        assert!(found_a.text.contains("{ 2 }"));
+        assert!(!disk_cache().read().unwrap().contains_key(&canon_a));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stat_manifest_round_trip_and_corruption_recovery() {
+        let dir = std::env::temp_dir().join(format!("k1-files-stat-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("mod_a.hthr");
+        fs::write(&file, "import b::c;\nfn f -> Nat { 0 }").unwrap();
+        let canon = file.canonicalize().unwrap();
+
+        let future_now = SystemTime::now() + Duration::from_secs(10);
+        let (src, upd) = read_disk_source_deferred(&canon, future_now).unwrap();
+        assert!(matches!(upd, CacheUpdate::FreshClean(..)));
+        let mut map = HashMap::default();
+        map.insert(
+            canon.clone(),
+            StatManifestEntry {
+                stamp: src.stamp,
+                hash: src.hash,
+                raw_imports: Arc::clone(&src.raw_imports),
+            },
+        );
+        let encoded = encode_stat_manifest(&map);
+        let decoded = decode_stat_manifest(&encoded).unwrap();
+        assert_eq!(decoded.len(), 1);
+        let got = &decoded[&canon];
+        assert_eq!(got.stamp, src.stamp);
+        assert_eq!(got.hash, src.hash);
+        assert_eq!(got.raw_imports.as_ref(), src.raw_imports.as_ref());
+
+        // Corrupting checksum or truncating safely returns None.
+        let mut damaged = encoded.clone();
+        *damaged.last_mut().unwrap() ^= 0x55;
+        assert!(decode_stat_manifest(&damaged).is_none());
+        assert!(decode_stat_manifest(&encoded[..encoded.len() - 1]).is_none());
+        assert!(decode_stat_manifest(b"wrong").is_none());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+

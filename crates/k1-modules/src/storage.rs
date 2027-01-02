@@ -200,9 +200,7 @@ impl SettledNode {
         slots
     }
 
-    pub(super) fn registry_view(&self) -> Arc<RegistryView> {
-        let slots = self.imported_slots();
-        let ids = Slots::of(&slots);
+    pub(super) fn try_registry_view_with_ids(&self, ids: &Slots) -> Result<Arc<RegistryView>> {
         let trans = self.transitive_nodes();
         let mut nodes: Vec<&SettledNode> = Vec::new();
         let mut raw_deltas: Vec<&RegistryDelta> = Vec::new();
@@ -214,8 +212,14 @@ impl SettledNode {
         let view = RegistryView::merge_relocated(&raw_deltas, |idx, id| {
             let sym = nodes[idx].slots.get(id as usize).ok_or_else(|| invalid("registry slot"))?;
             ids.get(sym).ok_or_else(|| invalid("registry import"))
-        }).unwrap_or_default();
-        Arc::new(view)
+        })?;
+        Ok(Arc::new(view))
+    }
+
+    pub(super) fn try_registry_view(&self) -> Result<Arc<RegistryView>> {
+        let slots = self.imported_slots();
+        let ids = Slots::of(&slots);
+        self.try_registry_view_with_ids(&ids)
     }
 }
 
@@ -237,16 +241,40 @@ impl LazyRegistryView {
         Self { cell: Arc::new(OnceLock::new()), node: Some(node) }
     }
 
-    pub(super) fn arc(&self) -> &Arc<RegistryView> {
-        self.cell.get_or_init(|| {
-            self.node.as_ref().map_or_else(|| Arc::new(RegistryView::default()), |n| n.registry_view())
-        })
+    pub(super) fn is_ready(&self) -> bool {
+        self.cell.get().is_some()
+    }
+
+    pub(super) fn try_arc(&self) -> Result<&Arc<RegistryView>> {
+        if let Some(view) = self.cell.get() {
+            return Ok(view);
+        }
+        let built = match &self.node {
+            Some(n) => n.try_registry_view()?,
+            None => Arc::new(RegistryView::default()),
+        };
+        let _ = self.cell.set(built);
+        Ok(self.cell.get().expect("just initialized"))
+    }
+
+    pub(super) fn try_arc_with(&self, ids: &Slots) -> Result<&Arc<RegistryView>> {
+        if let Some(view) = self.cell.get() {
+            return Ok(view);
+        }
+        let built = match &self.node {
+            Some(n) => n.try_registry_view_with_ids(ids)?,
+            None => Arc::new(RegistryView::default()),
+        };
+        let _ = self.cell.set(built);
+        Ok(self.cell.get().expect("just initialized"))
     }
 }
 
 impl std::ops::Deref for LazyRegistryView {
     type Target = RegistryView;
-    fn deref(&self) -> &RegistryView { self.arc() }
+    fn deref(&self) -> &RegistryView {
+        self.try_arc().expect("validated segment registry view")
+    }
 }
 
 impl PartialEq for LazyRegistryView {
@@ -255,6 +283,14 @@ impl PartialEq for LazyRegistryView {
 
 impl std::fmt::Debug for LazyRegistryView {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { (**self).fmt(f) }
+}
+
+pub(super) struct CachedSlots(pub(super) Arc<Slots>);
+
+impl std::fmt::Debug for CachedSlots {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CachedSlots(..)")
+    }
 }
 
 /// Precomputed per-segment intrinsic metadata, computed once at segment creation
@@ -319,6 +355,10 @@ pub struct Segment {
     pub(super) all_set: Symbols,
     /// Ordered `[imported_slots..., own_symbols...]`, materialized on demand for settled modules.
     visible_cell: OnceLock<Vec<Symbol>>,
+    /// Cached symbol-to-imported-slot map (`Slots::of(imported)`) for client indexing.
+    pub(super) cached_slots: OnceLock<CachedSlots>,
+    /// Reusable import `Catalog` / `MentionTable` / `Row` index for `with_client`.
+    pub(super) prepared_index: OnceLock<Arc<lazy::PreparedIndex>>,
     pub(super) hidden: Symbols,
     pub(super) scope: Option<Symbols>,
     public: OnceLock<Symbols>,
@@ -352,6 +392,19 @@ impl Segment {
     }
     pub(super) fn dependencies_arc(&self) -> Arc<[String]> {
         Arc::clone(self.settled_node.dependencies())
+    }
+    pub(super) fn has_visible(&self) -> bool {
+        self.visible_cell.get().is_some()
+    }
+    pub(super) fn init_visible_from_imported(&self, mut imported: Vec<Symbol>) -> &[Symbol] {
+        let v = self.visible_cell.get_or_init(|| {
+            imported.extend_from_slice(self.own_symbols());
+            imported
+        });
+        &v[..v.len() - self.rows.len()]
+    }
+    pub(super) fn slot_ids_or_init(&self, imported: &[Symbol]) -> Arc<Slots> {
+        Arc::clone(&self.cached_slots.get_or_init(|| CachedSlots(Arc::new(Slots::of(imported)))).0)
     }
     pub(super) fn visible_slice(&self) -> &[Symbol] {
         self.visible_cell.get_or_init(|| {
@@ -1953,6 +2006,16 @@ pub(super) fn open_settled(
             let _ = read_reads_fast(&mut data)?;
         }
         let delta = decode_inline_delta(delta_body, registry_hash)?;
+        for row in &delta.instances {
+            if !(loaded_len..numbered.len()).contains(&(row.decl_id as usize)) {
+                return Err(invalid("registry slot"));
+            }
+        }
+        for row in &delta.entries {
+            if (row.decl_id as usize) >= numbered.len() {
+                return Err(invalid("registry slot"));
+            }
+        }
         let learned = read_learned(&mut data)?;
         let warnings = read_warnings(&mut data)?;
         if heather_elab_v2_arena::strict() && !warnings.is_empty() {
@@ -2156,6 +2219,8 @@ pub(super) fn open_settled(
             imported_set,
             all_set,
             visible_cell: OnceLock::new(),
+            cached_slots: OnceLock::new(),
+            prepared_index: OnceLock::new(),
             hidden,
             scope,
             public: OnceLock::new(),
@@ -2263,6 +2328,16 @@ pub(super) fn materialize(pack: &Arc<pack::PackStore>, name: &str, unit: &Unit<'
         let mut numbered: Vec<_> = loaded.iter().map(|&slot| slots[slot as usize]).collect();
         numbered.extend_from_slice(&all[slots.len()..]);
         if db.len() != schema.len() + 1 { return Err(invalid("row count")) }
+        for row in &delta.instances {
+            if !(loaded.len()..numbered.len()).contains(&(row.decl_id as usize)) {
+                return Err(invalid("registry slot"));
+            }
+        }
+        for row in &delta.entries {
+            if (row.decl_id as usize) >= numbered.len() {
+                return Err(invalid("registry slot"));
+            }
+        }
         let mut exported = visible.clone();
         exported.update(&reads_stamp);
         let mut exported_rows = Sha256::new();
@@ -2392,6 +2467,7 @@ pub(super) fn materialize(pack: &Arc<pack::PackStore>, name: &str, unit: &Unit<'
             registry_hash, delta_location, settled_node,
             imports: unit.imports.clone(), hidden: hidden.clone(), scope: scope.clone(), public: OnceLock::new(), rests: OnceLock::new(), numbers: OnceLock::new(),
             slots: numbered, slot_index: OnceLock::new(), imported_set: imported_set.clone(), all_set, visible_cell: OnceLock::from(all),
+            cached_slots: OnceLock::from(CachedSlots(Arc::clone(&slot_ids))), prepared_index: OnceLock::new(),
             rows, blocks, learned, warnings, interface: exported.finish(), signatures,
             bodies, meta, registry_delta: delta, registry_reads, registry_view: LazyRegistryView::ready(Arc::new(RegistryView::default())), own, skip })
     };
@@ -2622,6 +2698,8 @@ pub(super) fn materialize(pack: &Arc<pack::PackStore>, name: &str, unit: &Unit<'
         imported_set,
         all_set,
         visible_cell: OnceLock::from(all),
+        cached_slots: OnceLock::from(CachedSlots(slot_ids)),
+        prepared_index: OnceLock::new(),
         rows,
         blocks,
         learned: compiled.learned,
@@ -3162,4 +3240,38 @@ mod tests {
         assert_eq!(scanned, decoded);
         assert_eq!(scanned, BTreeSet::from([2, 3, 5, 7, 11, 13, 19]));
     }
+
+    #[test]
+    fn settled_registry_view_propagates_relocation_error() {
+        let dir = std::env::temp_dir().join(format!("k1-settled-reg-err-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let built = build(&dir, &[("dep", "axiom x: Nat; register native x;")]).unwrap();
+        let mut bad_delta = built.modules["dep"].registry_delta.clone();
+        bad_delta.entries[0].decl_id = 999;
+        let dep_node = SettledNode::new(
+            "dep".into(),
+            Box::new([]),
+            Some(Arc::from([])),
+            Box::from([symbol("dep", "x")]),
+            Box::from([symbol("dep", "x")]),
+            false,
+            Box::from([PhasePart { roots: 0..1, rows: 0..1, phase: 0 }]),
+            Arc::new(bad_delta),
+        );
+        let root_node = SettledNode::new(
+            "client".into(),
+            Box::from([dep_node]),
+            None,
+            Box::new([]),
+            Box::new([]),
+            false,
+            Box::new([]),
+            Arc::new(RegistryDelta::default()),
+        );
+        let lazy = LazyRegistryView::deferred(root_node);
+        assert!(lazy.try_arc().is_err());
+        assert!(!lazy.is_ready());
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
+

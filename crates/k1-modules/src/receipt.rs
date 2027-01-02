@@ -157,6 +157,44 @@ pub(super) struct SettledPin {
     pub runs: Vec<(String, Vec<String>)>,
 }
 
+#[derive(Clone, Debug)]
+pub(super) enum LazySettledPin {
+    /// Unparsed `SettledPin` slice inside `ReceiptStore.idx`, decoded lazily only
+    /// when a settled module's segment is opened.
+    Raw {
+        buf: Arc<[u8]>,
+        start: usize,
+        end: usize,
+    },
+    Parsed(Box<SettledPin>),
+}
+
+impl LazySettledPin {
+    pub(super) fn decode(&self) -> Option<std::borrow::Cow<'_, SettledPin>> {
+        match self {
+            Self::Parsed(pin) => Some(std::borrow::Cow::Borrowed(pin)),
+            Self::Raw { buf, start, end } => {
+                let mut slice = buf.get(*start..*end)?;
+                let pin = read_settled_pin(&mut slice)?;
+                slice.is_empty().then_some(std::borrow::Cow::Owned(*pin))
+            }
+        }
+    }
+}
+
+/// Zero-allocation receipt header summary for [`super::unchecked`].
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ReceiptHeader {
+    pub text: Hash,
+    stamp: Hash,
+    pub offer: Offer,
+    pub tests_checked: bool,
+}
+
+impl ReceiptHeader {
+    pub fn matches(&self, stamp: Hash) -> bool { self.stamp == stamp }
+}
+
 type TailData = (OwnSurface, Option<SkipInfo>);
 
 const IDX_FILE: &str = "receipts.idx";
@@ -283,7 +321,7 @@ pub struct Receipt {
     pub tests_checked: bool,
     own_outline: Hash,
     own_proofs: Hash,
-    pub(super) settled: Option<Box<SettledPin>>,
+    pub(super) settled: Option<LazySettledPin>,
     tail: Tail,
 }
 
@@ -419,6 +457,7 @@ impl Receipt {
         declared.kernel_axioms = offer.axioms;
         let tests_checked = tests_checked || declared.tests == 0;
         let (own_outline, own_proofs) = (own.own_outline, own.own_proofs);
+        let settled = settled.map(LazySettledPin::Parsed);
         Self { text, stamp, offer, declared, warnings, tests_checked, own_outline, own_proofs, settled, tail: Tail::Parsed(Box::new((own, skip))) }
     }
 
@@ -551,7 +590,7 @@ impl Receipt {
 /// directory so warm runs perform O(1) file opens and zero tail reads.
 #[derive(Debug, Default)]
 pub(super) struct ReceiptStore {
-    idx: Box<[u8]>,
+    idx: Arc<[u8]>,
     count: usize,
     tail: Option<Arc<TailFile>>,
 }
@@ -576,10 +615,8 @@ impl ReceiptStore {
         Self::default()
     }
 
-    /// Look up one module's hot receipt header by binary search over the sorted
-    /// index directory. Never touches `receipts.tail`.
-    pub(super) fn get(&self, name: &str) -> Option<Receipt> {
-        let tail_file = self.tail.as_ref()?;
+    fn find_record_range(&self, name: &str) -> Option<(usize, usize)> {
+        let _ = self.tail.as_ref()?;
         if self.count == 0 { return None }
         let target = name_hash(name);
         let dir_bytes = &self.idx[IDX_HEADER..IDX_HEADER + self.count * IDX_DIR_ENTRY];
@@ -594,12 +631,28 @@ impl ReceiptStore {
                 std::cmp::Ordering::Equal => {
                     let rec_off = u32::from_le_bytes(entry[16..20].try_into().ok()?) as usize;
                     let rec_len = u32::from_le_bytes(entry[20..24].try_into().ok()?) as usize;
-                    let rec = self.idx.get(rec_off..rec_off.checked_add(rec_len)?)?;
-                    return decode_hot_record(rec, Arc::clone(tail_file));
+                    let rec_end = rec_off.checked_add(rec_len)?;
+                    let _ = self.idx.get(rec_off..rec_end)?;
+                    return Some((rec_off, rec_end));
                 }
             }
         }
         None
+    }
+
+    /// Zero-allocation receipt stamp/offer lookup for [`super::unchecked`].
+    pub(super) fn get_header(&self, name: &str) -> Option<ReceiptHeader> {
+        let (rec_off, rec_end) = self.find_record_range(name)?;
+        decode_hot_header(&self.idx[rec_off..rec_end])
+    }
+
+    /// Look up one module's hot receipt header by binary search over the sorted
+    /// index directory, keeping `SettledPin` unparsed until a segment open needs it.
+    /// Never touches `receipts.tail`.
+    pub(super) fn get(&self, name: &str) -> Option<Receipt> {
+        let tail_file = self.tail.as_ref()?;
+        let (rec_off, rec_end) = self.find_record_range(name)?;
+        decode_hot_record(&self.idx, rec_off, rec_end, Arc::clone(tail_file))
     }
 
     /// Atomically merge and flush a batch of receipts into `dir` under an
@@ -720,7 +773,7 @@ impl ReceiptStore {
     }
 }
 
-fn read_valid_idx(path: &Path) -> Option<(Box<[u8]>, u64, usize)> {
+fn read_valid_idx(path: &Path) -> Option<(Arc<[u8]>, u64, usize)> {
     let meta = fs::symlink_metadata(path).ok()?;
     if !meta.is_file() || meta.len() > MAX_IDX_BYTES { return None }
     let bytes = fs::read(path).ok()?;
@@ -732,7 +785,7 @@ fn read_valid_idx(path: &Path) -> Option<(Box<[u8]>, u64, usize)> {
     let count = u32::from_le_bytes(body[12..16].try_into().ok()?) as usize;
     let dir_end = IDX_HEADER.checked_add(count.checked_mul(IDX_DIR_ENTRY)?)?;
     if dir_end > body.len() { return None }
-    Some((bytes.into_boxed_slice(), generation, count))
+    Some((Arc::from(bytes), generation, count))
 }
 
 fn build_idx(generation: u64, entries: &BTreeMap<[u8; 16], Vec<u8>>) -> Result<Vec<u8>> {
@@ -851,32 +904,32 @@ fn read_settled_pin(data: &mut &[u8]) -> Option<Box<SettledPin>> {
     let has_test_reads = (pflags & 1) != 0;
     let scope_is_none = (pflags & 2) != 0;
     let trivial_vis = (pflags & 4) != 0;
-    let row_count = count32(data)?;
+    let row_count = count_of(data, 5)?;
     let mut rows = Vec::with_capacity(row_count);
     for _ in 0..row_count {
         let name = string(data)?;
         let tag = *data.split_off_first()?;
         rows.push((name, tag));
     }
-    let width_count = count32(data)?;
+    let width_count = count_of(data, 2)?;
     let mut widths = Vec::with_capacity(width_count);
     for _ in 0..width_count {
         widths.push(u16_le(data)?);
     }
-    let priv_count = count32(data)?;
+    let priv_count = count_of(data, 4)?;
     let mut private = BTreeSet::new();
     for _ in 0..priv_count {
         private.insert(string(data)?);
     }
     let has_filters = *data.split_off_first()? != 0;
     let filters = if has_filters {
-        let fcount = count32(data)?;
+        let fcount = count_of(data, 1)?;
         let mut out = Vec::with_capacity(fcount);
         for _ in 0..fcount {
             let fflags = *data.split_off_first()?;
             let export = (fflags & 1) != 0;
             let selection = if (fflags & 2) != 0 {
-                let scount = count32(data)?;
+                let scount = count_of(data, 4)?;
                 let mut sel = BTreeSet::new();
                 for _ in 0..scount {
                     sel.insert(string(data)?);
@@ -891,7 +944,7 @@ fn read_settled_pin(data: &mut &[u8]) -> Option<Box<SettledPin>> {
     } else {
         Vec::new()
     };
-    let run_count = count32(data)?;
+    let run_count = count_of(data, 8)?;
     let mut runs = Vec::with_capacity(run_count);
     for _ in 0..run_count {
         let head = string(data)?;
@@ -915,7 +968,20 @@ fn read_settled_pin(data: &mut &[u8]) -> Option<Box<SettledPin>> {
     }))
 }
 
+const MIN_SETTLED_PIN_BYTES: usize = 4 * 32 + 2 + 3 * 4 + 1 + 4;
+
 fn encode_hot_record(receipt: &Receipt, tail_off: u64, tail_len: u32, tail_sum: u64) -> Vec<u8> {
+    let settled_raw_or_pin = match &receipt.settled {
+        None => None,
+        Some(LazySettledPin::Parsed(pin)) => Some((None, Some(pin.as_ref()))),
+        Some(raw @ LazySettledPin::Raw { buf, start, end }) => {
+            if raw.decode().is_some() {
+                buf.get(*start..*end).map(|slice| (Some(slice), None))
+            } else {
+                None
+            }
+        }
+    };
     let mut out = Vec::with_capacity(512);
     out.extend(receipt.text);
     out.extend(receipt.stamp);
@@ -925,7 +991,7 @@ fn encode_hot_record(receipt: &Receipt, tail_off: u64, tail_len: u32, tail_sum: 
     out.extend(receipt.own_proofs);
     let flags = u8::from(receipt.offer.assumes)
         | (u8::from(receipt.tests_checked) << 1)
-        | (u8::from(receipt.settled.is_some()) << 2);
+        | (u8::from(settled_raw_or_pin.is_some()) << 2);
     out.push(flags);
     write_warnings(&mut out, &receipt.warnings);
     out.extend((receipt.declared.count as u64).to_le_bytes());
@@ -938,8 +1004,12 @@ fn encode_hot_record(receipt: &Receipt, tail_off: u64, tail_len: u32, tail_sum: 
         put_str(&mut out, &ext.abi);
         put_str(&mut out, &ext.symbol);
     }
-    if let Some(pin) = &receipt.settled {
-        write_settled_pin(&mut out, pin);
+    if let Some((raw_opt, pin_opt)) = settled_raw_or_pin {
+        if let Some(raw) = raw_opt {
+            out.extend_from_slice(raw);
+        } else if let Some(pin) = pin_opt {
+            write_settled_pin(&mut out, pin);
+        }
     }
     out.extend_from_slice(&tail_off.to_le_bytes());
     out.extend_from_slice(&tail_len.to_le_bytes());
@@ -947,8 +1017,58 @@ fn encode_hot_record(receipt: &Receipt, tail_off: u64, tail_len: u32, tail_sum: 
     out
 }
 
-fn decode_hot_record(mut data: &[u8], tail_file: Arc<TailFile>) -> Option<Receipt> {
-    let data = &mut data;
+fn skip_str(data: &mut &[u8]) -> Option<()> {
+    let len = count32(data)?;
+    std::str::from_utf8(data.split_off(..len)?).ok().map(|_| ())
+}
+
+fn decode_hot_header(rec: &[u8]) -> Option<ReceiptHeader> {
+    if rec.len() < TAIL_LOC_BYTES { return None }
+    let mut body = &rec[..rec.len() - TAIL_LOC_BYTES];
+    let data = &mut body;
+    let (text, stamp, names, proofs) = (hash(data)?, hash(data)?, hash(data)?, hash(data)?);
+    let (_own_outline, _own_proofs) = (hash(data)?, hash(data)?);
+    let flags = *data.split_off_first()?;
+    let assumes = (flags & 1) != 0;
+    let tests_checked = (flags & 2) != 0;
+    let has_settled = (flags & 4) != 0;
+    let warn_count = count_of(data, 25)?;
+    if heather_elab_v2_arena::strict() && warn_count > 0 { return None }
+    for _ in 0..warn_count {
+        let wrong = usize::from(*data.split_off_first()?);
+        if wrong >= heather_elab_v2_arena::Wrong::ALL.len() { return None }
+        let _ = data.split_off(..24)?;
+    }
+    let _count = number(data)?;
+    let _tests = number(data)?;
+    let kernel_axioms = number(data)?;
+    let axiom_count = count_of(data, 4)?;
+    for _ in 0..axiom_count { skip_str(data)?; }
+    let extern_count = count_of(data, 12)?;
+    for _ in 0..extern_count {
+        skip_str(data)?;
+        skip_str(data)?;
+        skip_str(data)?;
+    }
+    if has_settled {
+        if data.len() < MIN_SETTLED_PIN_BYTES { return None }
+    } else if !data.is_empty() {
+        return None
+    }
+    Some(ReceiptHeader {
+        text,
+        stamp,
+        offer: Offer { names, proofs, assumes, axioms: kernel_axioms },
+        tests_checked,
+    })
+}
+
+fn decode_hot_record(idx: &Arc<[u8]>, rec_start: usize, rec_end: usize, tail_file: Arc<TailFile>) -> Option<Receipt> {
+    let rec = idx.get(rec_start..rec_end)?;
+    if rec.len() < TAIL_LOC_BYTES { return None }
+    let settled_end = rec_end - TAIL_LOC_BYTES;
+    let (mut body, tail_bytes) = rec.split_at(rec.len() - TAIL_LOC_BYTES);
+    let data = &mut body;
     let (text, stamp, names, proofs) = (hash(data)?, hash(data)?, hash(data)?, hash(data)?);
     let (own_outline, own_proofs) = (hash(data)?, hash(data)?);
     let flags = *data.split_off_first()?;
@@ -960,10 +1080,10 @@ fn decode_hot_record(mut data: &[u8], tail_file: Arc<TailFile>) -> Option<Receip
     let count = number(data)?;
     let tests = number(data)?;
     let kernel_axioms = number(data)?;
-    let axiom_count = count32(data)?;
+    let axiom_count = count_of(data, 4)?;
     let mut axioms = Vec::with_capacity(axiom_count);
     for _ in 0..axiom_count { axioms.push(string(data)?); }
-    let extern_count = count32(data)?;
+    let extern_count = count_of(data, 12)?;
     let mut extern_fns = Vec::with_capacity(extern_count);
     for _ in 0..extern_count {
         let name = string(data)?;
@@ -971,11 +1091,21 @@ fn decode_hot_record(mut data: &[u8], tail_file: Arc<TailFile>) -> Option<Receip
         let symbol = string(data)?;
         extern_fns.push(super::ExternFnDecl { name, abi, symbol });
     }
-    let settled = if has_settled { Some(read_settled_pin(data)?) } else { None };
-    let tail_off = u64::from_le_bytes(data.split_off(..8)?.try_into().ok()?);
-    let tail_len = u32::from_le_bytes(data.split_off(..4)?.try_into().ok()?);
-    let tail_sum = u64::from_le_bytes(data.split_off(..8)?.try_into().ok()?);
-    if !data.is_empty() { return None }
+    let settled = if has_settled {
+        if data.len() < MIN_SETTLED_PIN_BYTES { return None }
+        let settled_start = settled_end - data.len();
+        Some(LazySettledPin::Raw {
+            buf: Arc::clone(idx),
+            start: settled_start,
+            end: settled_end,
+        })
+    } else {
+        if !data.is_empty() { return None }
+        None
+    };
+    let tail_off = u64::from_le_bytes(tail_bytes[0..8].try_into().ok()?);
+    let tail_len = u32::from_le_bytes(tail_bytes[8..12].try_into().ok()?);
+    let tail_sum = u64::from_le_bytes(tail_bytes[12..20].try_into().ok()?);
     Some(Receipt {
         text,
         stamp,
@@ -1066,6 +1196,10 @@ fn number(data: &mut &[u8]) -> Option<usize> {
 fn count32(data: &mut &[u8]) -> Option<usize> {
     usize::try_from(u32::from_le_bytes(data.split_off(..4)?.try_into().ok()?)).ok()
 }
+fn count_of(data: &mut &[u8], min_elem_bytes: usize) -> Option<usize> {
+    let n = count32(data)?;
+    (n.checked_mul(min_elem_bytes)? <= data.len()).then_some(n)
+}
 fn u16_le(data: &mut &[u8]) -> Option<u16> {
     Some(u16::from_le_bytes(data.split_off(..2)?.try_into().ok()?))
 }
@@ -1074,19 +1208,19 @@ fn string(data: &mut &[u8]) -> Option<String> {
     String::from_utf8(data.split_off(..len)?.to_vec()).ok()
 }
 fn read_strings(data: &mut &[u8]) -> Option<Vec<String>> {
-    let n = count32(data)?;
+    let n = count_of(data, 4)?;
     let mut out = Vec::with_capacity(n);
     for _ in 0..n { out.push(string(data)?); }
     Some(out)
 }
 fn read_named_hashes(data: &mut &[u8]) -> Option<Vec<(String, Hash)>> {
-    let n = count32(data)?;
+    let n = count_of(data, 36)?;
     let mut out = Vec::with_capacity(n);
     for _ in 0..n { out.push((string(data)?, hash(data)?)); }
     Some(out)
 }
 fn read_u64s(data: &mut &[u8]) -> Option<Vec<u64>> {
-    let n = count32(data)?;
+    let n = count_of(data, 8)?;
     let mut out = Vec::with_capacity(n);
     for _ in 0..n { out.push(u64::from_le_bytes(data.split_off(..8)?.try_into().ok()?)); }
     Some(out)
@@ -1098,7 +1232,7 @@ fn read_own(data: &mut &[u8]) -> Option<OwnSurface> {
     let has_facade = *data.split_off_first()? != 0;
     let phase = *data.split_off_first()?;
     let dependencies = read_strings(data)?;
-    let row_count = count32(data)?;
+    let row_count = count_of(data, 37)?;
     let mut rows = Vec::with_capacity(row_count);
     for _ in 0..row_count {
         let name = string(data)?;
@@ -1124,10 +1258,10 @@ fn read_skip(data: &mut &[u8]) -> Option<SkipInfo> {
     let asked_has_member = *data.split_off_first()? != 0;
     let reads_classes = read_strings(data)?;
     let reads_tables = read_strings(data)?;
-    let mod_count = count32(data)?;
+    let mod_count = count_of(data, 6)?;
     let mut age_mods = Vec::with_capacity(mod_count);
     for _ in 0..mod_count { age_mods.push((string(data)?, u16_le(data)?)); }
-    let pair_count = count32(data)?;
+    let pair_count = count_of(data, 4)?;
     let mut age_pairs = Vec::with_capacity(pair_count);
     for _ in 0..pair_count {
         let a = u16_le(data)?;
@@ -1195,21 +1329,40 @@ mod tests {
         ReceiptStore::flush(&dir, &[("b::two", &r2)]).unwrap();
 
         let store = ReceiptStore::open(&dir);
+        let hdr1 = store.get_header("a::one").unwrap();
+        let hdr2 = store.get_header("b::two").unwrap();
+        assert!(store.get_header("missing").is_none());
+        assert_eq!(hdr1.text, r1.text);
+        assert!(hdr1.matches(r1.stamp));
+        assert_eq!(hdr1.offer, r1.offer);
+        assert_eq!(hdr2.offer, r2.offer);
+
         let got1 = store.get("a::one").unwrap();
         let got2 = store.get("b::two").unwrap();
         assert!(store.get("missing").is_none());
         assert_eq!(got1.text, r1.text);
-        assert_eq!(got1.settled.as_ref().unwrap().segment_key, [9; 32]);
+        assert_eq!(got1.settled.as_ref().unwrap().decode().unwrap().segment_key, [9; 32]);
         assert!(got2.settled.is_none());
         assert_eq!(got2.declared.count, 2);
         // Tail is lazily loaded via pread only when `own()` is requested.
         assert_eq!(got1.own().unwrap().dependencies, vec!["base"]);
         assert_eq!(got2.own().unwrap().dependencies, vec!["core"]);
 
-        // Re-flushing a Disk-backed receipt preserves its tail cleanly.
+        // Re-flushing a Disk-backed receipt preserves its tail and raw SettledPin cleanly.
         ReceiptStore::flush(&dir, &[("a::one", &got1)]).unwrap();
         let reopened = ReceiptStore::open(&dir);
-        assert_eq!(reopened.get("a::one").unwrap().own().unwrap().rows[0].0, "f_1");
+        let reopened_one = reopened.get("a::one").unwrap();
+        assert_eq!(reopened_one.own().unwrap().rows[0].0, "f_1");
+        assert_eq!(reopened_one.settled.as_ref().unwrap().decode().unwrap().segment_key, [9; 32]);
+
+        // Corrupting `LazySettledPin::Raw` bytes degrades gracefully to `decode() == None`
+        // (and drops bit 2 cleanly if re-encoded) without failing receipt lookups.
+        let bad_raw = LazySettledPin::Raw {
+            buf: Arc::from(vec![0xffu8; MIN_SETTLED_PIN_BYTES]),
+            start: 0,
+            end: MIN_SETTLED_PIN_BYTES,
+        };
+        assert!(bad_raw.decode().is_none());
 
         // Corrupting `receipts.tail` leaves hot headers readable, while lazy `own()` returns `None`.
         let tail_path = dir.join(TAIL_FILE);

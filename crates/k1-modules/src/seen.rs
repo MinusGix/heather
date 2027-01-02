@@ -33,7 +33,8 @@ pub(super) struct Record<'d> {
 impl<'d> Record<'d> {
     pub fn read(data: &mut &'d [u8]) -> Result<Self> {
         let count = storage::number(data)? as usize;
-        let loaded = storage::take(data, count * 8)?.chunks(8).map(|code| u64::from_le_bytes(code.try_into().unwrap())).collect();
+        let bytes = count.checked_mul(8).ok_or_else(|| invalid("loaded overflow"))?;
+        let loaded = storage::take(data, bytes)?.chunks(8).map(|code| u64::from_le_bytes(code.try_into().unwrap())).collect();
         let interfaces = storage::hash(data)?;
         let asked = (0..storage::number(data)?).map(|_| {
             let name = storage::text(data)?;
@@ -47,7 +48,8 @@ impl<'d> Record<'d> {
     /// and `receipt::stamp` already pin the header).
     pub fn read_loaded_only(data: &mut &'d [u8]) -> Result<Vec<u64>> {
         let count = storage::number(data)? as usize;
-        let loaded = storage::take(data, count * 8)?
+        let bytes = count.checked_mul(8).ok_or_else(|| invalid("loaded overflow"))?;
+        let loaded = storage::take(data, bytes)?
             .chunks(8)
             .map(|code| u64::from_le_bytes(code.try_into().unwrap()))
             .collect();

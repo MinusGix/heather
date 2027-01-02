@@ -184,6 +184,15 @@ fn delete(dir: &Path, used: SystemTime) -> Result<()> {
     if fs::symlink_metadata(&library_lock).is_ok_and(|m| m.is_file()) {
         let _ = fs::remove_file(&library_lock);
     }
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            if entry.file_type().is_ok_and(|t| t.is_file())
+                && entry.file_name().to_str().is_some_and(|n| n == "files-stat-v1.bin" || (n.starts_with("files-stat-v1.bin.") && n.ends_with(".tmp")))
+            {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
     // Last, since who waits for the lock looks whether it is still there.
     fs::remove_file(&path)?;
     let _ = fs::remove_dir(dir);

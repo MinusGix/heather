@@ -178,22 +178,40 @@ impl Imports for Catalog {
     fn access(&self, slot: u32) -> Access { self.access[slot as usize] }
 }
 
+pub(super) struct PreparedIndex {
+    rows: Arc<[Row]>,
+    helpers: Arc<[usize]>,
+    behind: Arc<HashMap<String, Arc<[String]>>>,
+    catalog: Arc<Catalog>,
+    instances: Arc<MentionTable>,
+    part_slots: Arc<[OnceLock<Vec<u32>>]>,
+}
+
+impl std::fmt::Debug for PreparedIndex {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PreparedIndex")
+            .field("rows", &self.rows.len())
+            .field("helpers", &self.helpers.len())
+            .finish()
+    }
+}
+
 pub(super) struct Index<'a> {
     deps: &'a [Import<'a>],
     slots: &'a [Symbol],
-    helpers: Vec<usize>,
+    helpers: Arc<[usize]>,
     behind: Arc<HashMap<String, Arc<[String]>>>,
     view: &'a Arc<RegistryView>,
     // Importers may use different tactics with one name. Keep every candidate
     // so the elaborator can report the ambiguity where the name is used.
     tactics: HashMap<&'a str, Vec<&'a RegistryRow>>,
     rules: HashMap<&'a str, Vec<&'a RegistryRow>>,
-    rows: Vec<Row>,
+    rows: Arc<[Row]>,
     catalog: Arc<Catalog>,
     /// Instances, with their class and the types that they are for.
-    instances: MentionTable,
+    instances: Arc<MentionTable>,
     /// Cached mapping from each dependency segment's local slot IDs to global slot IDs.
-    part_slots: Vec<OnceLock<Vec<u32>>>,
+    part_slots: Arc<[OnceLock<Vec<u32>>]>,
 }
 
 /// What has to be there before the first declaration of a text, besides the
@@ -364,7 +382,40 @@ pub(super) struct Found<T> {
     pub(super) restarts: usize,
 }
 
+type RowMap<'a> = HashMap<&'a str, Vec<&'a RegistryRow>>;
+
 impl<'a> Index<'a> {
+    fn collect_tactics_and_rules(
+        slots: &'a [Symbol],
+        view: &'a RegistryView,
+    ) -> Result<(RowMap<'a>, RowMap<'a>)> {
+        let mut tactics = HashMap::<_, Vec<_>>::default();
+        let mut rules = HashMap::<_, Vec<_>>::default();
+        for row in view.table("tactic").iter().chain(view.table("GrindRule"))
+            .chain(view.table("grind").iter().filter(|r| r.grind_rule().is_some())).chain(view.table("native")).chain(view.table("rule")).chain(view.table("spec")).chain(view.table("resource_primitive")).chain(view.table("extern_c")).chain(view.table("omega"))
+            .chain(LAWS.iter().flat_map(|t| view.table(t))) {
+            let target = if let Some((_, name)) = row.tactic() {
+                tactics.entry(name.rsplit("::").next().unwrap()).or_default().push(row);
+                name
+            } else if let Some(rule) = row.grind_rule() {
+                rules.entry(rule.trigger).or_default().push(row);
+                rule.lemma
+            } else if let Some((name, _)) = row.law() {
+                name
+            } else if let Some((name, _)) = row.extern_c() {
+                name
+            } else if matches!(&*row.table, "native" | "rule" | "spec" | "resource_primitive") {
+                row.head.as_str()
+            } else if let Some((_, name)) = row.fact() {
+                name
+            } else { return Err(invalid("invalid registration")) };
+            if slots.get(row.decl_id as usize).is_none_or(|s| s.name != target) {
+                return Err(invalid("invalid registered target"))
+            }
+        }
+        Ok((tactics, rules))
+    }
+
     pub(super) fn new(deps: &'a [Import<'a>], slots: &'a [Symbol], slot_ids: Arc<Slots>,
         scope: Option<&'a Symbols>, view: &'a Arc<RegistryView>) -> Result<Self>
     {
@@ -414,31 +465,8 @@ impl<'a> Index<'a> {
         }
         // Validate the entire namespace, including unused registrations,
         // before loading a part of it.
-        let mut tactics = HashMap::<_, Vec<_>>::default();
-        let mut rules = HashMap::<_, Vec<_>>::default();
-        for row in view.table("tactic").iter().chain(view.table("GrindRule"))
-            .chain(view.table("grind").iter().filter(|r| r.grind_rule().is_some())).chain(view.table("native")).chain(view.table("rule")).chain(view.table("spec")).chain(view.table("resource_primitive")).chain(view.table("extern_c")).chain(view.table("omega"))
-            .chain(LAWS.iter().flat_map(|t| view.table(t))) {
-            let target = if let Some((_, name)) = row.tactic() {
-                tactics.entry(name.rsplit("::").next().unwrap()).or_default().push(row);
-                name
-            } else if let Some(rule) = row.grind_rule() {
-                rules.entry(rule.trigger).or_default().push(row);
-                rule.lemma
-            } else if let Some((name, _)) = row.law() {
-                name
-            } else if let Some((name, _)) = row.extern_c() {
-                name
-            } else if matches!(&*row.table, "native" | "rule" | "spec" | "resource_primitive") {
-                row.head.as_str()
-            } else if let Some((_, name)) = row.fact() {
-                name
-            } else { return Err(invalid("invalid registration")) };
-            if slots.get(row.decl_id as usize).is_none_or(|s| s.name != target) {
-                return Err(invalid("invalid registered target"))
-            }
-        }
-        let helpers = slots.iter().enumerate().filter_map(|(i, s)| s.is_helper().then_some(i)).collect();
+        let (tactics, rules) = Self::collect_tactics_and_rules(slots, view)?;
+        let helpers: Arc<[usize]> = slots.iter().enumerate().filter_map(|(i, s)| s.is_helper().then_some(i)).collect::<Vec<_>>().into();
         let catalog = Arc::new(Catalog::new(slots, slot_ids, scope, &private_slots(deps), Arc::clone(view)));
         let mut instances = MentionTable::new();
         {
@@ -462,8 +490,54 @@ impl<'a> Index<'a> {
                 }
             }
         }
-        let part_slots = (0..deps.len()).map(|_| OnceLock::new()).collect();
+        let rows: Arc<[Row]> = rows.into();
+        let instances = Arc::new(instances);
+        let part_slots: Arc<[OnceLock<Vec<u32>>]> = (0..deps.len()).map(|_| OnceLock::new()).collect::<Vec<_>>().into();
         Ok(Self { deps, slots, rows, instances, catalog, helpers, behind: behind(deps), tactics, rules, view, part_slots })
+    }
+
+    pub(super) fn prepare(
+        deps: &'a [Import<'a>],
+        slots: &'a [Symbol],
+        slot_ids: Arc<Slots>,
+        scope: Option<&'a Symbols>,
+        view: &'a Arc<RegistryView>,
+    ) -> Result<(Arc<PreparedIndex>, Self)> {
+        let index = Self::new(deps, slots, slot_ids, scope, view)?;
+        let prepared = Arc::new(PreparedIndex {
+            rows: Arc::clone(&index.rows),
+            helpers: Arc::clone(&index.helpers),
+            behind: Arc::clone(&index.behind),
+            catalog: Arc::clone(&index.catalog),
+            instances: Arc::clone(&index.instances),
+            part_slots: Arc::clone(&index.part_slots),
+        });
+        Ok((prepared, index))
+    }
+
+    pub(super) fn from_prepared(
+        prepared: &PreparedIndex,
+        deps: &'a [Import<'a>],
+        slots: &'a [Symbol],
+        view: &'a Arc<RegistryView>,
+    ) -> Result<Self> {
+        if prepared.rows.len() != slots.len() || prepared.part_slots.len() != deps.len() {
+            return Err(invalid("stale prepared index"));
+        }
+        let (tactics, rules) = Self::collect_tactics_and_rules(slots, view)?;
+        Ok(Self {
+            deps,
+            slots,
+            helpers: Arc::clone(&prepared.helpers),
+            behind: Arc::clone(&prepared.behind),
+            view,
+            tactics,
+            rules,
+            rows: Arc::clone(&prepared.rows),
+            catalog: Arc::clone(&prepared.catalog),
+            instances: Arc::clone(&prepared.instances),
+            part_slots: Arc::clone(&prepared.part_slots),
+        })
     }
 
     fn part_slots(&self, part: usize) -> &[u32] {
@@ -862,7 +936,7 @@ impl<'i, 'a> Loaded<'i, 'a> {
                 continue
             };
             let r = index.rows[i];
-            if index.slots[i].is_helper() { pending.extend(&index.helpers); continue }
+            if index.slots[i].is_helper() { pending.extend(index.helpers.iter().copied()); continue }
             if i == r.first { pending.extend(r.first + 1..r.first + r.width); } else { pending.push(r.first); }
             let seg = index.deps[r.part].segment;
             // A block mentions everything that its generated rows do.
@@ -1005,17 +1079,70 @@ fn declared<'u>(unit: &'u Unit<'_>) -> impl Iterator<Item = Text> + use<'u> {
     texts.into_iter().zip(&unit.widths).map(move |(text, &width)| (names.by_ref().take(width).cloned().collect(), text))
 }
 
+#[allow(clippy::too_many_arguments)]
+fn with_client_on<'c, T>(
+    name: &str,
+    seg: &'c Segment,
+    original: &'c Unit<'c>,
+    warn_unary: bool,
+    project: &'c impl Sources,
+    modules: &'c impl Finished,
+    answers: Option<&'c Path>,
+    run: impl FnOnce(&Client<'_>) -> Result<T>,
+) -> Result<T> {
+    if original.filters.iter().any(|f| f.export) {
+        return Err(invalid("expected non-exporting client"));
+    }
+    let (slots, deps, view) = if seg.has_visible() {
+        let slots = seg.imported();
+        let deps = import_deps_matching(seg.dependencies(), project, modules, slots)?;
+        let view = if seg.registry_view.is_ready() {
+            seg.registry_view.try_arc()?
+        } else {
+            let ids = seg.slot_ids_or_init(slots);
+            seg.registry_view.try_arc_with(&ids)?
+        };
+        (slots, deps, view)
+    } else {
+        let order = seg.dependencies();
+        let (planned_slots, deps) = import_plan(order, project, modules)?;
+        let trans = seg.settled_node.transitive_nodes();
+        let nodes_match = trans.len() == order.len()
+            && trans.iter().zip(order).all(|(node, m)| Arc::ptr_eq(node, &modules[m.as_str()].settled_node));
+        if !nodes_match && planned_slots != seg.imported() {
+            return Err(invalid("stale import plan"));
+        }
+        let slots = seg.init_visible_from_imported(planned_slots);
+        let ids = seg.slot_ids_or_init(slots);
+        let view = seg.registry_view.try_arc_with(&ids)?;
+        (slots, deps, view)
+    };
+    let index = if let Some(prepared) = seg.prepared_index.get() {
+        Index::from_prepared(prepared, &deps, slots, view)?
+    } else {
+        let slot_ids = seg.slot_ids_or_init(slots);
+        let (prepared, index) = Index::prepare(&deps, slots, slot_ids, seg.scope.as_ref(), view)?;
+        let _ = seg.prepared_index.set(prepared);
+        index
+    };
+    run(&Client {
+        name: name.to_owned(),
+        warn_unary,
+        index,
+        original,
+        kept: Default::default(),
+        answers,
+    })
+}
+
 impl Opened<'_> {
     /// Prepare lookup tables once for a sequence of edits. All source and
     /// segment references come from the same build, even after file replacement.
     pub fn with_client<T>(&self, name: &str, run: impl FnOnce(&Client<'_>) -> Result<T>) -> Result<T> {
         let seg = self.modules.get(name).ok_or_else(|| invalid("missing client"))?;
         let original = &self.project[name];
-        if original.filters.iter().any(|f| f.export) { return Err(invalid("expected non-exporting client")) }
-        let (slots, deps) = import_plan(seg.dependencies(), &self.project, &self.modules)?;
-        if slots != seg.imported() { return Err(invalid("stale import plan")) }
-        let index = Index::new(&deps, &slots, Arc::new(Slots::of(&slots)), seg.scope.as_ref(), seg.registry_view.arc())?;
-        run(&Client { name: name.to_owned(), warn_unary: self.project.entry(name), index, original, kept: Default::default(), answers: self.build._folders.as_ref().map(folder::Folders::answers) })
+        let answers = self.build._folders.as_ref().map(folder::Folders::answers);
+        with_client_on(name, seg, original, self.project.entry(name), &self.project, &self.modules, answers, run)
     }
 }
 
@@ -1024,13 +1151,10 @@ impl Extended<'_, '_, '_> {
     pub fn with_client<T>(&self, name: &str, run: impl FnOnce(&Client<'_>) -> Result<T>) -> Result<T> {
         let seg = self.build.modules.get(name).ok_or_else(|| invalid("missing client"))?;
         let original = &self.project[name];
-        if original.filters.iter().any(|f| f.export) { return Err(invalid("expected non-exporting client")) }
         let projects = LayeredProject { base: Some(&self.base.project), extra: &self.project };
         let modules = LayeredModules { base: Some(&self.base.build.modules), extra: &self.build.modules };
-        let (slots, deps) = import_plan(seg.dependencies(), &projects, &modules)?;
-        if slots != seg.imported() { return Err(invalid("stale import plan")) }
-        let index = Index::new(&deps, &slots, Arc::new(Slots::of(&slots)), seg.scope.as_ref(), seg.registry_view.arc())?;
-        run(&Client { name: name.to_owned(), warn_unary: projects.entry(name), index, original, kept: Default::default(), answers: self.build._folders.as_ref().map(folder::Folders::answers) })
+        let answers = self.build._folders.as_ref().map(folder::Folders::answers);
+        with_client_on(name, seg, original, projects.entry(name), &projects, &modules, answers, run)
     }
 }
 
@@ -1109,7 +1233,9 @@ impl Statements<'_> {
             }
             Ok(found)
         };
-        Ok(Index::new(&deps, &slots, Arc::new(Slots::of(&slots)), seg.scope.as_ref(), seg.registry_view.arc())?.within(name, unit, false, None, run)?.value)
+        let slot_ids = Arc::new(Slots::of(&slots));
+        let view = seg.registry_view.try_arc_with(&slot_ids)?;
+        Ok(Index::new(&deps, &slots, slot_ids, seg.scope.as_ref(), view)?.within(name, unit, false, None, run)?.value)
     }
 }
 
@@ -1144,6 +1270,250 @@ impl ResourceSummary {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ResTok {
+    Linear,
+    StructOrInd,
+    Amp,
+    Mut,
+    Steady,
+    Colon,
+    Unpin,
+    Forward,
+    Merge,
+    Arrow,
+    Split,
+    Pin,
+    LParen,
+    Other,
+}
+
+fn skip_char_lit(chars: &mut std::str::Chars<'_>) -> bool {
+    let mut rest = chars.clone();
+    match rest.next() {
+        Some('\\') => match rest.next() {
+            Some('n' | 'r' | 't' | '0' | '\\' | '\'' | '"') => {}
+            Some('x') if (0..2).all(|_| rest.next().is_some_and(|c| c.is_ascii_hexdigit())) => {}
+            Some('u') if rest.as_str().starts_with('{') && rest.next().is_some() => {
+                let mut code = 0u32;
+                for k in 0..=6 {
+                    match rest.next() {
+                        Some('}') if k > 0 => break,
+                        Some(c) if k < 6 && c.is_ascii_hexdigit() => {
+                            code = code * 16 + c.to_digit(16).unwrap();
+                        }
+                        _ => return false,
+                    }
+                }
+                if char::from_u32(code).is_none() {
+                    return false;
+                }
+            }
+            _ => return false,
+        },
+        None | Some('\n' | '\r' | '\'' | '\0') => return false,
+        Some(_) => {}
+    }
+    if rest.as_str().starts_with('\'') && rest.next().is_some() {
+        *chars = rest;
+        true
+    } else {
+        false
+    }
+}
+
+fn ident_tail_len(rest: &str) -> usize {
+    let bytes = rest.as_bytes();
+    let mut i = 0usize;
+    while let Some(&b) = bytes.get(i) {
+        if b.is_ascii_alphanumeric() || matches!(b, b'_' | b'\'') {
+            i += 1;
+        } else if b.is_ascii() {
+            break;
+        } else {
+            let ch = rest[i..].chars().next().unwrap();
+            if !s::in_name(ch) {
+                break;
+            }
+            i += ch.len_utf8();
+        }
+    }
+    i
+}
+
+fn skip_plain_string(chars: &mut std::str::Chars<'_>) {
+    let mut escaped = false;
+    while !chars.as_str().starts_with(['\n', '\r']) {
+        let Some(c) = chars.next() else { break };
+        if c == '"' && !escaped {
+            break;
+        }
+        escaped = !escaped && c == '\\';
+    }
+}
+
+/// Returns `true` when stopped at an unescaped interpolation `{`.
+fn skip_format_piece(chars: &mut std::str::Chars<'_>) -> bool {
+    let mut escaped = false;
+    while !chars.as_str().starts_with(['\n', '\r']) {
+        let Some(c) = chars.next() else { return false };
+        if c == '"' && !escaped {
+            return false;
+        }
+        if c == '{' {
+            if chars.as_str().starts_with('{') {
+                chars.next();
+                escaped = false;
+                continue;
+            }
+            return true;
+        }
+        escaped = !escaped && c == '\\';
+    }
+    false
+}
+
+/// Zero-allocation syntax-aware pre-scan matching `crates/syntax-v2` lexing and Option B grammar.
+/// Returns `(may_have_linear_nominal, may_have_option_b_resource_sig)`.
+fn scan_source_resources(source: &str, check_linear: bool, check_res: bool) -> (bool, bool) {
+    if !check_linear && !check_res {
+        return (false, false);
+    }
+    let mut found_linear = false;
+    let mut found_res = false;
+    let mut prev2 = ResTok::Other;
+    let mut prev1 = ResTok::Other;
+    let mut values: Vec<u32> = Vec::new();
+    let mut chars = source.chars();
+
+    while let Some(c) = chars.next() {
+        let rest_after_c = chars.as_str();
+        let start = source.len() - rest_after_c.len() - c.len_utf8();
+        if let Some(open) = values.last_mut() {
+            match c {
+                '{' => *open += 1,
+                '}' if *open > 0 => *open -= 1,
+                '}' => {
+                    if !skip_format_piece(&mut chars) {
+                        values.pop();
+                    }
+                    prev2 = prev1;
+                    prev1 = ResTok::Other;
+                    continue;
+                }
+                '\n' | '\r' => values.clear(),
+                _ => {}
+            }
+        }
+        let tok = match c {
+            ' ' | '\n' | '\t' | '\r' => continue,
+            c if !c.is_ascii() && c.is_whitespace() => continue,
+            '/' if chars.as_str().starts_with('/') => {
+                while !chars.as_str().starts_with(['\n', '\r']) && chars.next().is_some() {}
+                continue;
+            }
+            'b' if chars.as_str().starts_with('\'') && {
+                let mut lit = chars.clone();
+                lit.next();
+                let valid = skip_char_lit(&mut lit)
+                    && ident_tail_len(chars.as_str()) <= chars.as_str().len() - lit.as_str().len();
+                if valid {
+                    chars = lit;
+                }
+                valid
+            } => ResTok::Other,
+            'b' if chars.as_str().starts_with('"') => {
+                chars.next();
+                skip_plain_string(&mut chars);
+                ResTok::Other
+            }
+            'f' if chars.as_str().starts_with('"') => {
+                chars.next();
+                if skip_format_piece(&mut chars) {
+                    values.push(0);
+                }
+                ResTok::Other
+            }
+            '\'' if skip_char_lit(&mut chars) => ResTok::Other,
+            '"' => {
+                skip_plain_string(&mut chars);
+                ResTok::Other
+            }
+            c if c == '_' || (c != 'ᵀ' && (c.is_ascii_alphabetic() || (!c.is_ascii() && s::in_name(c)))) => {
+                let tail = ident_tail_len(chars.as_str());
+                let end = start + c.len_utf8() + tail;
+                chars = source[end..].chars();
+                match &source[start..end] {
+                    "linear" => ResTok::Linear,
+                    "struct" | "inductive" => ResTok::StructOrInd,
+                    "mut" => ResTok::Mut,
+                    "steady" => ResTok::Steady,
+                    "unpin" => ResTok::Unpin,
+                    "forward" => ResTok::Forward,
+                    "merge" => ResTok::Merge,
+                    "split" => ResTok::Split,
+                    "pin" => ResTok::Pin,
+                    _ => ResTok::Other,
+                }
+            }
+            '0'..='9' => {
+                let tail = chars
+                    .as_str()
+                    .as_bytes()
+                    .iter()
+                    .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
+                    .count();
+                chars = source[start + 1 + tail..].chars();
+                ResTok::Other
+            }
+            ':' => {
+                if chars.as_str().starts_with([':', '=']) {
+                    chars.next();
+                    ResTok::Other
+                } else {
+                    ResTok::Colon
+                }
+            }
+            '-' if chars.as_str().starts_with('>') => {
+                chars.next();
+                ResTok::Arrow
+            }
+            '→' => ResTok::Arrow,
+            '&' => {
+                if chars.as_str().starts_with('&') {
+                    chars.next();
+                    ResTok::Other
+                } else {
+                    ResTok::Amp
+                }
+            }
+            '(' => ResTok::LParen,
+            _ => ResTok::Other,
+        };
+
+        if check_linear && !found_linear && prev1 == ResTok::Linear && tok == ResTok::StructOrInd {
+            found_linear = true;
+        }
+        if check_res && !found_res {
+            let hit = (prev2 == ResTok::Amp && prev1 == ResTok::Mut && tok == ResTok::Steady)
+                || (prev1 == ResTok::Colon && matches!(tok, ResTok::Unpin | ResTok::Forward))
+                || (prev2 == ResTok::Colon && prev1 == ResTok::Merge && tok == ResTok::LParen)
+                || (prev2 == ResTok::Arrow
+                    && matches!(prev1, ResTok::Split | ResTok::Pin | ResTok::Forward)
+                    && tok == ResTok::LParen);
+            if hit {
+                found_res = true;
+            }
+        }
+        if (!check_linear || found_linear) && (!check_res || found_res) {
+            return (found_linear, found_res);
+        }
+        prev2 = prev1;
+        prev1 = tok;
+    }
+    (found_linear, found_res)
+}
+
 impl Client<'_> {
     /// Collect all `linear` nominal types, `register resource_primitive` entries, and elaborated
     /// function `Form` metadata (`params`, `generic`, `lends`, `resources`) across all dependencies.
@@ -1161,44 +1531,57 @@ impl Client<'_> {
                 out.primitives.insert(format!("{}::{}", sym.module, sym.name));
             }
         }
-        let has_res_kw = |src: &str| {
-            ["steady", "split", "merge", "pin", "unpin", "forward"]
-                .iter()
-                .any(|kw| src.contains(kw))
-        };
-        // Fast precheck: can any dependency declare a `linear` nominal block or Option B `ResourceSig`?
-        let mut any_candidate = !out.primitives.is_empty();
-        if !any_candidate {
-            for dep in self.index.deps {
-                let seg = dep.segment;
-                if (!seg.blocks.is_empty() && seg.source.contains("linear")) || has_res_kw(&seg.source) {
-                    any_candidate = true;
-                    break;
+        let deps = self.index.deps;
+        let mut seg_flags: HashMap<*const Segment, (bool, bool)> = HashMap::default();
+        type PartResourceInfo<'a> = (bool, bool, Option<&'a HashMap<usize, Shape>>);
+        let mut part_info: Vec<PartResourceInfo<'_>> = Vec::with_capacity(deps.len());
+        let mut any_part_active = false;
+        for dep in deps {
+            let seg = dep.segment;
+            let key = std::ptr::from_ref(seg);
+            let (may_have_linear, want_fns) = *seg_flags.entry(key).or_insert_with(|| {
+                let src = seg.source.as_str();
+                let pre_linear = !seg.blocks.is_empty() && src.contains("linear");
+                let in_fn_modules = fn_modules.is_none_or(|m| m.contains(seg.name.as_str()));
+                let pre_res = !in_fn_modules
+                    && ["steady", "split", "merge", "pin", "forward"]
+                        .iter()
+                        .any(|kw| src.contains(kw));
+                let (has_linear, has_res) = scan_source_resources(src, pre_linear, pre_res);
+                (has_linear, in_fn_modules || has_res)
+            });
+            if !may_have_linear && !want_fns {
+                part_info.push((false, false, None));
+                continue;
+            }
+            match dep.forms() {
+                Ok(forms) => {
+                    any_part_active = true;
+                    part_info.push((may_have_linear, want_fns, Some(forms)));
+                }
+                Err(_) => {
+                    part_info.push((false, false, None));
                 }
             }
         }
-        if !any_candidate {
+        if !any_part_active {
             return out;
         }
         let mut i = 0usize;
         while i < self.index.rows.len() {
             let r = self.index.rows[i];
             let next_i = (r.first + r.width).max(i + 1);
-            let dep = &self.index.deps[r.part];
-            let seg = dep.segment;
-            let mod_str = self.index.slots[r.first].module_str();
-            let may_have_linear = !seg.blocks.is_empty() && seg.source.contains("linear");
-            let want_fns = fn_modules.is_none_or(|m| m.contains(mod_str)) || has_res_kw(&seg.source);
-            if !may_have_linear && !want_fns {
-                i = next_i;
-                continue;
-            }
-            let Ok(forms) = dep.forms() else {
+            let (may_have_linear, want_fns, Some(forms)) = part_info[r.part] else {
                 i = next_i;
                 continue;
             };
+            if self.index.slots[r.first].is_helper() {
+                i = next_i;
+                continue;
+            }
+            let mod_str = self.index.slots[r.first].module_str();
             match forms.get(&r.root) {
-                Some(Shape::Block(bf)) => {
+                Some(Shape::Block(bf)) if may_have_linear => {
                     for mname in bf.linear_members() {
                         out.linear_types.insert(format!("{mod_str}::{mname}"));
                     }
@@ -1951,11 +2334,21 @@ mod tests {
         ];
         let base = open_files(&dir, &base_files).unwrap();
         let ext1 = base.extend(&dir, &extra1).unwrap();
+        assert!(ext1.build.modules["q"].prepared_index.get().is_some());
         ext1.with_client("q", |client| {
             let elab = client.elaborate("import b; import u1; theorem ok: eight + four == 12 { Refl() }")?;
             assert!(elab.find("ok").is_some());
             Ok(())
         }).unwrap();
+        // Warm settled reopen keeps `visible_cell` unmaterialized until `with_client` needs it,
+        // and caches `prepared_index` across repeated `with_client` calls.
+        let warm_base = open_files(&dir, &base_files).unwrap();
+        assert!(!warm_base.build.modules["b"].has_visible());
+        warm_base.with_client("b", |client| {
+            assert_eq!(client.check("import a; theorem t: two == 2 { Refl() }")?, 1);
+            Ok(())
+        }).unwrap();
+        assert!(warm_base.build.modules["b"].prepared_index.get().is_some());
         // Extending again with different virtual modules reuses `base` without re-opening `a`/`b`.
         let ext2 = base.extend(&dir, &extra2).unwrap();
         ext2.with_client("q", |client| {
@@ -1970,4 +2363,40 @@ mod tests {
         assert_eq!(found.failed_files(), ["u_bad"]);
         fs::remove_dir_all(dir).unwrap();
     }
+
+    #[test]
+    fn scan_source_resources_matches_option_b_and_ignores_false_positives() {
+        for pos_linear in [
+            "linear struct Handle { fd: Nat }",
+            "priv linear inductive Slot { Full, Empty }",
+            "mutual {\n  // line comment\n  linear inductive Left { l }\n}",
+        ] {
+            assert_eq!(scan_source_resources(pos_linear, true, true), (true, false), "{pos_linear}");
+        }
+        for neg_linear in [
+            "// linear struct Handle { fd: Nat }\nstruct Plain { x: Nat }",
+            "fn f() -> Str { \"linear struct Handle\" }",
+            "fn linear(x: Nat) -> Nat { x }",
+        ] {
+            assert_eq!(scan_source_resources(neg_linear, true, true), (false, false), "{neg_linear}");
+        }
+        for pos_res in [
+            "fn touch(x: &mut steady Buf) -> Unit { () }",
+            "fn release(g: unpin Guard) -> Unit { () }",
+            "fn passthrough(h: forward Handle) -> forward(h) Handle { h }",
+            "fn join(p: &mut Pool, c: merge(p) Child) -> Unit { () }",
+            "fn carve(p: &mut Pool) -> split(p) Child { todo }",
+            "fn lock(p: &mut Pool) → pin(p) Guard { todo }",
+        ] {
+            assert_eq!(scan_source_resources(pos_res, true, true), (false, true), "{pos_res}");
+        }
+        for neg_res in [
+            "fn spine(mapping: Nat, opinion: Nat) -> Nat { spine(mapping, opinion) }",
+            "import std::list::split;\nfn merge(pin: Nat, forward: Nat, steady: Nat, unpin: Nat) -> Nat { split(pin) }",
+            "// fn lock(p: &mut steady Pool) -> pin(p) Guard\nfn quote(c: Char) -> Str { if c == '\"' { f\"-> split(p) {opinion}\" } else { \"x: merge(p) T\" } }",
+        ] {
+            assert_eq!(scan_source_resources(neg_res, true, true), (false, false), "{neg_res}");
+        }
+    }
 }
+

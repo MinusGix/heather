@@ -10,19 +10,57 @@ use heather_k1::hash::{HashMap, HashSet};
 use std::{collections::{BTreeMap, BTreeSet}, io::Result, ops::Index, panic,
     sync::{Arc, OnceLock, atomic::{AtomicUsize, Ordering}, mpsc}, thread, time::{Duration, Instant}};
 
-/// How many threads to use at once, respecting cgroup v2 CPU quotas when present.
+fn parse_cpu_max(raw: &str) -> Option<usize> {
+    let mut parts = raw.split_whitespace();
+    let (quota, period) = (parts.next()?, parts.next()?);
+    let (q, p) = (quota.parse::<usize>().ok()?, period.parse::<usize>().ok()?);
+    (p > 0).then(|| q.div_ceil(p).max(1))
+}
+
+fn cgroup_v2_cpu_quota(proc_cgroup: Option<&str>, cgroup_root: &std::path::Path) -> Option<usize> {
+    let mut limit: Option<usize> = None;
+    let mut observe = |dir: &std::path::Path| {
+        if let Ok(raw) = std::fs::read_to_string(dir.join("cpu.max"))
+            && let Some(cpus) = parse_cpu_max(&raw)
+        {
+            limit = Some(limit.map_or(cpus, |prev| prev.min(cpus)));
+        }
+    };
+    if let Some(text) = proc_cgroup
+        && let Some(subpath) = text.lines().find_map(|l| l.strip_prefix("0::"))
+    {
+        let mut cur = cgroup_root.to_path_buf();
+        let mut valid = true;
+        for seg in subpath.trim().trim_start_matches('/').split('/') {
+            if seg.is_empty() || seg == "." { continue; }
+            if seg == ".." {
+                valid = false;
+                break;
+            }
+            cur.push(seg);
+        }
+        if valid {
+            loop {
+                observe(&cur);
+                if cur == cgroup_root || !cur.pop() {
+                    break;
+                }
+            }
+            return limit;
+        }
+    }
+    observe(cgroup_root);
+    limit
+}
+
+/// How many threads to use at once, respecting nested cgroup v2 CPU quotas when present.
 pub(super) fn width() -> usize {
     static WIDTH: OnceLock<usize> = OnceLock::new();
     *WIDTH.get_or_init(|| {
         let mut cpus = thread::available_parallelism().map_or(2, usize::from);
-        if let Ok(raw) = std::fs::read_to_string("/sys/fs/cgroup/cpu.max") {
-            let mut parts = raw.split_whitespace();
-            if let (Some(quota), Some(period)) = (parts.next(), parts.next())
-                && let (Ok(q), Ok(p)) = (quota.parse::<usize>(), period.parse::<usize>())
-                && p > 0
-            {
-                cpus = cpus.min(q.div_ceil(p).max(1));
-            }
+        let proc_cgroup = std::fs::read_to_string("/proc/self/cgroup").ok();
+        if let Some(quota_cpus) = cgroup_v2_cpu_quota(proc_cgroup.as_deref(), std::path::Path::new("/sys/fs/cgroup")) {
+            cpus = cpus.min(quota_cpus);
         }
         cpus.clamp(2, 16)
     })
@@ -531,6 +569,32 @@ impl<'p> Graph<'p> {
     }
 }
 
+type DoneOutcome = std::result::Result<Checked, (std::io::Error, Option<editor::Mistakes>)>;
+type DoneMsg = (usize, bool, usize, Duration, DoneOutcome);
+
+struct TaskPanicGuard<'a> {
+    tx: &'a mpsc::Sender<DoneMsg>,
+    worker_id: usize,
+    task_idx: usize,
+    name: &'a str,
+    start: Instant,
+    armed: bool,
+}
+
+impl Drop for TaskPanicGuard<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = self.tx.send((
+                self.worker_id,
+                false,
+                self.task_idx,
+                self.start.elapsed(),
+                Err((invalid((self.name, "worker panic")), None)),
+            ));
+        }
+    }
+}
+
 /// Check every module of `build.batches`, which lists imports first, except
 /// those with a receipt that nothing changed needs, unless `all` are wanted.
 /// With `every`, go on after a module that failed, and find all errors in it.
@@ -550,7 +614,7 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>,
     let mut failed: BTreeMap<usize, (std::io::Error, Option<editor::Mistakes>)> = BTreeMap::new();
     let (checked, times) = (&mut build.checked, &mut build.times);
     let mut written: Vec<usize> = Vec::new();
-    let run_one = |i: usize, name: &'p str, imports: Option<Vec<(&'p str, Offer)>>, text: Hash, case_b_skipped: bool, settled_pin: Option<Box<receipt::SettledPin>>| {
+    let run_one = |i: usize, name: &'p str, imports: Option<Vec<(&'p str, Offer)>>, text: Hash, case_b_skipped: bool, settled_pin: Option<receipt::LazySettledPin>| {
         let busy = crew.at_work();
         let start = Instant::now();
         let job = trace::job("module", || name.to_owned());
@@ -560,13 +624,13 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>,
             if imports.is_none()
                 && !case_b_skipped
                 && !trace::rechecks(name)
-                && let Some(pin) = settled_pin.as_deref()
+                && let Some(pin) = settled_pin.as_ref().and_then(receipt::LazySettledPin::decode)
                 && let Ok(segment) = storage::open_settled(
                     folder.pack(),
                     name,
                     file.source,
                     &file.imports,
-                    pin,
+                    &pin,
                     &layered,
                 )
             {
@@ -607,9 +671,8 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>,
     if !graph.ready.is_empty() {
         let caller_is_deep = heather_k1::nesting::limit() > 160;
         thread::scope(|scope| {
-            type WorkItem<'a> = (usize, &'a str, Option<Vec<(&'a str, Offer)>>, Hash, bool, Option<Box<receipt::SettledPin>>);
-            type DoneOutcome = std::result::Result<Checked, (std::io::Error, Option<editor::Mistakes>)>;
-            let (done_tx, done_rx) = mpsc::channel::<(usize, usize, Duration, DoneOutcome)>();
+            type WorkItem<'a> = (usize, &'a str, Option<Vec<(&'a str, Offer)>>, Hash, bool, Option<receipt::LazySettledPin>);
+            let (done_tx, done_rx) = mpsc::channel::<DoneMsg>();
             let mut worker_txs: Vec<mpsc::Sender<WorkItem<'p>>> = Vec::new();
             let mut idle_workers: Vec<usize> = Vec::new();
             let mut running = 0usize;
@@ -636,33 +699,54 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>,
                     let (i, name, imports, text, case_b, settled_pin) = next_tasks.pop().unwrap();
                     run_one_ref(i, name, imports, text, case_b, settled_pin)
                 } else {
-                    for task in next_tasks {
-                        let slot = if let Some(w) = idle_workers.pop() {
-                            w
-                        } else {
-                            let id = worker_txs.len();
-                            let (w_tx, w_rx) = mpsc::channel::<WorkItem<'p>>();
-                            let d_tx = done_tx.clone();
-                            heather_k1::nesting::spawn(scope, move || {
-                                while let Ok((i, name, imports, text, case_b, settled_pin)) = w_rx.recv() {
-                                    let (i, elapsed, outcome) = run_one_ref(i, name, imports, text, case_b, settled_pin);
-                                    if d_tx.send((id, i, elapsed, outcome)).is_err() {
-                                        break;
+                    for mut task in next_tasks {
+                        loop {
+                            let slot = if let Some(w) = idle_workers.pop() {
+                                w
+                            } else {
+                                let id = worker_txs.len();
+                                let (w_tx, w_rx) = mpsc::channel::<WorkItem<'p>>();
+                                let d_tx = done_tx.clone();
+                                heather_k1::nesting::spawn(scope, move || {
+                                    while let Ok((i, name, imports, text, case_b, settled_pin)) = w_rx.recv() {
+                                        let mut guard = TaskPanicGuard {
+                                            tx: &d_tx,
+                                            worker_id: id,
+                                            task_idx: i,
+                                            name,
+                                            start: Instant::now(),
+                                            armed: true,
+                                        };
+                                        let (i, elapsed, outcome) = run_one_ref(i, name, imports, text, case_b, settled_pin);
+                                        guard.armed = false;
+                                        drop(guard);
+                                        if d_tx.send((id, true, i, elapsed, outcome)).is_err() {
+                                            break;
+                                        }
                                     }
+                                });
+                                worker_txs.push(w_tx);
+                                id
+                            };
+                            match worker_txs[slot].send(task) {
+                                Ok(()) => {
+                                    running += 1;
+                                    break;
                                 }
-                            });
-                            worker_txs.push(w_tx);
-                            id
-                        };
-                        worker_txs[slot].send(task).expect("scoped worker is alive");
-                        running += 1;
+                                Err(mpsc::SendError(returned)) => {
+                                    task = returned;
+                                }
+                            }
+                        }
                     }
                     if running == 0 {
                         break;
                     }
-                    let (worker_id, i, time, outcome) = done_rx.recv().expect("a worker is running");
+                    let (worker_id, alive, i, time, outcome) = done_rx.recv().expect("a worker is running");
                     running -= 1;
-                    idle_workers.push(worker_id);
+                    if alive {
+                        idle_workers.push(worker_id);
+                    }
                     (i, time, outcome)
                 };
                 let (segment, new, receipt) = match outcome {
@@ -788,4 +872,51 @@ mod tests {
         // The one that calls, and its helpers.
         assert!(most.load(Ordering::Relaxed) <= width() + 1, "{most:?} at once");
     }
+
+    #[test]
+    fn nested_cgroup_v2_cpu_quota_walks_ancestors_and_falls_back_cleanly() {
+        let root = std::env::temp_dir().join(format!("k1-cgroup-quota-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let leaf = root.join("system.slice").join("runner.scope");
+        std::fs::create_dir_all(&leaf).unwrap();
+        std::fs::write(root.join("cpu.max"), "800000 100000\n").unwrap();
+        std::fs::write(root.join("system.slice").join("cpu.max"), "600000 100000\n").unwrap();
+        std::fs::write(leaf.join("cpu.max"), "max 100000\n").unwrap();
+
+        let proc_cg = "1:name=systemd:/\n0::/system.slice/runner.scope\n";
+        assert_eq!(cgroup_v2_cpu_quota(Some(proc_cg), &root), Some(6));
+
+        std::fs::write(leaf.join("cpu.max"), "250000 100000\n").unwrap();
+        assert_eq!(cgroup_v2_cpu_quota(Some(proc_cg), &root), Some(3));
+
+        // Missing or invalid /proc/self/cgroup falls back to root cpu.max.
+        assert_eq!(cgroup_v2_cpu_quota(None, &root), Some(8));
+        assert_eq!(cgroup_v2_cpu_quota(Some("0::/../escape\n"), &root), Some(8));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn task_panic_guard_notifies_done_channel_on_unwind() {
+        let (done_tx, done_rx) = mpsc::channel::<DoneMsg>();
+        let d_tx = done_tx.clone();
+        let caught = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+            let _guard = TaskPanicGuard {
+                tx: &d_tx,
+                worker_id: 2,
+                task_idx: 7,
+                name: "broken::mod",
+                start: Instant::now(),
+                armed: true,
+            };
+            panic!("boom outside inner catch_unwind");
+        }));
+        assert!(caught.is_err());
+        let (worker_id, alive, task_idx, _elapsed, outcome) = done_rx.try_recv().expect("guard notified channel");
+        assert_eq!(worker_id, 2);
+        assert!(!alive);
+        assert_eq!(task_idx, 7);
+        assert!(outcome.is_err());
+    }
 }
+

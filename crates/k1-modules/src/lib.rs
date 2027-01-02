@@ -1850,6 +1850,61 @@ fn import_plan<'a>(order: &[String], project: &'a impl Sources, done: &'a impl F
     Ok((plan.slots, plan.deps))
 }
 
+fn import_deps_matching<'a>(
+    order: &[String],
+    project: &'a impl Sources,
+    done: &'a impl Finished,
+    expected: &[Symbol],
+) -> Result<Vec<Import<'a>>> {
+    let mut deps = Vec::with_capacity(order.len());
+    for module in order {
+        let seg = &done[module.as_str()];
+        imports(project, seg, &mut deps);
+    }
+    deps.sort_by_key(|part| part.phase);
+    let mut cursor = 0usize;
+    let mut seen_helpers = HashSet::default();
+    for part in &mut deps {
+        let seg = part.segment;
+        let own = seg.own_symbols();
+        if !seg.meta.has_helpers {
+            if let ImportRows::Range(ref range) = part.rows {
+                let slice = &own[range.clone()];
+                let end = cursor.checked_add(slice.len()).ok_or_else(|| invalid("stale import plan"))?;
+                if expected.get(cursor..end) != Some(slice) {
+                    return Err(invalid("stale import plan"));
+                }
+                cursor = end;
+            } else {
+                for i in part.rows.iter() {
+                    if expected.get(cursor) != Some(&own[i]) {
+                        return Err(invalid("stale import plan"));
+                    }
+                    cursor += 1;
+                }
+            }
+        } else {
+            let mut kept = Vec::with_capacity(part.rows.len());
+            for i in part.rows.iter() {
+                let sym = own[i];
+                if sym.is_helper() && !seen_helpers.insert(sym.text()) {
+                    continue;
+                }
+                if expected.get(cursor) != Some(&sym) {
+                    return Err(invalid("stale import plan"));
+                }
+                cursor += 1;
+                kept.push(i);
+            }
+            part.rows = ImportRows::Sparse(kept);
+        }
+    }
+    if cursor != expected.len() {
+        return Err(invalid("stale import plan"));
+    }
+    Ok(deps)
+}
+
 /// Check one module, or find it in the cache. Tells whether it was checked
 /// and whether its `test theorem`s were verified (always true when none exist).
 fn build_one(crew: &Crew, name: &str, project: &impl Sources, done: &impl Finished, pack: &Arc<pack::PackStore>, need_receipt_meta: bool) -> Result<(Segment, bool, bool)> {
@@ -1958,18 +2013,24 @@ fn build_one(crew: &Crew, name: &str, project: &impl Sources, done: &impl Finish
         selection_names.dedup();
     }
     drop(planning);
-    storage::materialize(
+    let mut prepared_index = None;
+    let (segment, checked, tests_checked) = storage::materialize(
         pack, name, unit,
         (context, forwarded, whole_behind, whole, test_context, check_tests, need_receipt_meta),
         (&Contents::new(&deps, &slots), slot_ids, scope, hidden, imported_set, direct_deps.into_boxed_slice(), selection_names),
         (order, registry, targets, import_phase),
         |slots, slot_ids, scope_ref, view, with_tests| {
             let indexing = trace::phase("index imports");
-            let index = lazy::Index::new(&deps, slots, Arc::clone(slot_ids), scope_ref, view)?;
+            let (prepared, index) = lazy::Index::prepare(&deps, slots, Arc::clone(slot_ids), scope_ref, view)?;
+            prepared_index = Some(prepared);
             drop(indexing);
             index.compile(crew, name, unit, with_tests)
         },
-    )
+    )?;
+    if let Some(prepared) = prepared_index {
+        let _ = segment.prepared_index.set(prepared);
+    }
+    Ok((segment, checked, tests_checked))
 }
 
 /// An error that has its place already. See [render].
@@ -2080,7 +2141,7 @@ pub fn unchecked(caches: Caches<'_>, files: &[files::Source]) -> usize {
     for file in files {
         let text = file.text_hash();
         let store = lib_store.as_ref().filter(|_| file.library).unwrap_or(&own_store);
-        let old = store.get(&file.name);
+        let old = store.get_header(&file.name);
         let imports: Option<Vec<_>> = file.imports.iter().map(|name| Some((name.as_str(), *offers.get(name.as_str())?))).collect();
         if let (Some(imports), Some(old)) = (imports, old)
             && old.text == text && (!file.entry || old.tests_checked)
