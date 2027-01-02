@@ -11,7 +11,7 @@ import pool_source
 from read import source_text
 
 INTRO = """import examples::c::submit::history;
-import examples::c::tactic::enqueue;
+import examples::c::tactic::submit;
 import std::core::result;
 import std::data::list::list;
 import std::core::option;
@@ -41,7 +41,7 @@ def definitions(name, item):
         {assignments.enqueue(spelling.propose(chunks["enqueue"]))}
 
         theorem inner: ByteText::read(enqueue, source.enqueue) = Some(publish) {{
-            by c_enqueue(parameters, statements, scanned)
+            by c_enqueue(parameters, statements, scanned, good := formals)
         }}
         theorem handler: ByteText::read(work(win), source.work) = Some(worker(win)) {{ Refl() }}
         theorem completion: Notify::Verified(source.completion(), win) {{

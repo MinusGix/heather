@@ -70,11 +70,22 @@ must rewind that name before consuming the full call. The [whole
 function proof](enqueue_proof.hthr) then checks the same program
 used by the submission proof.
 
+The loader checks the eight parameter spellings with
+[c_enqueue_names](../tactic/submit.hthr). The proof then
+[selects each name by position](enqueued.hthr) from that checked list.
+Expanding the identifier test in the open proofs cost more than 250
+million reference steps apiece for `work_param`, `done_param` and
+`Parameters::read`. The new proofs took 2,470, 5,796 and 10,451,721
+respectively. Extracting a name takes a further 2,169 steps to prove
+once. The generated proof uses the [numeric byte rule](../tactic/scan_codes.hthr)
+for the same input.
+
 | Check | Inputs | Entries | Arena | Reference |
 | --- | --- | ---: | ---: | ---: |
-| Expanded `uv__work_submit` | One Linux GCC definition | 577 | 63 ms | 7.82 s |
-| Same goal with different parameter names and grouping | [Independent input](../assignment_checks.py) | 577 | 67 ms | 10.24 s |
-| Four `inner` theorems together | Linux and Windows, GCC and Clang | 685 | 103 ms | 20.84 s |
+| Expanded `uv__work_submit` | One Linux Clang definition | 716 | 145 ms | 3.81 s |
+| Same goal with different parameter names and grouping | [Independent input](../assignment_checks.py) | 716 | 98 ms | 2.70 s |
+| Four `inner` theorems together | Linux and Windows, GCC and Clang | 827 | 210 ms | 7.48 s |
+| Those four plus five alternatives and the replacement rules | All six orders | 1,537 | 187 ms | 15.62 s |
 
 For a single extracted **definition**, use a file containing just that
 function, after preprocessing.
@@ -83,9 +94,12 @@ function, after preprocessing.
 python3 examples/c/assignments.py enqueue.c --libuv-submit --out target/c-enqueue
 ```
 
-These measurements include lexing, grammar and field resolution.
-They do not execute either external call. The full source check above
-replayed 7,846 entries in arena and rejected 212 altered claims. The
+These are individual runs of the selected proofs under concurrent
+load, with 40 million steps per declaration for the reference replay.
+They include lexing, grammar and field resolution. They do not execute
+either external call. The full source check above replayed 7,907 entries
+in arena and rejected 212 altered claims. The order check replayed
+25,773 entries in arena and rejected 24 changes to the result. The
 separate generated-input tests also rejected eight changed definitions,
 including an altered queue address, a duplicate callback parameter
 and an interchange of two stores. Even disjoint writes in the reverse

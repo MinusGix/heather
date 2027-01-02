@@ -99,11 +99,13 @@ def enqueue(hint):
     # These are the parameter positions in the restricted declaration.
     # Every other token, including the two calls, is checked in Heather.
     names = ", ".join(quote(words[i]) for i in (5, 10, 14, 19, 25, 31, 37, 40))
-    return f"""{hint.declarations("enqueue")}
+    return f"""{hint.declarations("enqueue", codes=True)}
 
     fn parameters → Source::Submit::Enqueue::Parameters {{
         Source::Submit::Enqueue::Parameters::mk({names})
     }}
+
+    theorem formals: parameters.valid() {{ by c_enqueue_names(parameters) }}
 
 {lines(words[52:-11])}"""
 
@@ -113,10 +115,10 @@ def client(data, submit=False, name="Loaded"):
     require(re.fullmatch(r"[A-Z][A-Za-z_0-9]*", name), "expected a capitalized module name")
     hint = propose(data)
     if submit:
-        stem, tactic = "enqueue", "enqueue"
+        stem, tactic = "enqueue", "submit"
         declarations = enqueue(hint)
         goals = """    theorem parsed: ByteText::read(Submit::enqueue, Expanded::enqueue) = Some(Submit::publish) {
-        by c_enqueue(parameters, statements, scanned)
+        by c_enqueue(parameters, statements, scanned, good := formals)
     }"""
     else:
         stem, tactic = "body", "read_block"

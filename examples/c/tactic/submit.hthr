@@ -1,0 +1,13 @@
+// The header is independent of the assignment order. Expose that
+// check separately so a proof can reuse the validated formal names.
+export import self::enqueue;
+export import self::scan_codes;
+import std::tactic::say;
+import std::text::string;
+
+theorem c_enqueue_names(
+    p: C::Source::Submit::Enqueue::Parameters,
+    ok: OrSay(p.valid() = true, "invalid or shadowed submit parameters") := by compute,
+): p.valid() {
+    ok
+}

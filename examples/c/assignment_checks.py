@@ -152,7 +152,11 @@ def exercise(tmp):
 
     bad = head
     for label, (source, _) in failures.items():
-        body = source.split("namespace ", 1)[1].replace("theorem parsed:", f"theorem {label}:")
+        body = source.split("namespace ", 1)[1]
+        if label in ("duplicate", "shadow"):
+            body = body.replace("theorem formals:", f"theorem {label}:").replace("good := formals", f"good := {label}")
+        else:
+            body = body.replace("theorem parsed:", f"theorem {label}:")
         bad += "namespace " + body
     errors = refuses(tmp / "bad_enqueue.hthr", bad, list(failures), marker="c_enqueue")
     for actual, (_, expected) in zip(errors, failures.values(), strict=True):

@@ -65,7 +65,7 @@ def collect(clients, out):
 
 
 IMPORTS = """import examples::c::submit::stability;
-import examples::c::tactic::enqueue;
+import examples::c::tactic::submit;
 import examples::c::tactic::resolve;
 import examples::c::tactic::equivalent;
 import std::core::result;
@@ -85,7 +85,7 @@ def trial(label, text, goal):
         fn code → Code {{ parameters.scope().lower(statements) }}
 
         theorem parsed: ByteText::read(enqueue, Expanded::enqueue) = Some(code) {{
-            by c_enqueue(parameters, statements, scanned)
+            by c_enqueue(parameters, statements, scanned, good := formals)
         }}
 
         theorem {goal}(e: Init::Env<Base, Arg>):
