@@ -937,9 +937,21 @@ fn a_shared_branch_can_return_a_function() {
         pi(nat(), id_eq(nat(), con(i).apps([v(0), t]), lit(n))),
         lam(nat(), refl(nat(), lit(n))),
     );
+    // Each node contains its two predecessors. No node has identical
+    // children, but its two branches share the smaller predecessor.
+    let overlap = |height| {
+        let (mut x, mut y) = (leaf(1), leaf(2));
+        for _ in 1..height {
+            let next = both(x, y.clone());
+            (x, y) = (y, next);
+        }
+        y
+    };
     let decls = [
         tree, fold(v(0)), fold(succ(v(0))),
         claim(4, copies(4), 16),
+        claim(4, overlap(4), 8),
+        claim(5, overlap(4), 15),
         claim(4, both(leaf(3), leaf(7)), 10),
         claim(5, both(leaf(3), leaf(3)), 7),
     ];
@@ -947,6 +959,8 @@ fn a_shared_branch_can_return_a_function() {
     let mut small = Env::default();
     for d in &decls[..3] { small.add(d, GAS).unwrap(); }
     for bad in [
+        claim(4, overlap(4), 7),
+        claim(5, overlap(4), 8),
         claim(4, both(leaf(3), leaf(7)), 6),
         claim(5, both(leaf(3), leaf(3)), 6),
     ] {
@@ -957,6 +971,10 @@ fn a_shared_branch_can_return_a_function() {
     insert(&mut db, &claim(4, copies(12), 4096), GAS).unwrap();
     let spent = db.steps - before;
     assert!(spent < 3000, "shared tree took {spent} steps");
+    let before = db.steps;
+    insert(&mut db, &claim(4, overlap(16), 2584), GAS).unwrap();
+    let spent = db.steps - before;
+    assert!(spent < 5000, "overlapping branches took {spent} steps");
     assert_eq!(db.doubts.unwrap().unfinished, 0);
 }
 

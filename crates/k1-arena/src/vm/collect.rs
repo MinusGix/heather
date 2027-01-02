@@ -171,6 +171,7 @@ impl VmRuntime {
         // each instruction and contain no live roots.
         self.big_nat_intern.clear();
         self.divmod_memo.clear();
+        self.branches = [None; 2];
         self.call_memo.clear();
         self.call_memo_prev.clear();
         self.readback_memo.clear();
@@ -243,8 +244,10 @@ mod tests {
         rt.ast_to_writeback.push((E(2), 4, ih.payload() as u32));
         rt.closed_ast.insert((E(2), 4), ih);
         rt.t_to_vm.insert(T(0), shared);
+        rt.branches[0] = Some((rec_env, ctor));
         let (mut cur, mut target) = (Some(pair), Some(ih));
         rt.collect(&mut cur, &mut target);
+        assert_eq!(rt.branches, [None; 2]);
         assert_eq!(rt.thunks.len(), 2);
         assert!(rt.heap.len() < 40);
         assert!(rt.big_nat_intern.is_empty());

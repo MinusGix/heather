@@ -482,6 +482,9 @@ pub(super) struct VmRuntime {
     scratch_caps: Vec<VmVal>,
     scratch_extra: Vec<VmVal>,
     scratch_rec_fields: Vec<(u16, u16, bool)>,
+    /// The prefix and constructor of the last two branching recursive
+    /// calls. Only used to choose when to let NbE do the work.
+    branches: [Option<(u32, VmVal)>; 2],
     scratch_wb: Vec<(T, V)>,
     scratch_closed_wb: Vec<(E, Ls, V)>,
     readback_memo: HashMap<u32, T>,
@@ -519,6 +522,7 @@ impl VmRuntime {
     /// bump heap, thunks, `closed_ast`, `t_to_vm`, `nbe_lifted`, `call_memo`,
     /// and `readback_memo` alive across sibling `try_vm_force` calls.
     fn clear_eval_stacks(&mut self) {
+        self.branches = [None; 2];
         self.slots.clear();
         self.stack.clear();
         self.conts.clear();
@@ -5438,6 +5442,18 @@ impl Checker<'_> {
             // still repeat the applications when they return functions.
             // Below a binder let NbE keep the original sharing instead.
             if rec_fields.len() > 1 && indices == 0 && !self.vm.ctx.is_empty() {
+                // Different children can share a subtree as well. For
+                // instance, folding the two predecessors of a number
+                // revisits the smaller one after entering the larger.
+                if let Some(prefix) = rec_env {
+                    let rt = &mut self.vm.vm_rt;
+                    let branch = Some((prefix, v));
+                    if rt.branches.contains(&branch) {
+                        rt.scratch_rec_fields = rec_fields;
+                        return Err(VmErr::Bail);
+                    }
+                    rt.branches = [branch, rt.branches[0]];
+                }
                 let mut last = None;
                 for &(fi, member, has_tele) in &rec_fields {
                     if has_tele || first + u32::from(member) != id { continue; }

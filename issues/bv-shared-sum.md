@@ -38,15 +38,19 @@ On that input the VM can now give the original term back to the ordinary evaluat
 
 Define `d0(x)` as `x`, `d1(x)` as `BitVec::mul(BitVec::of_nat(2), x)` and each subsequent function as the sum of its two predecessors applied to `x`. Keep the width at 32. Prove with `bv_decide` that `d20(x)` equals `BitVec::mul(BitVec::of_nat(17711), x)`. Below are step counts for checking the same wire proofs, with imported theorem bodies omitted. The proofs were made by an elaborator that shared repeated sums. Each addition uses two different children.
 
-| Definition | Master `1ab363b1e600` | Wave A `bc033af81` |
-| --- | ---: | ---: |
-| `d4` | 11,617 | 7,350 |
-| `d8` | 14,288 | 12,417 |
-| `d12` | 17,452 | 39,001 |
-| `d16` | 21,234 | 210,864 |
-| `d20` | 23,780 | 1,374,161 |
+| Definition | Master `1ab363b1e600` | Wave A `bc033af81` | Detecting overlap |
+| --- | ---: | ---: | ---: |
+| `d4` | 11,617 | 7,350 | 8,277 |
+| `d8` | 14,288 | 12,417 | 11,358 |
+| `d12` | 17,452 | 39,001 | 15,289 |
+| `d16` | 21,234 | 210,864 | 19,923 |
+| `d20` | 23,780 | 1,374,161 | 23,531 |
 
 Writing `d1(x)` as `x.add(x)` instead allowed the VM to recognize the repeated child at the bottom. At `d20` the cost fell to 22,169 steps on Wave A (22,030 on master). Both Wave A runs completed 55 VM comparisons with none unfinished.
+
+Detecting overlap costs a little at `d4`. For this recurrence, seeing the same branching call again within two steps is enough to stop the repeated expansion. The VM returns to the ordinary evaluator with the original arguments. Its two saved addresses per call are hints and cannot stand for an answer. This run completed 105 VM comparisons with none unfinished.
+
+The [tree test](../crates/k1-arena/tests/vm.rs) constructs each tree from the two preceding trees, starting with leaves containing 1 and 2. At height 16 the proof that their sum is 2,584 took 31,472 steps before and 1,746 after. The small kernel took 233,290. Both checkers also rejected an incorrect sum.
 
 ## 🔴 ALSO FAILING ON MASTER
 
