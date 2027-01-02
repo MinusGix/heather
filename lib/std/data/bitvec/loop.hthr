@@ -11,6 +11,23 @@ namespace BitVec {
         by omega
     }
 
+    // `i <= limit - step` lets the last addition reach the bound, including
+    // when the word cannot represent its successor. The subtraction itself
+    // must not wrap.
+    theorem step_within({ n: ℕ }, i, step, limit: BitVec(n), small: step <= limit, room: i <= limit - step):
+        (i + step).to_nat() = i.to_nat() + step.to_nat() ∧ i.to_nat() + step.to_nat() <= limit.to_nat()
+    {
+        ⟨by omega, by omega⟩
+    }
+
+    theorem step_past(
+        { n: ℕ }, i, step, limit: BitVec(n),
+        small: step <= limit,
+        full: ¬(i <= limit - step),
+    ): limit.to_nat() < i.to_nat() + step.to_nat() {
+        by omega
+    }
+
     inst fn op_count(implicit n: ℕ) → Operator::Count<BitVec(n)> {
         Operator::Count::mk(λ x => x.to_nat(), of_nat(0), λ x => x.add(of_nat(1)), starts(n), λ i m h => steps(n, i, m, h))
     }

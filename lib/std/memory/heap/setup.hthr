@@ -169,10 +169,14 @@ theorem next_step(j, s: ℕ, some: 1 <= s, step: j % s = 0): (j + s) % s = 0 {
 
 theorem past_end({ i, j, s: ℕ }, later: j <= i, stop: 512 < j + s, room: i + s <= 512): False { by omega }
 
+theorem words_in_page: (512: u64).to_nat() = 512 { BitVec::to_nat_of_nat(64, 512, by omega) }
+
 theorem word_step(j, size: u64, small: size.to_nat() <= 512, on: j <= 512 - size):
     (j + size).to_nat() = j.to_nat() + size.to_nat() ∧ j.to_nat() + size.to_nat() <= 512
 {
-    ⟨by omega, by omega⟩
+    rw(-words_in_page) in small;
+    rw(-words_in_page);
+    BitVec::step_within(j, size, 512, small, on)
 }
 
 theorem word_stop(
@@ -180,7 +184,9 @@ theorem word_stop(
     small: size.to_nat() <= 512,
     off: ¬(j <= 512 - size),
 ): 512 < j.to_nat() + size.to_nat() {
-    by omega
+    rw(-words_in_page) in small;
+    rw(-words_in_page);
+    BitVec::step_past(j, size, 512, small, off)
 }
 
 namespace Pages({ count: u64 }) {
