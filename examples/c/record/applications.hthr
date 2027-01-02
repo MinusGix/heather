@@ -1,0 +1,40 @@
+// A direct statement call consumes a nonempty list of argument names.
+// The translation unit parser retains both prototypes, the definition
+// and the order and arguments of both calls for subsequent checking.
+export import self::translation;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Records::Forward {
+    struct Application {
+        name: Text,
+        arguments: List<Text>,
+    }
+
+    struct File {
+        items: List<Item>,
+        left: Signature,
+        right: Signature,
+        caller: Signature,
+        first: Application,
+        second: Application,
+    }
+
+    fn call → Parser<Text, Application> {
+        let target <- name(standard).before(symbol(b"("));
+        let args <- name(standard).separated(symbol(b",")).before(symbol(b")")).before(symbol(b";"));
+        Parser::pure(Application::mk(target, args))
+    }
+
+    fn translation → Parser<Text, File> {
+        let items <- item.many();
+        let f <- signature.before(symbol(b";"));
+        let g <- signature.before(symbol(b";"));
+        let h <- signature.before(symbol(b"{"));
+        let one <- call;
+        let two <- call.before(symbol(b"}"));
+        Parser::pure(File::mk(items, f, g, h, one, two))
+    }
+
+    fn parse(src: Text) → Option<File> { ByteText::read(translation, src) }
+}

@@ -31,7 +31,7 @@ namespace C::Source::Records::Named {
     }
 
     struct Start(r: Object::TwoCalls::Routine, text: Object::Fragment, entry: ℕ,
-        first, second: Invocation, left, right: Binary, p: Parameters(r.form.abi(), first, second),
+        first, second: Invocation, left, right: Binary, signature: Interface,
         s: Store::Space, m: Store::Pointers::Heap, map: Object::Transfer::Layout(s),
         own: Rights, bias: Linear, v: View) {
         sound: Rights::Sound(own),
@@ -42,7 +42,7 @@ namespace C::Source::Records::Named {
         end: CPU::Supports(right.image.features, own),
         writes: Permitted(r.form.abi(), first, map, own),
         updates: Permitted(r.form.abi(), second, map, own),
-        args: Call::Input::Arguments(map, p.left, first.args, r.form.abi(), v),
+        args: Call::Input::Arguments(map, signature, first.args, r.form.abi(), v),
         memory: map.RepresentsPointers(m, v.mem),
         live: Writable(Call::model(r.form.abi()), first.src, first.args, s, first.id),
         initial: Initial(Call::model(r.form.abi()), first.src, first.args, m, first.fields),
@@ -59,7 +59,7 @@ namespace C::Source::Records::Named {
     ) → Sort(1) {
         (s: Store::Space) → (m: Store::Pointers::Heap) → (map: Object::Transfer::Layout(s)) →
             (own: Rights) → (bias: Linear) → (v: View)
-            → Start(r, text, entry, first, second, left, right, p, s, m, map, own, bias, v)
+            → Start(r, text, entry, first, second, left, right, p.left, s, m, map, own, bias, v)
                 → Eventually(own, Completed(r, first, second, left, right, saved, s, m, map, own, v), v)
     }
 

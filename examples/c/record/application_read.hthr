@@ -1,0 +1,42 @@
+// Check a list of names and the two delimiters after the closing argument.
+// Parser judgments retain the actual suffix for the next statement.
+export import self::applications;
+import std::core::bool;
+import std::data::list::list;
+
+namespace C::Source::Records::Forward {
+    fn arguments → Parser::Series<Text, Text, Text> {
+        Parser::Series::mk(λ x => [x], λ x => x, Init::Phrase::allowed)
+    }
+
+    theorem names: arguments.Reads(name(standard)) {
+        λ x more ok => Init::Phrase::named(ok)
+    }
+
+    theorem list(xs: List<Text>, { more: List<Text> }, ok: arguments.begins(xs)):
+        name(standard).separated(symbol(b",")).Reads(arguments.joined(b",", xs), xs, [b")", ..more])
+    {
+        have h := arguments.separated(names, b",", λ _ => Parser::exact_reads, xs, more := [b")", ..more],
+            ok, Parser::exact_refuses(λ h => impossible_ft(h)));
+        have same: arguments.values(xs) = xs := map_id(xs);
+        rw(same) in h;
+        h
+    }
+
+    fn Application::words(a: Application) → List<Text> {
+        [a.name, b"(", ..(arguments.joined(b",", a.arguments) ++ [b")"]) ++ [b";"]]
+    }
+
+    fn Application::valid(a: Application) → Bool { Init::Phrase::allowed(a.name) && arguments.begins(a.arguments) }
+
+    theorem Application::read(a: Application, { more: List<Text> }, ok: a.valid()): call.Reads(a.words(), a, more) {
+        have ⟨head, args⟩ := Bool::and_true_split(ok);
+        let xs := arguments.joined(b",", a.arguments);
+        Parser::bind_reads(u := [a.name, b"("], v := (xs ++ [b")"]) ++ [b";"], a := a.name,
+            Parser::before_reads(u := [a.name], v := [b"("], Init::Phrase::named(head), Parser::exact_reads),
+            Parser::last_reads(a := a.arguments, f := λ ys => Application::mk(a.name, ys),
+                Parser::before_reads(u := xs ++ [b")"], v := [b";"],
+                    Parser::before_reads(u := xs, v := [b")"], list(a.arguments, args), Parser::exact_reads),
+                    Parser::exact_reads)))
+    }
+}

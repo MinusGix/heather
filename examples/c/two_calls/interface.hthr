@@ -1,0 +1,28 @@
+// The outer signature has its own name. The first call sees the same
+// input values because the name does not enter argument classification.
+export import self::library;
+export import examples::c::record::forward;
+import std::core::option;
+import x86::Thread::View::{ View };
+
+namespace C::Source::Records::Forward {
+    theorem enter(
+        { r: Object::TwoCalls::Routine }, { text: Object::Fragment }, { entry: ℕ },
+        { first, second: Named::Invocation }, { left, right: Named::Binary }, { s: Store::Space },
+        { m: Store::Pointers::Heap }, { map: Object::Transfer::Layout(s) }, { own: Rights }, { bias: Linear },
+        { v: View }, { f: Interface }, { label: Text },
+        start: Named::Start(r, text, entry, first, second, left, right, outer(f, label), s, m, map, own, bias, v),
+    ): Named::Start(r, text, entry, first, second, left, right, f, s, m, map, own, bias, v) {
+        Named::Start::mk(start.sound, start.here, start.pc, start.frame, start.begin, start.end,
+            start.writes, start.updates, start.args, start.memory, start.live, start.initial)
+    }
+
+    theorem Calls::signature(
+        { t: Object::Target }, { src, label: Text }, { first, second: Named::Invocation },
+        calls: Calls(Call::model(t), src, label, first, second), p: Named::Parameters(t, first, second),
+    ): rename(calls.h, label).resolve(Call::model(t)) = Some(outer(p.left, label)) {
+        have same: p.left = calls.left := Option::some_inj(p.one.symm.trans(calls.one.signature_of(calls.begin)));
+        rw(same);
+        calls.caller
+    }
+}

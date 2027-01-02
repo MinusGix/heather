@@ -1,0 +1,25 @@
+// Check the actual caller interface against the source parameter list
+// supplied to the first callee. Reuse the chain's record compatibility.
+export import self::route;
+export import examples::c::record::forward;
+import std::core::option;
+import std::tactic::say;
+import std::text::string;
+
+theorem c_calls(
+    { model: C::DataModel }, { src, label: C::Source::Text }, { first, second: C::Source::Records::Named::Invocation },
+    { saved: C::Source::Records::Questions }, { h, k: C::Source::Records::Header },
+    { f, g: C::Source::Records::Interface },
+    route: C::Source::Records::Forward::Route(src, label, h, k, first.id, second.id),
+    chain: C::Source::Records::Named::Chain(model, first, second, saved),
+    a: C::Source::Records::Program(first.src, h, f),
+    b: C::Source::Records::Program(second.src, k, g),
+    begin: h.resolve(model) = Some(f),
+    end: k.resolve(model) = Some(g),
+    caller: OrSay(C::Source::Records::Forward::rename(h, label).resolve(model)
+        = Some(C::Source::Records::Forward::outer(f, label)), "caller signature does not match the first function") := by compute,
+    argument: OrSay(second.args = C::Source::Records::Forward::single(first.args, first.id),
+        "use the forwarded argument environment") := by compute,
+): C::Source::Records::Forward::Calls(model, src, label, first, second) {
+    C::Source::Records::Forward::Calls::mk(h, k, f, g, route, a, b, begin, end, caller, chain.follows.shared, argument)
+}

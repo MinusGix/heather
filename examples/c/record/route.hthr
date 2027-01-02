@@ -1,0 +1,35 @@
+// Specify how this caller binds a pair of definitions. Require the
+// exact two prototypes and a fresh external name. The first argument
+// list is the caller's own parameter list in order. The second call
+// passes the third argument to its sole formal, which may be renamed.
+export import self::caller_read;
+import examples::c::source::bindings;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Records::Forward {
+    fn variables(h: Header) → List<Text> { h.signature.params.map(λ p => p.name) }
+
+    fn rename(h: Header, label: Text) → Header {
+        Header::mk(h.items, h.signature with { name = label })
+    }
+
+    fn direct(h, k: Header, label, id: Text) → File {
+        File::mk(h.items, h.signature, k.signature, rename(h, label).signature,
+            Application::mk(h.signature.name, variables(h)), Application::mk(k.signature.name, [id]))
+    }
+
+    fn unique(h, k: Header, label: Text) → Bool {
+        distinct([label, h.signature.name, k.signature.name, ..variables(h)])
+    }
+
+    struct Route(src, label: Text, h, k: Header, id, other: Text) {
+        items: k.items = h.items,
+        left: h.signature.spec = FunctionSpec::ordinary,
+        right: k.signature.spec = FunctionSpec::ordinary,
+        names: unique(h, k, label) = true,
+        pass: variables(h).get(2) = Some(id),
+        unary: variables(k) = [other],
+        read: parse(src) = Some(direct(h, k, label, id)),
+    }
+}

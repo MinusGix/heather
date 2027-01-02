@@ -1,0 +1,52 @@
+// Bind the second function's only parameter to the address actually
+// passed by the first call's caller. No second environment or agreement
+// between independently supplied pointer values is needed at entry.
+export import self::route;
+export import self::chain;
+import std::core::option;
+import std::data::bitvec::resize;
+import std::data::list::list;
+
+namespace C::Source::Records::Forward {
+    fn single(a: Args, id: Text) → Args {
+        Args::mk(λ _ => a.base(id), λ _ => None, λ _ => BitVec::of_nat(0))
+    }
+
+    fn outer(f: Interface, label: Text) → Interface {
+        Interface::mk(label, f.params, f.constants)
+    }
+
+    struct Calls(model: DataModel, src, label: Text, first, second: Named::Invocation) {
+        h: Header,
+        k: Header,
+        left: Interface,
+        right: Interface,
+        route: Route(src, label, h, k, first.id, second.id),
+        one: Program(first.src, h, left),
+        two: Program(second.src, k, right),
+        begin: h.resolve(model) = Some(left),
+        end: k.resolve(model) = Some(right),
+        caller: rename(h, label).resolve(model) = Some(outer(left, label)),
+        compatible: Named::Shared(model, first.src, first.args, first.id, second.src, second.args, second.id),
+        argument: second.args = single(first.args, first.id),
+    }
+
+    struct Run(model: DataModel, src, label: Text, first, second: Named::Invocation, saved: Questions,
+        s: Store::Space, m: Store::Pointers::Heap) {
+        calls: Calls(model, src, label, first, second),
+        result: Named::Outcome(model, first, second, saved, s, m),
+    }
+
+    theorem Calls::execute(
+        { model: DataModel }, { src, label: Text }, { first, second: Named::Invocation }, { saved: Questions },
+        { s: Store::Space }, { m: Store::Pointers::Heap },
+        calls: Calls(model, src, label, first, second),
+        chain: Named::Chain(model, first, second, saved),
+        left: Named::Certified(model, first.src, first.args, first.id, first.fields),
+        right: Named::Certified(model, second.src, second.args, second.id, second.fields),
+        live: Named::Writable(model, first.src, first.args, s, first.id),
+        init: Named::Initial(model, first.src, first.args, m, first.fields),
+    ): Run(model, src, label, first, second, saved, s, m) {
+        Run::mk(calls, chain.execute(left, right, live, init))
+    }
+}

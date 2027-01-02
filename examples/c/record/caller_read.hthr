@@ -1,0 +1,65 @@
+// Assemble the three declarations and the two statements without
+// reducing the entire recursive parser over a concrete token array.
+export import self::application_read;
+import examples::c::source::scan;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Records::Forward {
+    fn proto(s: Signature) → List<Text> { Phrase::prototype(s) ++ [b";"] }
+
+    fn File::tokens(x: File) → List<Text> {
+        Phrase::declarations.words(x.items) ++ proto(x.left) ++ proto(x.right) ++
+            Phrase::start_of(x.caller) ++ x.first.words() ++ x.second.words() ++ [b"}"]
+    }
+
+    struct Valid(x: File) {
+        items: Phrase::declarations.ready(x.items),
+        left: Phrase::accepts(x.left),
+        right: Phrase::accepts(x.right),
+        caller: Phrase::accepts(x.caller),
+        first: x.first.valid(),
+        second: x.second.valid(),
+    }
+
+    theorem prototype(
+        s: Signature, { more: List<Text> },
+        ok: Phrase::accepts(s),
+    ): signature.before(symbol(b";")).Reads(proto(s), s, more) {
+        Parser::before_reads(u := Phrase::prototype(s), v := [b";"], Phrase::function(s, ok), Parser::exact_reads)
+    }
+
+    theorem whole({ x: File }, ok: Valid(x)): translation.whole(x.tokens()) = Ok(x) {
+        let end := x.second.words() ++ [b"}"];
+        let body := x.first.words() ++ end;
+        let main := Phrase::start_of(x.caller) ++ body;
+        let rest := proto(x.right) ++ main;
+        have begin: item.many().Reads(Phrase::declarations.words(x.items), x.items, (proto(x.left) ++ rest) ++ []) := {
+            rw(append_nil, proto, Phrase::prototype, append_assoc, append_assoc);
+            Phrase::header(x.items, ok.items, Phrase::stop(x.left.spec))
+        };
+        have defn: signature.before(symbol(b"{")).Reads(Phrase::start_of(x.caller), x.caller, body ++ []) :=
+            Parser::before_reads(u := Phrase::prototype(x.caller), v := [b"{"],
+                Phrase::function(x.caller, ok.caller), Parser::exact_reads);
+        have last: call.before(symbol(b"}")).Reads(end, x.second, []) :=
+            Parser::before_reads(u := x.second.words(), v := [b"}"], x.second.read(ok.second), Parser::exact_reads);
+        Parser::whole_reads(Parser::bind_reads(u := Phrase::declarations.words(x.items),
+            v := proto(x.left) ++ rest, a := x.items, begin,
+            Parser::bind_reads(u := proto(x.left), v := rest, a := x.left, prototype(x.left, ok.left),
+                Parser::bind_reads(u := proto(x.right), v := main, a := x.right, prototype(x.right, ok.right),
+                    Parser::bind_reads(u := Phrase::start_of(x.caller), v := body, a := x.caller, defn,
+                        Parser::bind_reads(u := x.first.words(), v := end, a := x.first, x.first.read(ok.first),
+                            Parser::last_reads(a := x.second, f := λ a => x with { second = a }, last)))))))
+    }
+
+    theorem parsed(
+        { x: File }, { src: Text }, { tokens: List<Text> },
+        ok: Valid(x),
+        scan: ByteText::stream.whole(src) = Ok(tokens),
+        same: x.tokens() = tokens,
+    ): parse(src) = Some(x) {
+        rw(-same) in scan;
+        ByteText::parsed(scan, whole(ok))
+    }
+}

@@ -1,0 +1,58 @@
+// The machine proof starts at the signature declared in the outer
+// source file. Project the very same two calls to a typed source run.
+export import self::interface;
+import std::core::option;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Source::Records::Forward {
+    struct Returned(src, label: Text, f: Interface, r: Object::TwoCalls::Routine,
+        first, second: Named::Invocation, left, right: Named::Binary, saved: Questions,
+        s: Store::Space, m: Store::Pointers::Heap, map: Object::Transfer::Layout(s),
+        own: Rights, v, w: View) {
+        calls: Calls(Call::model(r.form.abi()), src, label, first, second),
+        signature: rename(calls.h, label).resolve(Call::model(r.form.abi())) = Some(f),
+        machine: Named::Completed(r, first, second, left, right, saved, s, m, map, own, v, w),
+    }
+
+    theorem Returned::source(
+        { src, label: Text }, { f: Interface }, { r: Object::TwoCalls::Routine }, { first, second: Named::Invocation },
+        { left, right: Named::Binary }, { saved: Questions }, { s: Store::Space }, { m: Store::Pointers::Heap },
+        { map: Object::Transfer::Layout(s) }, { own: Rights }, { v, w: View },
+        done: Returned(src, label, f, r, first, second, left, right, saved, s, m, map, own, v, w),
+    ): Run(Call::model(r.form.abi()), src, label, first, second, saved, s, m) {
+        Run::mk(done.calls, done.machine.joined.source)
+    }
+
+    fn Executes(
+        src, label: Text,
+        f: Interface,
+        r: Object::TwoCalls::Routine,
+        text: Object::Fragment,
+        entry: ℕ,
+        first, second: Named::Invocation,
+        left, right: Named::Binary,
+        saved: Questions,
+    ) → Sort(1) {
+        (s: Store::Space) → (m: Store::Pointers::Heap) → (map: Object::Transfer::Layout(s)) →
+            (own: Rights) → (bias: Linear) → (v: View)
+            → Named::Start(r, text, entry, first, second, left, right, f, s, m, map, own, bias, v)
+                → Eventually(own, Returned(src, label, f, r, first, second, left, right, saved, s, m, map, own, v), v)
+    }
+
+    theorem Calls::execute_linked(
+        { r: Object::TwoCalls::Routine }, { text: Object::Fragment }, { entry: ℕ }, { src, label: Text },
+        { first, second: Named::Invocation }, { left, right: Named::Binary }, { saved: Questions },
+        { p: Named::Parameters(r.form.abi(), first, second) },
+        calls: Calls(Call::model(r.form.abi()), src, label, first, second),
+        run: Named::Linked(r, text, entry, first, second, left, right, saved, p),
+    ): Executes(src, label, outer(p.left, label), r, text, entry, first, second, left, right, saved) {
+        λ s m map own bias v start =>
+            Eventually::weaken(own := own, v := v,
+                P := Named::Completed(r, first, second, left, right, saved, s, m, map, own, v),
+                Q := Returned(src, label, outer(p.left, label), r, first, second, left, right, saved, s, m, map, own, v),
+                run(s, m, map, own, bias, v, enter(start)), λ w done =>
+                Returned::mk(calls, calls.signature(p), done))
+    }
+}

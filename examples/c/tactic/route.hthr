@@ -1,0 +1,34 @@
+// Reuse the two callee headers and match the entire caller, from
+// the first declaration through the last closing brace.
+export import self::record;
+export import examples::c::record::route;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+
+theorem c_route(
+    { src, label, id, other: C::Source::Text }, { h, k: C::Source::Records::Header }, { tokens: List<C::Source::Text> },
+    left: C::Source::Records::Checked(h), right: C::Source::Records::Checked(k),
+    scan: C::Source::ByteText::stream.whole(src) = Ok(tokens),
+    items: OrSay(k.items = h.items, "different declarations in callees") := by compute,
+    f: OrSay(h.signature.spec = C::Source::Records::FunctionSpec::ordinary, "first function must be external") := by compute,
+    g: OrSay(k.signature.spec = C::Source::Records::FunctionSpec::ordinary, "second function must be external") := by compute,
+    names: OrSay(C::Source::Records::Forward::unique(h, k, label) = true, "conflicting parameter or function names") := by compute,
+    pass: OrSay(C::Source::Records::Forward::variables(h).get(2) = Some(id), "pass the third parameter") := by compute,
+    unary: OrSay(C::Source::Records::Forward::variables(k) = [other], "expected one receiving parameter") := by compute,
+    caller: OrSay(C::Source::Records::Phrase::accepts(C::Source::Records::Forward::rename(h, label).signature) = true,
+        "invalid caller signature") := by compute,
+    one: OrSay(C::Source::Records::Forward::direct(h, k, label, id).first.valid() = true,
+        "invalid call arguments") := by compute,
+    two: OrSay(C::Source::Records::Forward::direct(h, k, label, id).second.valid() = true,
+        "invalid argument to the second call") := by compute,
+    same: OrSay(C::Source::Records::Forward::direct(h, k, label, id).tokens() = tokens,
+        "different declarations, argument lists or call order in the caller") := by compute,
+): C::Source::Records::Forward::Route(src, label, h, k, id, other) {
+    have valid: C::Source::Records::Forward::Valid(C::Source::Records::Forward::direct(h, k, label, id)) :=
+        C::Source::Records::Forward::Valid::mk(left.items, left.signature, right.signature, caller, one, two);
+    C::Source::Records::Forward::Route::mk(items, f, g, names, pass, unary,
+        C::Source::Records::Forward::parsed(valid, scan, same))
+}
