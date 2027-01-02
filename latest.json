@@ -1,218 +1,230 @@
 {
- "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
- "date": "2027-01-01T09:29:21Z",
+ "commit": "b9058fec80339f2cf1a9b3e13e2fca672b8f56fb",
+ "date": "2027-01-02T08:39:15Z",
  "master": true,
- "state": "red",
- "phase": "search",
- "suite": "== suite: 1597 passed, 44 failed, 11 ignored ==",
- "failed": 44,
- "failed_targets": [
-  "crates/k1-cli/tests/blocks.rs",
-  "crates/k1-cli/tests/contracts.rs",
-  "crates/k1-cli/tests/cross_arch.rs",
-  "crates/k1-cli/tests/diagnostics.rs",
-  "crates/k1-cli/tests/elf_corpus.rs",
-  "crates/k1-cli/tests/executables.rs",
-  "crates/k1-cli/tests/executables_with_files.rs",
-  "crates/k1-cli/tests/executables_with_memory.rs",
-  "crates/k1-cli/tests/executables_with_resources.rs",
-  "crates/k1-cli/tests/extern_c.rs",
-  "crates/k1-cli/tests/front_door.rs",
-  "crates/k1-cli/tests/lexer.rs",
-  "crates/k1-cli/tests/library.rs",
-  "crates/k1-cli/tests/objects.rs",
-  "crates/k1-cli/tests/projects.rs",
-  "crates/k1-cli/tests/race.rs",
-  "crates/k1-cli/tests/unread_syntax.rs"
- ],
- "failures": [
-  {
-   "command": "-p heather-k1-cli --test blocks",
-   "test": "a_block_lies_in_the_room_that_c_gives"
-  },
-  {
-   "command": "-p heather-k1-cli --test blocks",
-   "test": "small_items_lie_packed_as_in_c"
-  },
-  {
-   "command": "-p heather-k1-cli --test contracts",
-   "test": "with_memory_program_contract_and_note"
-  },
-  {
-   "command": "-p heather-k1-cli --test cross_arch",
-   "test": "cross_arch_elf64_objects_execs_and_pies_verified_by_heather_and_readelf"
-  },
-  {
-   "command": "-p heather-k1-cli --test diagnostics",
-   "test": "a_let_is_computed_once"
-  },
-  {
-   "command": "-p heather-k1-cli --test elf_corpus",
-   "test": "proved_native_elf64_validator_hillclimbs_corpus_and_live_toolchains"
-  },
-  {
-   "command": "-p heather-k1-cli --test executables",
-   "test": "a_program_runs_with_empty_argv_argc_zero"
-  },
-  {
-   "command": "-p heather-k1-cli --test executables",
-   "test": "a_program_takes_its_arguments_apart"
-  },
-  {
-   "command": "-p heather-k1-cli --test executables",
-   "test": "a_program_gets_its_arguments"
-  },
-  {
-   "command": "-p heather-k1-cli --test executables",
-   "test": "segment_stack_runs_under_small_ulimit_s_with_args_and_disk"
-  },
-  {
-   "command": "-p heather-k1-cli --test executables",
-   "test": "the_output_of_a_program_waits_in_a_page"
-  },
-  {
-   "command": "-p heather-k1-cli --test executables",
-   "test": "static_pie_executables_cover_all_bss_shapes_and_segment_stack"
-  },
-  {
-   "command": "-p heather-k1-cli --test executables_with_files",
-   "test": "a_program_finds_the_lines_with_a_word"
-  },
-  {
-   "command": "-p heather-k1-cli --test executables_with_files",
-   "test": "a_program_gets_arguments_and_opens_the_files_with_these_names"
-  },
-  {
-   "command": "-p heather-k1-cli --test executables_with_memory",
-   "test": "a_program_gets_its_memory_from_linux"
-  },
-  {
-   "command": "-p heather-k1-cli --test executables_with_memory",
-   "test": "a_program_with_a_vector_gets_memory_by_itself"
-  },
-  {
-   "command": "-p heather-k1-cli --test executables_with_memory",
-   "test": "a_program_with_only_an_output_can_run_out_of_memory"
-  },
-  {
-   "command": "-p heather-k1-cli --test executables_with_memory",
-   "test": "a_program_with_a_vector_takes_arguments"
-  },
-  {
-   "command": "-p heather-k1-cli --test executables_with_memory",
-   "test": "a_routine_for_bytes_works_on_packed_memory"
-  },
-  {
-   "command": "-p heather-k1-cli --test executables_with_memory",
-   "test": "a_vector_that_is_changed_twice_becomes_two"
-  },
-  {
-   "command": "-p heather-k1-cli --test executables_with_memory",
-   "test": "segment_stack_works_with_growing_heap"
-  },
-  {
-   "command": "-p heather-k1-cli --test executables_with_memory",
-   "test": "static_pie_works_with_growing_heap_and_segment_stack"
-  },
-  {
-   "command": "-p heather-k1-cli --test executables_with_memory",
-   "test": "vectors_of_bytes_and_other_small_words_get_memory"
-  },
-  {
-   "command": "-p heather-k1-cli --test executables_with_resources",
-   "test": "copy_two_simultaneous_open_files_with_defer_and_non_lifo"
-  },
-  {
-   "command": "-p heather-k1-cli --test executables_with_resources",
-   "test": "paste_dynamic_open_fd_list_with_defer_and_drain"
-  },
-  {
-   "command": "-p heather-k1-cli --test executables_with_resources",
-   "test": "generic_roomvec_open_fd_with_hoisted_defer_and_pcm_ops"
-  },
-  {
-   "command": "-p heather-k1-cli --test executables_with_resources",
-   "test": "standalone_resource_contract_note_and_inspect"
-  },
-  {
-   "command": "-p heather-k1-cli --test extern_c",
-   "test": "extern_c_links_and_runs_pure_and_readonly_abi_types"
-  },
-  {
-   "command": "-p heather-k1-cli --test front_door",
-   "test": "documented_commands_work"
-  },
-  {
-   "command": "-p heather-k1-cli --test front_door",
-   "test": "working_examples_check"
-  },
-  {
-   "command": "-p heather-k1-cli --test lexer",
-   "test": "it_reads_what_the_rust_lexer_reads"
-  },
-  {
-   "command": "-p heather-k1-cli --test lexer",
-   "test": "hlex_counts_tokens"
-  },
-  {
-   "command": "-p heather-k1-cli --test library",
-   "test": "the_rest_of_std_in_the_small_kernel"
-  },
-  {
-   "command": "-p heather-k1-cli --test objects",
-   "test": "a_function_without_code_is_refused_with_the_reason"
-  },
-  {
-   "command": "-p heather-k1-cli --test objects",
-   "test": "buffers_and_tables_that_are_chosen_when_the_program_runs"
-  },
-  {
-   "command": "-p heather-k1-cli --test objects",
-   "test": "lanes_give_what_c_gives_one_by_one"
-  },
-  {
-   "command": "-p heather-k1-cli --test objects",
-   "test": "the_heap_runs_in_c"
-  },
-  {
-   "command": "-p heather-k1-cli --test projects",
-   "test": "a_new_project_checks_runs_and_builds"
-  },
-  {
-   "command": "-p heather-k1-cli --test projects",
-   "test": "commands_know_where_they_are"
-  },
-  {
-   "command": "-p heather-k1-cli --test projects",
-   "test": "init_keeps_what_is_there"
-  },
-  {
-   "command": "-p heather-k1-cli --test projects",
-   "test": "run_calls_the_compiled_function"
-  },
-  {
-   "command": "-p heather-k1-cli --test projects",
-   "test": "run_loads_an_import_once"
-  },
-  {
-   "command": "-p heather-k1-cli --test race",
-   "test": "programs_in_bench_give_the_answers_of_c"
-  },
-  {
-   "command": "-p heather-k1-cli --test unread_syntax",
-   "test": "syntax_that_nobody_reads_is_refused"
-  },
-  {
-   "command": "--lints",
-   "test": "lints"
-  }
- ],
- "lints": "FAILED",
+ "state": "running",
+ "phase": "suite",
+ "suite": null,
+ "failed": null,
+ "failed_targets": [],
+ "failures": [],
+ "lints": null,
  "reason": null,
  "last_green": {
   "commit": "89a28c84b94662509efc8ab8b4d810ef774fde97",
   "date": "2026-12-30T09:59:50Z",
   "suite": "== suite: 1545 passed, 0 failed, 11 ignored =="
  },
- "last_failure": null
+ "last_failure": {
+  "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+  "date": "2027-01-01T09:29:21Z",
+  "master": true,
+  "state": "red",
+  "phase": "search",
+  "suite": "== suite: 1597 passed, 44 failed, 11 ignored ==",
+  "failed": 44,
+  "failed_targets": [
+   "crates/k1-cli/tests/blocks.rs",
+   "crates/k1-cli/tests/contracts.rs",
+   "crates/k1-cli/tests/cross_arch.rs",
+   "crates/k1-cli/tests/diagnostics.rs",
+   "crates/k1-cli/tests/elf_corpus.rs",
+   "crates/k1-cli/tests/executables.rs",
+   "crates/k1-cli/tests/executables_with_files.rs",
+   "crates/k1-cli/tests/executables_with_memory.rs",
+   "crates/k1-cli/tests/executables_with_resources.rs",
+   "crates/k1-cli/tests/extern_c.rs",
+   "crates/k1-cli/tests/front_door.rs",
+   "crates/k1-cli/tests/lexer.rs",
+   "crates/k1-cli/tests/library.rs",
+   "crates/k1-cli/tests/objects.rs",
+   "crates/k1-cli/tests/projects.rs",
+   "crates/k1-cli/tests/race.rs",
+   "crates/k1-cli/tests/unread_syntax.rs"
+  ],
+  "failures": [
+   {
+    "command": "-p heather-k1-cli --test blocks",
+    "test": "a_block_lies_in_the_room_that_c_gives"
+   },
+   {
+    "command": "-p heather-k1-cli --test blocks",
+    "test": "small_items_lie_packed_as_in_c"
+   },
+   {
+    "command": "-p heather-k1-cli --test contracts",
+    "test": "with_memory_program_contract_and_note"
+   },
+   {
+    "command": "-p heather-k1-cli --test cross_arch",
+    "test": "cross_arch_elf64_objects_execs_and_pies_verified_by_heather_and_readelf"
+   },
+   {
+    "command": "-p heather-k1-cli --test diagnostics",
+    "test": "a_let_is_computed_once"
+   },
+   {
+    "command": "-p heather-k1-cli --test elf_corpus",
+    "test": "proved_native_elf64_validator_hillclimbs_corpus_and_live_toolchains"
+   },
+   {
+    "command": "-p heather-k1-cli --test executables",
+    "test": "a_program_runs_with_empty_argv_argc_zero"
+   },
+   {
+    "command": "-p heather-k1-cli --test executables",
+    "test": "a_program_takes_its_arguments_apart"
+   },
+   {
+    "command": "-p heather-k1-cli --test executables",
+    "test": "a_program_gets_its_arguments"
+   },
+   {
+    "command": "-p heather-k1-cli --test executables",
+    "test": "segment_stack_runs_under_small_ulimit_s_with_args_and_disk"
+   },
+   {
+    "command": "-p heather-k1-cli --test executables",
+    "test": "the_output_of_a_program_waits_in_a_page"
+   },
+   {
+    "command": "-p heather-k1-cli --test executables",
+    "test": "static_pie_executables_cover_all_bss_shapes_and_segment_stack"
+   },
+   {
+    "command": "-p heather-k1-cli --test executables_with_files",
+    "test": "a_program_finds_the_lines_with_a_word"
+   },
+   {
+    "command": "-p heather-k1-cli --test executables_with_files",
+    "test": "a_program_gets_arguments_and_opens_the_files_with_these_names"
+   },
+   {
+    "command": "-p heather-k1-cli --test executables_with_memory",
+    "test": "a_program_gets_its_memory_from_linux"
+   },
+   {
+    "command": "-p heather-k1-cli --test executables_with_memory",
+    "test": "a_program_with_a_vector_gets_memory_by_itself"
+   },
+   {
+    "command": "-p heather-k1-cli --test executables_with_memory",
+    "test": "a_program_with_only_an_output_can_run_out_of_memory"
+   },
+   {
+    "command": "-p heather-k1-cli --test executables_with_memory",
+    "test": "a_program_with_a_vector_takes_arguments"
+   },
+   {
+    "command": "-p heather-k1-cli --test executables_with_memory",
+    "test": "a_routine_for_bytes_works_on_packed_memory"
+   },
+   {
+    "command": "-p heather-k1-cli --test executables_with_memory",
+    "test": "a_vector_that_is_changed_twice_becomes_two"
+   },
+   {
+    "command": "-p heather-k1-cli --test executables_with_memory",
+    "test": "segment_stack_works_with_growing_heap"
+   },
+   {
+    "command": "-p heather-k1-cli --test executables_with_memory",
+    "test": "static_pie_works_with_growing_heap_and_segment_stack"
+   },
+   {
+    "command": "-p heather-k1-cli --test executables_with_memory",
+    "test": "vectors_of_bytes_and_other_small_words_get_memory"
+   },
+   {
+    "command": "-p heather-k1-cli --test executables_with_resources",
+    "test": "copy_two_simultaneous_open_files_with_defer_and_non_lifo"
+   },
+   {
+    "command": "-p heather-k1-cli --test executables_with_resources",
+    "test": "paste_dynamic_open_fd_list_with_defer_and_drain"
+   },
+   {
+    "command": "-p heather-k1-cli --test executables_with_resources",
+    "test": "generic_roomvec_open_fd_with_hoisted_defer_and_pcm_ops"
+   },
+   {
+    "command": "-p heather-k1-cli --test executables_with_resources",
+    "test": "standalone_resource_contract_note_and_inspect"
+   },
+   {
+    "command": "-p heather-k1-cli --test extern_c",
+    "test": "extern_c_links_and_runs_pure_and_readonly_abi_types"
+   },
+   {
+    "command": "-p heather-k1-cli --test front_door",
+    "test": "documented_commands_work"
+   },
+   {
+    "command": "-p heather-k1-cli --test front_door",
+    "test": "working_examples_check"
+   },
+   {
+    "command": "-p heather-k1-cli --test lexer",
+    "test": "it_reads_what_the_rust_lexer_reads"
+   },
+   {
+    "command": "-p heather-k1-cli --test lexer",
+    "test": "hlex_counts_tokens"
+   },
+   {
+    "command": "-p heather-k1-cli --test library",
+    "test": "the_rest_of_std_in_the_small_kernel"
+   },
+   {
+    "command": "-p heather-k1-cli --test objects",
+    "test": "a_function_without_code_is_refused_with_the_reason"
+   },
+   {
+    "command": "-p heather-k1-cli --test objects",
+    "test": "buffers_and_tables_that_are_chosen_when_the_program_runs"
+   },
+   {
+    "command": "-p heather-k1-cli --test objects",
+    "test": "lanes_give_what_c_gives_one_by_one"
+   },
+   {
+    "command": "-p heather-k1-cli --test objects",
+    "test": "the_heap_runs_in_c"
+   },
+   {
+    "command": "-p heather-k1-cli --test projects",
+    "test": "a_new_project_checks_runs_and_builds"
+   },
+   {
+    "command": "-p heather-k1-cli --test projects",
+    "test": "commands_know_where_they_are"
+   },
+   {
+    "command": "-p heather-k1-cli --test projects",
+    "test": "init_keeps_what_is_there"
+   },
+   {
+    "command": "-p heather-k1-cli --test projects",
+    "test": "run_calls_the_compiled_function"
+   },
+   {
+    "command": "-p heather-k1-cli --test projects",
+    "test": "run_loads_an_import_once"
+   },
+   {
+    "command": "-p heather-k1-cli --test race",
+    "test": "programs_in_bench_give_the_answers_of_c"
+   },
+   {
+    "command": "-p heather-k1-cli --test unread_syntax",
+    "test": "syntax_that_nobody_reads_is_refused"
+   },
+   {
+    "command": "--lints",
+    "test": "lints"
+   }
+  ],
+  "lints": "FAILED",
+  "reason": null
+ }
 }
