@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 from clang_index import Index
 from compile_commands import Compilation, DIALECTS, Unsupported, profile
-from contracts import CONTRACTS, INFER_FOLD, ORDERS, Fold, environment, proof_mode, types_for, verification
+from contracts import CONTRACTS, INFER_FOLD, INFER_PATHS, ORDERS, Fold, environment, proof_mode, types_for, verification
 from obstacles import Attempts, Obstacle, explain, refuse
 from shapes import features
 from typedefs import Declarations
@@ -1008,6 +1008,8 @@ def main():
                         help="with --load, prove a left fold over an array in both kernels, e.g. --fold 0 'acc + x'")
     claims.add_argument("--infer-fold", action="store_true",
                         help="with --load, infer a seed and update from the C and prove the fold in both kernels")
+    claims.add_argument("--infer-paths", action="store_true",
+                        help="with --load, infer a scalar leaf's result and exact source step count in both kernels")
     claims.add_argument("--prove-as", choices=[*CONTRACTS, *ORDERS, "defined"],
                      help="with --load, require a proof of this source contract on the imported definition")
     cli.add_argument("--target", choices=TARGETS, help="default: linux")
@@ -1034,6 +1036,11 @@ def main():
     cli.add_argument("-I", dest="includes", action="append", default=[])
     cli.add_argument("-D", dest="defines", action="append", default=[])
     args = cli.parse_args()
+    if args.infer_paths:
+        if not args.load:
+            cli.error("--infer-paths requires --load DIR")
+        args.prove_as = INFER_PATHS
+        args.both = True
     if args.fold or args.infer_fold:
         if not args.load:
             cli.error(("--fold" if args.fold else "--infer-fold") + " requires --load DIR")

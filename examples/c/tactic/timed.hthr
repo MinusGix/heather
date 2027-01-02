@@ -1,0 +1,86 @@
+// Read the source back at the same signature. The graph, the
+// statements and every execution to a stop agree on both observables.
+export import self::paths;
+export import examples::c::syntax::subject;
+import std::core::result;
+import std::core::option;
+import std::core::logic;
+import std::data::list::list;
+
+namespace C::Source::Syntax {
+    struct Timed(
+        q: Subject, f: Function, links: Links(f.sig), args: Args(f.sig), steps: ℕ, value: BitVec(f.sig.result),
+    ) {
+        stmt: Statement(f.sig),
+        closed: stmt.closed() = true,
+        parsed: q.analyze(f.sig.imports) = Some(Body::mk(f.sig, stmt, closed)),
+        emitted: stmt.emit(0, stmt.size()) = f.code,
+        finished: f.LinkedIn(links, args, steps, Ok(value)),
+    }
+
+    namespace Timed(
+        { q: Subject }, { f: Function }, { links: Links(f.sig) }, { args: Args(f.sig) },
+        { steps: ℕ }, { value: BitVec(f.sig.result) }, t: Timed(q, f, links, args, steps, value),
+    ) {
+        theorem graph(n: ℕ, out: Result<BitVec(f.sig.result), Fault>):
+            f.LinkedIn(links, args, n, out) ↔ n = steps ∧ out = Ok(value)
+        {
+            ⟨
+                λ other => ⟨
+                    f.linked_length(links, args, other, t.finished),
+                    f.linked_unique(links, args, ⟨n, other⟩, ⟨steps, t.finished⟩),
+                ⟩,
+                λ same => { rw(same.left, same.right); t.finished },
+            ⟩
+        }
+
+        theorem source(n: ℕ, out: Result<BitVec(f.sig.result), Fault>):
+            Flow::RunsIn(t.stmt, links, args, n, out) ↔ n = steps ∧ out = Ok(value)
+        {
+            let actual := Function::of_body(f.sig, t.stmt, t.closed);
+            have same: actual.LinkedIn(links, args, n, out) ↔ n = steps ∧ out = Ok(value) :=
+                j(t.emitted.symm, λ cs _ => Function::mk(f.sig, cs).LinkedIn(links, args, n, out)
+                    ↔ n = steps ∧ out = Ok(value), t.graph(n, out));
+            Flow::agrees_in(t.stmt, t.closed, links, args, n, out).trans(same)
+        }
+
+        theorem only: q.Only(f.sig, links, args, value) {
+            ⟨t.stmt, t.closed, t.parsed, λ out => ⟨
+                λ other => t.source(other.witness, out).mp(other.proof).right,
+                λ same => ⟨steps, t.source(steps, out).mpr(⟨Refl(), same⟩)⟩,
+            ⟩⟩
+        }
+    }
+}
+
+namespace C::Flow {
+    // Project the two observables without computing a conditional
+    // list length at the call site. The full trace remains available.
+    struct Measured(s: Signature, stmt: Statement(s), args: Args(s)) {
+        value: BitVec(s.result),
+        steps: ℕ,
+        run: (links: Links(s)) → RunsIn(stmt, links, args, steps, Ok(value)),
+    }
+
+    fn Execution::measure(
+        { s: Signature },
+        { stmt: Statement(s) },
+        { args: Args(s) },
+        e: Execution(s, stmt, args),
+        { n: ℕ },
+        inst counted: Count(e.trace, 0, n),
+    ) → Measured(s, stmt, args) {
+        Measured::mk(e.value, n, λ links => e.cost(links))
+    }
+
+    theorem Measured::certify(
+        { s: Signature }, { stmt: Statement(s) }, { args: Args(s) }, e: Measured(s, stmt, args),
+        q: Source::Syntax::Subject, closed: stmt.closed() = true,
+        read: q.Reads(Function::of_body(s, stmt, closed)),
+        links: Links(s),
+    ): Source::Syntax::Timed(q, Function::of_body(s, stmt, closed), links, args, e.steps, e.value) {
+        have ⟨body, valid, parsed, emitted⟩ := q.origin(Function::of_body(s, stmt, closed), read);
+        Source::Syntax::Timed::mk(body, valid, parsed, emitted,
+            agrees_in(stmt, closed, links, args, e.steps, Ok(e.value)).mp(e.run(links)))
+    }
+}

@@ -3,7 +3,7 @@
 import re
 
 from compile_commands import Unsupported
-from contracts import Fold, INFER_FOLD, ORDERS, verification
+from contracts import Fold, INFER_FOLD, INFER_PATHS, ORDERS, verification
 from definitions import EXTREMUM, IMPORTS, PREFIX, TYPING, Function, component, typed_body
 from expressions import STANDARD, names
 from read import source_match, source_text
@@ -150,8 +150,12 @@ def parts(detail, expanded, target, contract, bodies, *, revision=None):
         includes += EXTREMUM
         statement = f"Select::Extremum({label}::subject, {d.width}, Select::Order::{order})"
         detail["contract"] = {"name": order, "statement": statement,
-                              "rule": "examples/c/select/extremum.hthr", "theorem": f"{space}::verified"}
+                              "rule": "examples/c/select/answer.hthr", "theorem": f"{space}::verified"}
         code += section(space, [f"    theorem verified: {statement} {{ {label}::correct }}"])
+    elif contract == INFER_PATHS:
+        import path_proof
+        includes += "import examples::c::tactic::timed;\n"
+        code += section(space, path_proof.verification(detail, d, space, label))
     elif isinstance(contract, Fold) or contract in (INFER_FOLD, "fnv1a"):
         from fold_proof import verification as fold_verification
         use, results = fold_verification(contract, detail, d, space)

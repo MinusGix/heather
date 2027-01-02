@@ -37,6 +37,7 @@ CONTRACTS = {
 
 ORDERS = ("minimum", "maximum")
 INFER_FOLD = "infer-fold"
+INFER_PATHS = "infer-paths"
 
 
 @dataclass(frozen=True)
@@ -46,7 +47,9 @@ class Fold:
 
 
 def proof_mode(key):
-    return "function" if key in ORDERS or key == INFER_FOLD or isinstance(key, Fold) else CONTRACTS[key].mode
+    if key in ORDERS or key in (INFER_FOLD, INFER_PATHS) or isinstance(key, Fold):
+        return "function"
+    return CONTRACTS[key].mode
 
 
 def environment(types):
