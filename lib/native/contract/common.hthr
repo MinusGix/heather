@@ -304,4 +304,47 @@ namespace Native::Contract {
         have bd := heather_notes_wire_len_4_bound(payload, digest);
         by omega
     }
+
+    // ## Optional linear-resource verification clauses (`[checked] resources` + `[presumed] resource-primitive`)
+
+    // Summary of whole-program `Native::Resource::Compose::ProgChecked` verification and
+    // trusted `register resource_primitive` leaf signatures.
+    struct ResourceDoc {
+        checked_count: ℕ,
+        primitives: List<List<u8>>,
+    }
+
+    fn resource_clauses(doc: ResourceDoc) → List<Clause> {
+        if Nat::eq_bool(doc.checked_count, 0) && doc.primitives.is_nil() {
+            []
+        } else {
+            let chk := [
+                Clause::mk(
+                    Basis::checked,
+                    b"resources",
+                    b"whole-program Compose::ProgChecked over "
+                        ++ doc.checked_count.decimal()
+                        ++ b" checked routine(s) (exact linear conservation, split/merge parent-child ordering, and multi-pin steadiness).",
+                ),
+            ];
+            let prims := doc.primitives.map(λ p =>
+                Clause::mk(
+                    Basis::presumed,
+                    b"resource-primitive " ++ p,
+                    b"trusted `register resource_primitive` leaf signature assumed to uphold its PCM CallSpec.",
+                ));
+            chk ++ prims
+        }
+    }
+
+    fn resource_note_lines(doc: ResourceDoc) → List<List<u8>> {
+        if Nat::eq_bool(doc.checked_count, 0) && doc.primitives.is_nil() {
+            []
+        } else {
+            [
+                b"resources_checked=" ++ doc.checked_count.decimal(),
+                b"resource_primitives=" ++ join_nonempty(doc.primitives, b",", b"none"),
+            ]
+        }
+    }
 }

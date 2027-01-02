@@ -202,6 +202,7 @@ namespace Numbers {
             read(x, _) => of(x),
             close(x) => of(x),
             open(_) => About::disk,
+            open_write(_) => About::disk,
             time(_) => About::clock,
             exit(_) => About::process,
             memory(_, _) => About::memory,
@@ -216,6 +217,11 @@ namespace Numbers {
     fn after(self: Numbers, r: Linux::Request, a: Linux::Reply) → Numbers {
         match r {
             open(_) => match Answer::of(a.word) {
+                did(_) =>
+                    Numbers { file: λ x => if beq(x, a.word) { Some(self.count) } else { self.file(x) }, count: Succ(self.count), sorts: self.sorts },
+                _ => self,
+            },
+            open_write(_) => match Answer::of(a.word) {
                 did(_) =>
                     Numbers { file: λ x => if beq(x, a.word) { Some(self.count) } else { self.file(x) }, count: Succ(self.count), sorts: self.sorts },
                 _ => self,
@@ -246,6 +252,10 @@ namespace Numbers {
                 did(_) => self.file(a.word) = None,
                 _ => Unit,
             },
+            open_write(_) => match Answer::of(a.word) {
+                did(_) => self.file(a.word) = None,
+                _ => Unit,
+            },
             other(_, _, _) => match probe_fd_of(r) {
                 Some(fd) => match Answer::of(a.word) {
                     did(_) => if blt(fd.to_nat(), 3) { ¬(self.file(fd) = None) } else { Unit },
@@ -270,6 +280,13 @@ namespace Numbers {
     {
         match r {
             open(_) => {
+                rw(after);
+                match Answer::of(a.word) {
+                    did(_) => Refl(),
+                    _ => Refl(),
+                }
+            },
+            open_write(_) => {
                 rw(after);
                 match Answer::of(a.word) {
                     did(_) => Refl(),
@@ -304,6 +321,14 @@ namespace Numbers {
                     _ => (),
                 }
             },
+            open_write(_) => {
+                rw(Numbers::Free) in free;
+                rw(Numbers::Free);
+                match Answer::of(a.word) {
+                    did(_) => free,
+                    _ => (),
+                }
+            },
             other(_, _, _) => {
                 rw(Numbers::Free) in free;
                 rw(Numbers::Free);
@@ -329,6 +354,16 @@ namespace Numbers {
     theorem free_or_not(self: Numbers, r: Linux::Request, a: Linux::Reply): self.Free(r, a) ∨ ¬(self.Free(r, a)) {
         match r {
             open(_) => {
+                rw(Numbers::Free);
+                match Answer::of(a.word) {
+                    did(_) => match self.file(a.word) {
+                        None => Inl(Refl()),
+                        Some(_) => Inr(λ h => none_some(h.symm)),
+                    },
+                    _ => Inl(()),
+                }
+            },
+            open_write(_) => {
                 rw(Numbers::Free);
                 match Answer::of(a.word) {
                     did(_) => match self.file(a.word) {
@@ -416,6 +451,7 @@ namespace Numbers {
             read(x, _) => of_same(x),
             close(x) => of_same(x),
             open(_) => Refl(),
+            open_write(_) => Refl(),
             time(_) => Refl(),
             exit(_) => Refl(),
             memory(_, _) => Refl(),
@@ -430,6 +466,23 @@ namespace Numbers {
     ): Same_slot(n1.after(r, a), n2.after(r, a)) {
         match r {
             open(_) => {
+                rw(Numbers::after);
+                match Answer::of(a.word) {
+                    did(_) => Same_slot(
+                        sorts = s.sorts,
+                        count = cong_fn(λ (k: ℕ) => Succ(k), s.count),
+                        slots = λ x => {
+                            rw(slot_of);
+                            match beq(x, a.word) {
+                                true => cong_fn(λ (k: ℕ) => Some(k), s.count),
+                                false => s.slots(x),
+                            }
+                        },
+                    ),
+                    _ => s,
+                }
+            },
+            open_write(_) => {
                 rw(Numbers::after);
                 match Answer::of(a.word) {
                     did(_) => Same_slot(

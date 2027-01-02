@@ -326,24 +326,30 @@ impl RegistryView {
         }
 
         for rows in instances.values_mut() {
-            rows.sort_by(|a, b| {
-                (Reverse(a.priority), Reverse(a.specificity), &a.heads, a.decl_id)
-                    .cmp(&(Reverse(b.priority), Reverse(b.specificity), &b.heads, b.decl_id))
-            });
-            rows.dedup();
+            if rows.len() > 1 {
+                rows.sort_by(|a, b| {
+                    (Reverse(a.priority), Reverse(a.specificity), &a.heads, a.decl_id)
+                        .cmp(&(Reverse(b.priority), Reverse(b.specificity), &b.heads, b.decl_id))
+                });
+                rows.dedup();
+            }
         }
 
         for rows in designations.values_mut() {
-            rows.sort();
-            rows.dedup();
+            if rows.len() > 1 {
+                rows.sort();
+                rows.dedup();
+            }
         }
 
         for rows in entries.values_mut() {
-            rows.sort_by(|a, b| {
-                (Reverse(a.priority), &a.head, a.decl_id, a.payload_hash)
-                    .cmp(&(Reverse(b.priority), &b.head, b.decl_id, b.payload_hash))
-            });
-            rows.dedup();
+            if rows.len() > 1 {
+                rows.sort_by(|a, b| {
+                    (Reverse(a.priority), &a.head, a.decl_id, a.payload_hash)
+                        .cmp(&(Reverse(b.priority), &b.head, b.decl_id, b.payload_hash))
+                });
+                rows.dedup();
+            }
         }
 
         Ok(Self {

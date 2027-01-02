@@ -117,6 +117,14 @@ impl Module {
     }
 }
 
+/// The notation shared by the terms of one diagnostic. Its terms belong
+/// to the temporary arena of `format_batch`, never to the next message.
+#[derive(Default)]
+pub(super) struct Message {
+    meanings: Option<Rc<HashMap<u32, Vec<Meaning>>>>,
+    shows: Option<Rc<Vec<Meaning>>>,
+}
+
 impl Elab<'_, '_> {
     /// The beginning of a term, on one line. What waited can be from deeper in
     /// than where we are now, and those variables have no names any more.
@@ -137,8 +145,7 @@ impl Elab<'_, '_> {
 
     /// The same, after the steps that are plain to see.
     pub(crate) fn format_plain(&mut self, t: E, depth: usize) -> String {
-        let t = self.a.stated(self.module, t, 0).and_then(|t| self.a.plain(self.module, t, 0)).unwrap_or(t);
-        self.format_local(t, depth)
+        self.format_batch(|el, msg| el.plain_in_message(msg, t, depth))
     }
 
     /// A term whose type is plain, so that a numeral can stand for itself.
@@ -156,15 +163,39 @@ impl Elab<'_, '_> {
     pub(crate) fn format_in(&mut self, t: E, names: Vec<String>, known: usize, length: usize) -> String { self.format_with(t, names, known, length, false) }
 
     pub(crate) fn format_with(&mut self, t: E, names: Vec<String>, known: usize, length: usize, tests: bool) -> String {
+        self.format_batch(|el, msg| el.show_in_message(msg, t, names, known, length, tests))
+    }
+
+    pub(super) fn format_batch<T>(&mut self, write: impl FnOnce(&mut Self, &mut Message) -> T) -> T {
         let outer = self.a.aside();
+        let out = write(self, &mut Message::default());
+        self.a.end_aside(outer);
+        out
+    }
+
+    pub(super) fn local_in_message(&mut self, msg: &mut Message, t: E, depth: usize) -> String {
+        self.show_in_message(msg, t, self.context_names(depth), depth, LENGTH, false)
+    }
+
+    pub(super) fn plain_in_message(&mut self, msg: &mut Message, t: E, depth: usize) -> String {
+        self.a.levels.fuel = FUEL;
+        let t = self.a.stated(self.module, t, 0).and_then(|t| self.a.plain(self.module, t, 0)).unwrap_or(t);
+        self.local_in_message(msg, t, depth)
+    }
+
+    fn show_in_message(&mut self, msg: &mut Message, t: E, names: Vec<String>, known: usize, length: usize, tests: bool) -> String {
+        // Each term gets its own scope and printing budget. Looking up the
+        // operator and Show instances is independent of that scope.
+        self.a.levels.fuel = FUEL;
         let t = self.a.zonk(t).unwrap_or(t);
         let t = self.a.beta_inside(t, &mut HashMap::default(), 0).unwrap_or(t);
         let types = self.ctx.iter().take(known).map(|x| x.1).enumerate().collect();
         let signs = self.signs_shown();
         let mut printer = Printer::new(self.module, self.a, Some(self.ast), names);
         (printer.message, printer.types, printer.signs, printer.tests) = (true, types, signs, tests);
+        (printer.meanings, printer.shows) = (msg.meanings.take(), msg.shows.take());
         let out = printer.show(t, length);
-        self.a.end_aside(outer);
+        (msg.meanings, msg.shows) = (printer.meanings, printer.shows);
         out
     }
 

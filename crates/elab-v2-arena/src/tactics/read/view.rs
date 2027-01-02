@@ -176,7 +176,18 @@ impl Reader<'_, '_, '_> {
         // What a pattern binds and nobody uses has no code.
         if later.value.is_none() && !self.is_used(later.body)? && self.runs(ty)? { return self.t.term(arg) }
         // A choice that is only matched on, right away, needs no tag.
-        if self.runs(ty)? && !(self.kept(ty)?.is_some() && self.matched_next(later)?) {
+        let runs = self.runs(ty)?;
+        let unit_effect = if !runs {
+            let ty_w = self.t.whnf(ty)?;
+            matches!(self.t.el.a.get(ty_w), N::Unit(_)) && self.has_unit_effect(arg.x)
+        } else {
+            false
+        };
+        if (runs || unit_effect)
+            && !(self.kept(ty)?.is_some() && self.matched_next(later)?)
+            && self.paired_choice(ty)?.is_none()
+            && !self.is_nowhere_field(arg)?
+        {
             let before = if matches!(self.machine(ty)?, Some(Ty::Buffer(_))) { Some(self.before(line)) } else { None };
             match (self.value(&Exp { head: arg.clone(), args: vec![] }, ty, line), before) {
                 (Ok(held), _) => {
@@ -196,6 +207,22 @@ impl Reader<'_, '_, '_> {
         self.say_facts(line)?;
         let key = self.key(x)?;
         self.held(key)
+    }
+
+    /// Whether `arg` is a field projection of a struct whose type cannot be held in registers
+    /// (e.g., `Pair::snd(v.pop())` where `v.pop() : Option<Handle> × RoomVec<Handle>`).
+    /// Deferring its evaluation avoids evaluating the underlying `if`/`match` twice before
+    /// the caller matches on `Pair::fst(...)`.
+    fn is_nowhere_field(&mut self, arg: &Src) -> Result<bool> {
+        let x = self.t.term(arg)?;
+        let (head, args) = self.t.el.a.head_args(x);
+        let N::Global(id, ls) = head else { return Ok(false) };
+        let Some(&(of_struct, _)) = self.t.el.module.observations.get(&id) else { return Ok(false) };
+        let params = self.t.el.module.modes.get(&of_struct).map_or(0, |modes| modes.len());
+        if args.len() != params + 1 { return Ok(false) }
+        let ty = self.t.put(N::Global(of_struct, ls))?;
+        let ty = self.t.apply(ty, &args[..params])?;
+        self.is_nowhere(ty)
     }
 
     /// Whether the body of a function needs its argument when it runs. A match on the rest of a list doesn't: it asks for
@@ -224,7 +251,7 @@ impl Reader<'_, '_, '_> {
         let N::Rec(id, _) = head else { return Ok(false) };
         let family = self.t.el.module.recursors[&id];
         let shape = &self.t.el.module.families[&family];
-        let params = self.t.el.module.modes.get(&family).map_or(0, Vec::len);
+        let params = self.t.el.module.modes_of(family).len();
         let on = params + 1 + shape.constructor_count() + shape.indices;
         if args.get(on) != Some(&value) { return Ok(false) }
         let mut seen = HashMap::default();
@@ -414,7 +441,7 @@ impl Reader<'_, '_, '_> {
             N::Lam(..) => vec![(self.t.put(h)?, 0)],
             N::ElimNat(_, zero, next, n) if !self.t.el.a.depends_on(n, i, self.t.d)? => vec![(zero, 0), (next, 2)],
             N::Rec(id, _) if let Some(&family) = self.t.el.module.recursors.get(&id) => {
-                let params = self.t.el.module.modes.get(&family).map_or(0, Vec::len);
+                let params = self.t.el.module.modes_of(family).len();
                 let shape = &self.t.el.module.families[&family];
                 let (first, ctors) = (params + 1, shape.constructor_count());
                 let count = first + ctors + shape.indices + 1;
@@ -514,7 +541,7 @@ impl Reader<'_, '_, '_> {
     fn applied(&mut self, id: u32, ls: u32, e: &mut Exp, line: &mut Line) -> Result<Option<View>> {
         let have = e.args.len();
         if let Some(family) = self.t.el.module.built_by(id) {
-            let params = self.t.el.module.modes.get(&family).map_or(0, Vec::len);
+            let params = self.t.el.module.modes_of(family).len();
             let args = Self::take(e, have);
             if args.len() < params { let x = self.t.global_id(id)?; return Ok(Some(View::Opaque(x))) }
             let inputs = args[..params].iter().map(|a| self.t.term(a)).collect::<Result<_>>()?;
@@ -529,6 +556,12 @@ impl Reader<'_, '_, '_> {
             let args: Vec<_> = e.args.iter().rev().cloned().collect();
             let key = self.spelled(e)?;
             if let Some(held) = self.at_hand(&key) { return Ok(Some(View::Held(held))) }
+            if (Some(id) == self.t.optional("unwrap_block") || Some(id) == self.t.optional("unwrap_ch_block")) && args.len() == 4 {
+                let xs = self.t.term(&args[3])?;
+                if let Some(held) = self.look(xs)? && held.at.len() == 1 && held.at[0].1.is_block() {
+                    return Ok(Some(View::Held(Held { term: key, at: held.at })))
+                }
+            }
             // For a sum there can be another rule, after those for numbers in words.
             let sums = rules.iter().any(|r| r.sums());
             let mut in_words = None;
@@ -567,6 +600,23 @@ impl Reader<'_, '_, '_> {
                     forms::Does::Same { both: true, .. } => View::Held(self.first_of_both(rule, found, key, line)?),
                     forms::Does::Same { .. } => View::Run(key, Run::Same(rule, found)),
                 }))
+            }
+            if (Some(id) == self.t.optional("unwrap_block") || Some(id) == self.t.optional("unwrap_ch_block")) && args.len() == 4 {
+                let inner_view = self.view(Exp { head: args[3].clone(), args: vec![] }, line)?;
+                let held = match inner_view {
+                    View::Held(held) => Some(held),
+                    View::Run(..) => {
+                        let item_ty = self.t.term(&args[0])?;
+                        let opt_head = self.t.global_id(self.option)?;
+                        let opt_ty = self.t.apply(opt_head, &[item_ty])?;
+                        let list_ty = self.t.list_type(opt_ty)?;
+                        Some(self.value_of(inner_view, list_ty, line)?)
+                    }
+                    _ => None,
+                };
+                if let Some(held) = held && held.at.len() == 1 && held.at[0].1.is_block() {
+                    return Ok(Some(View::Held(Held { term: key, at: held.at })))
+                }
             }
         }
         if id == self.t.id("Lanes::all") && have == 3 {
@@ -640,7 +690,7 @@ impl Reader<'_, '_, '_> {
         }
         if let Some(&(of_struct, _)) = self.t.el.module.observations.get(&id) && self.t.el.module.families[&of_struct].eta {
             // A field of a struct.
-            let params = self.t.el.module.modes.get(&of_struct).map_or(0, Vec::len);
+            let params = self.t.el.module.modes_of(of_struct).len();
             if have > params {
                 let args = Self::take(e, params + 1);
                 if of_struct == self.lanes {
@@ -656,7 +706,14 @@ impl Reader<'_, '_, '_> {
                 // The fields of a held value are found by what they are. Their
                 // spelling as fields has its type in it, in one of many forms.
                 if let View::Held(held) = &view && let Some(made) = self.written_out(held.term, of_struct)? { view = made; }
-                if e.args.is_empty() && matches!(&view, View::Run(_, Run::Cases(on)) if on.extra.is_empty()) {
+                let paired = if e.args.is_empty() && id == self.t.id("Pair::fst")
+                    && matches!(&view, View::Run(_, Run::Call { .. } | Run::Loop { .. } | Run::Same(..))) {
+                    let ty = self.t.put(N::Global(of_struct, ls))?;
+                    let inputs = args[..params].iter().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
+                    let ty = self.t.apply(ty, &inputs)?;
+                    self.paired_choice(ty)?.is_some()
+                } else { false };
+                if e.args.is_empty() && (paired || matches!(&view, View::Run(_, Run::Cases(_)))) {
                     let inputs = args.iter().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
                     if let Some((head, motive)) = self.taken_apart(of_struct, ls, &inputs[..params], id)? {
                         let field = self.t.apply(head, &inputs[params..])?;
@@ -678,6 +735,13 @@ impl Reader<'_, '_, '_> {
                         for a in &args[..params] { let a = self.t.term(a)?; y = self.t.apply(y, &[a])?; }
                         y = self.t.apply(y, &[x])?;
                         if e.args.is_empty() && let Some(held) = self.look(y)? { return Ok(Some(View::Held(held))) }
+                        if e.args.is_empty()
+                            && self.blocks
+                            && let Some(rewritten) = self.try_unwrap_slot_get(x, y)?
+                        {
+                            e.head = self.t.src(rewritten);
+                            return Ok(None)
+                        }
                         e.head = self.t.src(y);
                         e.args.reverse();
                         return Ok(Some(View::Opaque(self.t.whole(e)?)))
@@ -690,6 +754,53 @@ impl Reader<'_, '_, '_> {
             let h = self.t.term(&e.args[have - 2])?;
             e.args.reverse();
             return Ok(Some(View::Never(h, self.t.whole(e)?)))
+        }
+        // Keep `Option::get<A>(xs.slot(i), h)` intact for 1-word struct `A` so the enclosing
+        // field projection rewrites it via `Native::Form::unwrap_read_place` -> `read_place`.
+        if self.blocks
+            && have == 3
+            && self.t.el.module.library("std::core::option", "Option::get") == Some(id)
+        {
+            let elem_ty = self.t.term(&e.args[have - 1])?;
+            if self.word_struct(elem_ty)?.is_some() {
+                e.args.reverse();
+                return Ok(Some(View::Opaque(self.t.whole(e)?)))
+            }
+        }
+        // Lower `Slots::take<A, n>(s, i, h)` for a `(u64, FileChannel)` struct `A` directly via
+        // atomic `Native::unwrap_ch_take` -> `ChannelCall::take_ch_slot` so `FileChannel` is
+        // never read non-destructively out of the block.
+        if self.blocks
+            && have == 5
+            && self.t.optional("unwrap_ch_take").is_some()
+            && self.t.el.module.library("std::memory::slots", "Slots::take") == Some(id)
+        {
+            let elem_ty = self.t.term(&e.args[have - 1])?;
+            if let Some((proj_w, proj_ch)) = self.ch_struct(elem_ty)? {
+                let key = self.spelled(e)?;
+                if let Some(held) = self.at_hand(&key) { return Ok(Some(View::Held(held))) }
+                let args = Self::take(e, 5);
+                let vals: Vec<Local> = args.iter().map(|a| self.t.term(a)).collect::<Result<_>>()?;
+                let [a_t, n_t, s_t, i_t, h_t] = [vals[0], vals[1], vals[2], vals[3], vals[4]];
+                let slots_ty_id = self.t.el.module.library("std::memory::slots", "Slots").ok_or("`read`: missing `Slots`")?;
+                let slots_head = self.t.global_id(slots_ty_id)?;
+                let s_ty = self.t.apply(slots_head, &[a_t, n_t])?;
+                let fields = self.fields(s_ty, s_t)?.ok_or("`read`: `Slots` has no fields")?;
+                let xs_t = fields[0].0;
+                let unwrapped = self.t.call("unwrap_ch_take", &[a_t, proj_w, proj_ch, xs_t, i_t, h_t])?;
+                let w64_ty = self.t.val(Ty::Word(Width::W64))?;
+                let ch_ty = self.t.val(Ty::Channel)?;
+                let blk_ty = self.t.val(Ty::ChBlock)?;
+                let pair_val_ty = self.t.call("Pair", &[w64_ty, ch_ty])?;
+                let unwrapped_ty = self.t.call("Pair", &[pair_val_ty, blk_ty])?;
+                let held = self.value(&self.t.exp(unwrapped), unwrapped_ty, line)?;
+                let take_head = self.t.put(N::Global(id, ls))?;
+                let take_term = self.t.apply(take_head, &vals)?;
+                let take_ty = self.t.call("Pair", &[a_t, s_ty])?;
+                let out = self.hold(take_term, take_ty, &held.at)?;
+                self.note(key, out.clone());
+                return Ok(Some(View::Held(out)))
+            }
         }
         if self.has_step(id) {
             // A rule about a pair may have given it already.
@@ -709,6 +820,40 @@ impl Reader<'_, '_, '_> {
         };
         e.head = Src { x: body, env: None, level: 0, of: Some(Rc::new(terms::Used { id, by: self.spot.clone() })) };
         Ok(None)
+    }
+
+    /// Rewrite `proj(Option::get<A>(xs.slot(i), h))` (where `A` is a 1-word struct with sole
+    /// runtime projection `proj`) into the definitionally equal `Native::unwrap_slot_get(A, w, proj, xs, i, h)`
+    /// so `Native::Form::unwrap_read_place` chains into `read_place` / `read_place_sum`.
+    fn try_unwrap_slot_get(&mut self, x: Local, y: Local) -> Result<Option<Local>> {
+        if self.t.optional("unwrap_slot_get").is_none() { return Ok(None) }
+        let Some(opt_get_id) = self.t.el.module.library("std::core::option", "Option::get") else { return Ok(None) };
+        let (N::Global(gid, _), gargs) = self.t.el.a.head_args(x) else { return Ok(None) };
+        if gid != opt_get_id || gargs.len() != 3 { return Ok(None) }
+        let elem_ty = gargs[0];
+        let Some((w, proj)) = self.word_struct(elem_ty)? else { return Ok(None) };
+        let applied = self.t.el.a.put(N::App(proj, x))?;
+        let applied = self.t.el.a.beta(applied)?;
+        if applied != y { return Ok(None) }
+        self.try_unwrap_slot_get_value(x, w, proj)
+    }
+
+    /// Rewrite `Option::get<A>(xs.slot(i), h)` (evaluated directly at 1-word struct type `A`) into
+    /// `Native::unwrap_slot_get(A, w, proj, xs, i, h)` so `read_place` loads its sole runtime word.
+    pub(super) fn try_unwrap_slot_get_value(&mut self, x: Local, w: Width, proj: Local) -> Result<Option<Local>> {
+        if self.t.optional("unwrap_slot_get").is_none() { return Ok(None) }
+        let Some(opt_get_id) = self.t.el.module.library("std::core::option", "Option::get") else { return Ok(None) };
+        let Some(list_slot_id) = self.t.el.module.library("std::memory::lists", "List::slot") else { return Ok(None) };
+        let (N::Global(gid, _), gargs) = self.t.el.a.head_args(x) else { return Ok(None) };
+        if gid != opt_get_id || gargs.len() != 3 { return Ok(None) }
+        let [elem_ty, opt, proof] = [gargs[0], gargs[1], gargs[2]];
+        let exposed = self.t.el.a.expose(self.t.el.module, opt, &|id| id == list_slot_id, self.t.d)?;
+        let exposed = self.t.copy(exposed)?;
+        let (N::Global(sid, _), sargs) = self.t.el.a.head_args(exposed) else { return Ok(None) };
+        if sid != list_slot_id || sargs.len() != 3 { return Ok(None) }
+        let [xs, idx] = [sargs[1], sargs[2]];
+        let width = self.t.width(w)?;
+        self.t.call("unwrap_slot_get", &[elem_ty, width, proj, xs, idx, proof]).map(Some)
     }
 
     /// A rule about a pair, found by the first part: run it for both, and give the first.
@@ -732,7 +877,7 @@ impl Reader<'_, '_, '_> {
         let mut body = v.f;
         for _ in 0..v.level { let N::Lam(_, b) = self.t.el.a.get(body) else { return Ok(None) }; body = b; }
         let (h, args) = self.t.el.a.head_args(body);
-        let params = self.t.el.module.modes.get(&family).map_or(0, Vec::len);
+        let params = self.t.el.module.modes_of(family).len();
         if !matches!(h, N::Global(c, _) if self.t.el.module.built_by(c) == Some(family)) || args.len() < params { return Ok(None) }
         let mut parts: Vec<_> = args.iter().map(|&x| Src { x, env: None, level: v.level, of: None }).collect();
         let fields = parts.split_off(params);
@@ -815,7 +960,7 @@ impl Reader<'_, '_, '_> {
     fn matched(&mut self, id: u32, ls: u32, e: &mut Exp, line: &mut Line) -> Result<Option<View>> {
         let family = self.t.el.module.recursors[&id];
         let shape = &self.t.el.module.families[&family];
-        let params = self.t.el.module.modes.get(&family).map_or(0, Vec::len);
+        let params = self.t.el.module.modes_of(family).len();
         let (indices, plain, ctors) = (shape.indices, shape.plain_constructors(), shape.constructor_count());
         let head = e.head.clone();
         let have = e.args.len();

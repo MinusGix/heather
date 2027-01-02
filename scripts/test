@@ -195,8 +195,10 @@ read -r passed failed ignored < <(awk '
   /^test result:/ { passed += $4; failed += $6; ignored += $8 }
   END { printf "%d %d %d\n", passed, failed, ignored }' "$output")
 if [[ -n $lint_log ]]; then printf '\n'; cat "$lint_log"; fi
-# 102: a test binary ended without results, whatever the others reported.
-if (( status == 102 || (status != 0 && failed == 0) )); then
+# Cargo and the runner use 101 for a completed run with failing tests.
+# A missing result (102) or the loss of the runner itself is incomplete
+# even if some tests already reported failures.
+if (( status != 0 && (status != 101 || failed == 0) )); then
   echo "== suite: INCOMPLETE (exit $status, $passed passed, $failed failed) =="
   exit "$status"
 fi

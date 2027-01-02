@@ -1,0 +1,139 @@
+// Extending a table by the arguments of a routine, loop, or continuation.
+import self::file_places;
+
+namespace Native::Owning::InFiles {
+    theorem come_plain(now: FileNow, n: ℕ, u: Ty, ordinary: is_file_ty(u) = false):
+        come_one(u, n, now) = FileNow::mk(Succ(now.size), now.disk, now.ours, put_where(now.places, n, FileWhere::here(now.size)))
+    {
+        let h := Bool::or_false_parts(is_erased_ty(u), is_ch_block(u), ordinary);
+        rw(come_one, h.left, h.right);
+        Refl()
+    }
+
+    theorem put_place({ t: Table<Value> }, { n: ℕ }, size: t.size = n, v: Value): t.push(v).get(n) = Some(v) {
+        rw(size.symm);
+        Table::get_newest(t, v)
+    }
+
+    theorem push_size({ t: Table<Value> }, { n: ℕ }, size: t.size = n, v: Value): t.push(v).size = Succ(n) {
+        have next: t.push(v).size = t.size + 1 := Refl();
+        by omega
+    }
+
+    theorem come_value(
+        { d: Disk }, { s: Streams }, { a: Shapes }, { now: FileNow }, { n: ℕ }, { vs, t: Table<Value> },
+        h: Ready(d, s, a, now, n, vs, t),
+        b: Atom, v: Value,
+    ):
+        Holds(d, s, b, v)
+            → Ready(d, s, put_shape(a, n, b), come_one(kind(b), n, now), Succ(n), vs.push(v), Table::push_all(flat(b))(t))
+    {
+        match b {
+            plain(w, ord) => λ is => {
+                rw(kind, come_plain(now, n, w.ty, ord));
+                one_more(h, Atom::plain(w, ord), v, is, FileWhere::here(now.size), t.push(w), Succ(now.size), false,
+                    InHeap::grows_one(t, w), push_size(h.size, w), ⟨w, (Refl(), put_place(h.size, w))⟩)
+            },
+            pool(k) => λ is =>
+                one_more(h, Atom::pool(k), v, is, FileWhere::erased, t, now.size, true,
+                    λ _ _ p => p, h.size, Refl()),
+            channel(c) => λ is =>
+                one_more(h, Atom::channel(c), v, is, FileWhere::erased, t, now.size, true,
+                    λ _ _ p => p, h.size, Refl()),
+            block(xs) => λ is => {
+                let w := Value::mk(block_ty(Width::w64), numbers(xs));
+                one_more(h, Atom::block(xs), v, is, FileWhere::here(now.size), t.push(w), Succ(now.size), true,
+                    InHeap::grows_one(t, w), push_size(h.size, w), ⟨w, (Refl(), put_place(h.size, w))⟩)
+            },
+        }
+    }
+
+    theorem add_weight(a: Shapes, n: ℕ, now: FileNow, i: ℕ, low: Below(now.ours, n), b: Atom):
+        weight(put_shape(a, n, b), come_one(kind(b), n, now).ours, i) = owns(b, i) + weight(a, now.ours, i)
+    {
+        have same_: weight(put_shape(a, n, b), now.ours, i) = weight(a, now.ours, i) :=
+            old_weight(old_shape(a, n, b), i, now.ours, low);
+        have more: weight(put_shape(a, n, b), [n, ..now.ours], i) = owns(b, i) + weight(a, now.ours, i) := {
+            rw(weight, just_put(a, n, b), same_);
+            Refl()
+        };
+        match b generalizing (same_, more) {
+            plain(w, ord) => { rw(kind, come_plain(now, n, w.ty, ord), owns); by omega },
+            pool(_) => more,
+            channel(_) => more,
+            block(_) => more,
+        }
+    }
+
+    theorem next_below(
+        n: ℕ, now: FileNow, b: Atom,
+        low: Below(now.ours, n),
+    ): Below(come_one(kind(b), n, now).ours, Succ(n)) {
+        match b {
+            plain(w, ord) => { rw(kind, come_plain(now, n, w.ty, ord)); add_below(low, false) },
+            pool(_) => add_below(low, true),
+            channel(_) => add_below(low, true),
+            block(_) => add_below(low, true),
+        }
+    }
+
+    theorem come_weight(i: ℕ, xs: List<Atom>):
+        (a: Shapes)
+            → (n: ℕ)
+            → (now: FileNow)
+            → Below(now.ours, n)
+            → weight(put_shapes(xs)(n, a), come(kinds(xs))(n, now).ours, i) = count(xs, i) + weight(a, now.ours, i)
+    {
+        match xs {
+            [] => λ a n now low => { rw(count); by omega },
+            [b, ..xs] with (ih) => λ a n now low => {
+                have head := add_weight(a, n, now, i, low, b);
+                have rest := ih(put_shape(a, n, b), Succ(n), come_one(kind(b), n, now), next_below(n, now, b, low));
+                have end_: weight(put_shapes([b, ..xs])(n, a), come(kinds([b, ..xs]))(n, now).ours, i) =
+                    count(xs, i) + weight(put_shape(a, n, b), come_one(kind(b), n, now).ours, i) := rest;
+                rw(end_, head, count);
+                by omega
+            },
+        }
+    }
+
+    theorem push_flats(b: Atom, xs: List<Atom>, t: Table<Value>):
+        Table::push_all(flats([b, ..xs]))(t) = Table::push_all(flats(xs))(Table::push_all(flat(b))(t))
+    {
+        match b {
+            plain(_, _) => Refl(),
+            pool(_) => Refl(),
+            channel(_) => Refl(),
+            block(_) => Refl(),
+        }
+    }
+
+    theorem come_values(d: Disk, s: Streams, xs: List<Atom>):
+        (a: Shapes)
+            → (now: FileNow)
+            → (n: ℕ)
+            → (vs, t: Table<Value>)
+            → (ys: List<Value>)
+            → Ready(d, s, a, now, n, vs, t)
+            → Hold(d, s, xs)(ys)
+            → Ready(d, s, put_shapes(xs)(n, a), come(kinds(xs))(n, now), n + xs.len(), Table::push_all(ys)(vs), Table::push_all(flats(xs))(t))
+    {
+        match xs {
+            [] => λ a now n vs t ys h is => {
+                have eq: ys = [] := is;
+                have small: n + ([]: List<Atom>).len() = n := by omega;
+                rw(eq, small);
+                h
+            },
+            [b, ..xs] with (ih) => λ a now n vs t ys h => match ys {
+                [] => λ no => false_elim(no),
+                [v, ..ys] => λ is => {
+                    have eq: n + [b, ..xs].len() = Succ(n) + xs.len() := by omega;
+                    rw(eq, push_flats(b, xs, t));
+                    ih(put_shape(a, n, b), come_one(kind(b), n, now), Succ(n), vs.push(v), Table::push_all(flat(b))(t), ys,
+                        come_value(h, b, v, is.fst), is.snd)
+                },
+            },
+        }
+    }
+}

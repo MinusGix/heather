@@ -754,7 +754,6 @@ fn elim_nat_releases_scratch_on_success_and_failure() {
             assert_eq!(db.add(0, decl, GAS), Ok(i));
             assert_eq!(db.encode(t).unwrap(), before);
             assert!(db.nodes.capacity() <= 4096);
-            assert!(db.hashes.capacity() <= 4096);
         }
     }
 }

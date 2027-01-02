@@ -8,7 +8,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Clone)]
+use std::sync::{Arc, OnceLock, RwLock};
+
+#[derive(Clone, Default)]
 pub struct Source {
     pub path: PathBuf,
     pub text: String,
@@ -21,6 +23,16 @@ pub struct Source {
     /// Imports that lead nowhere, and lines among them that can't be read. Only
     /// [discover_every] returns a file that has any.
     pub refused: Vec<(Span, String)>,
+    /// Lazily memoized SHA-256 digest of `text` so callers never hash unchanged text twice.
+    #[doc(hidden)]
+    pub cached_hash: OnceLock<[u8; 32]>,
+}
+
+impl Source {
+    #[inline]
+    pub fn text_hash(&self) -> [u8; 32] {
+        *self.cached_hash.get_or_init(|| super::digest(self.text.as_bytes()))
+    }
 }
 
 struct Frame {
@@ -91,7 +103,9 @@ impl Roots {
     fn holding(&self, from: &Path, names: &[&str]) -> &Path {
         let own = self.of(from);
         match &self.library {
-            Ok(library) if !has(own, names[0]) && has(library, names[0]) => library,
+            // A library file can only import from the library. Looking up
+            // each first component on disk would choose the same folder.
+            Ok(library) if own != library && !has(own, names[0]) && has(library, names[0]) => library,
             _ => own,
         }
     }
@@ -185,7 +199,29 @@ fn module_name(roots: &Roots, path: &Path) -> String {
         .replace(std::path::MAIN_SEPARATOR, "::")
 }
 
+type CanonCache = std::sync::RwLock<HashMap<PathBuf, PathBuf>>;
+
+fn canonical_cached(target: &Path, cache: Option<&CanonCache>) -> io::Result<PathBuf> {
+    if let Some(cache) = cache
+        && let Ok(guard) = cache.read()
+        && let Some(hit) = guard.get(target)
+    {
+        return Ok(hit.clone());
+    }
+    let resolved = target.canonicalize()?;
+    if let Some(cache) = cache
+        && let Ok(mut guard) = cache.write()
+    {
+        guard.insert(target.to_path_buf(), resolved.clone());
+    }
+    Ok(resolved)
+}
+
 fn resolve_import(roots: &Roots, path: &Path, names: &[&str]) -> Result<PathBuf, String> {
+    resolve_import_cached(roots, path, names, None)
+}
+
+fn resolve_import_cached(roots: &Roots, path: &Path, names: &[&str], cache: Option<&CanonCache>) -> Result<PathBuf, String> {
     let own = roots.of(path);
     let mut target = roots.holding(path, names).to_owned();
     let mut rest = names;
@@ -207,10 +243,10 @@ fn resolve_import(roots: &Roots, path: &Path, names: &[&str]) -> Result<PathBuf,
     target.extend(rest);
     target.set_extension("hthr");
     let fail = |reason: String| format!("cannot import {} ({}): {reason}", names.join("::"), target.display());
-    if names[0] == "std" && !target.is_file() && let Err(missing) = &roots.library && !missing.is_empty() {
+    if names[0] == "std" && let Err(missing) = &roots.library && !missing.is_empty() && !target.is_file() {
         return Err(format!("cannot import {}: {missing}", names.join("::")));
     }
-    let resolved = target.canonicalize().map_err(|e| fail(match e.kind() {
+    let resolved = canonical_cached(&target, cache).map_err(|e| fail(match e.kind() {
         io::ErrorKind::NotFound => format!("there is no such file{}", roots.advice(path, names, &target)),
         _ => e.to_string(),
     }))?;
@@ -220,17 +256,131 @@ fn resolve_import(roots: &Roots, path: &Path, names: &[&str]) -> Result<PathBuf,
     Ok(resolved)
 }
 
-fn text(path: &Path, overlays: &BTreeMap<PathBuf, String>) -> std::io::Result<String> {
-    overlays.get(path).map_or_else(|| fs::read_to_string(path), |text| Ok(text.clone()))
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    len: u64,
+    #[cfg(unix)]
+    unix: (i64, i64, i64, i64, u64, u64),
+    #[cfg(not(unix))]
+    modified: Option<std::time::SystemTime>,
+}
+
+impl FileStamp {
+    fn of(meta: &fs::Metadata) -> Self {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            Self {
+                len: meta.len(),
+                unix: (meta.mtime(), meta.mtime_nsec(), meta.ctime(), meta.ctime_nsec(), meta.ino(), meta.dev()),
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            Self { len: meta.len(), modified: meta.modified().ok() }
+        }
+    }
+}
+
+struct CachedDiskSource {
+    stamp: FileStamp,
+    text: String,
+    hash: [u8; 32],
+    raw_imports: Vec<(Vec<String>, Span)>,
+    parse_errors: Vec<(Span, String)>,
+}
+
+static DISK_FILE_CACHE: OnceLock<RwLock<HashMap<PathBuf, Arc<CachedDiskSource>>>> = OnceLock::new();
+
+fn disk_cache() -> &'static RwLock<HashMap<PathBuf, Arc<CachedDiskSource>>> {
+    DISK_FILE_CACHE.get_or_init(|| RwLock::new(HashMap::default()))
+}
+
+fn load_disk_source(path: &Path) -> io::Result<Arc<CachedDiskSource>> {
+    let meta = fs::metadata(path)?;
+    let stamp = FileStamp::of(&meta);
+    if let Ok(guard) = disk_cache().read()
+        && let Some(hit) = guard.get(path)
+        && hit.stamp == stamp
+    {
+        return Ok(Arc::clone(hit));
+    }
+    let text = fs::read_to_string(path)?;
+    let hash = super::digest(text.as_bytes());
+    let (raw_imports, parse_errors) = if text.len() <= u32::MAX as usize {
+        let ast = syntax::parse_imports(&text);
+        let errors = ast.errors.iter().map(|e| (e.span, e.describe(&text))).collect();
+        let mut imports = Vec::new();
+        for &id in &ast.roots {
+            if let Item::Import(parts) = &ast[id].kind.item {
+                let names = parts.iter().map(|n| ast[n.kind].to_owned()).collect();
+                imports.push((names, ast[id].span));
+            }
+        }
+        (imports, errors)
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    let entry = Arc::new(CachedDiskSource { stamp, text, hash, raw_imports, parse_errors });
+    if let Ok(mut guard) = disk_cache().write() {
+        if guard.len() >= 8192 {
+            guard.clear();
+        }
+        guard.insert(path.to_path_buf(), Arc::clone(&entry));
+    }
+    Ok(entry)
+}
+
+fn frame_from_disk(
+    roots: &Roots,
+    path: PathBuf,
+    overlays: &BTreeMap<PathBuf, String>,
+    cache: Option<&CanonCache>,
+) -> Result<Frame, Result<String, io::Error>> {
+    if let Some(overlay) = overlays.get(&path) {
+        return frame_cached(roots, path, overlay.clone(), cache).map_err(Ok);
+    }
+    let cached = load_disk_source(&path).map_err(Err)?;
+    if cached.text.len() > u32::MAX as usize {
+        return Err(Ok(format!("{}: source exceeds 32-bit span limit", path.display())));
+    }
+    let mut refused = cached.parse_errors.clone();
+    let mut pending = Vec::with_capacity(cached.raw_imports.len());
+    for (names_owned, span) in &cached.raw_imports {
+        let names: Vec<&str> = names_owned.iter().map(String::as_str).collect();
+        match resolve_import_cached(roots, &path, &names, cache) {
+            Ok(resolved) => pending.push((resolved, *span)),
+            Err(reason) => refused.push((*span, reason)),
+        }
+    }
+    let name = module_name(roots, &path);
+    Ok(Frame {
+        file: Source {
+            library: roots.in_library(&path),
+            entry: false,
+            path,
+            text: cached.text.clone(),
+            name,
+            imports: Vec::new(),
+            refused,
+            cached_hash: OnceLock::from(cached.hash),
+        },
+        pending: pending.into_iter(),
+    })
 }
 
 fn frame(roots: &Roots, path: PathBuf, text: String) -> Result<Frame, String> {
+    frame_cached(roots, path, text, None)
+}
+
+fn frame_cached(roots: &Roots, path: PathBuf, text: String, cache: Option<&CanonCache>) -> Result<Frame, String> {
     if text.len() > u32::MAX as usize {
         return Err(format!(
             "{}: source exceeds 32-bit span limit",
             path.display()
         ));
     }
+    let hash = super::digest(text.as_bytes());
     let ast = syntax::parse_imports(&text);
     let mut refused: Vec<_> = ast.errors.iter().map(|e| (e.span, e.describe(&text))).collect();
     let mut pending = Vec::new();
@@ -240,7 +390,7 @@ fn frame(roots: &Roots, path: PathBuf, text: String) -> Result<Frame, String> {
         };
         let span = ast[id].span;
         let names: Vec<_> = parts.iter().map(|n| ast[n.kind]).collect();
-        match resolve_import(roots, &path, &names) {
+        match resolve_import_cached(roots, &path, &names, cache) {
             Ok(resolved) => pending.push((resolved, span)),
             Err(reason) => refused.push((span, reason)),
         }
@@ -255,6 +405,7 @@ fn frame(roots: &Roots, path: PathBuf, text: String) -> Result<Frame, String> {
             name,
             imports: Vec::new(),
             refused,
+            cached_hash: OnceLock::from(hash),
         },
         pending: pending.into_iter(),
     })
@@ -337,20 +488,14 @@ pub fn discover_for_editor(
             }
             None => {}
         }
-        let child_text = match overlays.get(&resolved) {
-            Some(overlay) => overlay.clone(),
-            None => match fs::read_to_string(&resolved) {
-                Ok(t) => t,
-                Err(e) => {
-                    errors.push((span, format!("cannot read {}: {e}", resolved.display())));
-                    continue;
-                }
-            },
-        };
-        let child = match frame(&roots, resolved.clone(), child_text) {
+        let child = match frame_from_disk(&roots, resolved.clone(), overlays, Some(&found.canon)) {
             Ok(frame) => frame,
-            Err(err) => {
+            Err(Ok(err)) => {
                 errors.push((span, err));
+                continue;
+            }
+            Err(Err(e)) => {
+                errors.push((span, format!("cannot read {}: {e}", resolved.display())));
                 continue;
             }
         };
@@ -397,18 +542,26 @@ pub fn discover(entry: &Path, root: Option<&Path>, text: String) -> Result<Vec<S
 }
 
 /// Several entries as one list. Each file is read once.
-pub fn discover_all(entries: &[&Path], roots: impl Into<Roots>) -> Result<Vec<Source>, String> { discover_entries(entries, Search::new(roots.into())?) }
+pub fn discover_all(entries: &[&Path], roots: impl Into<Roots>) -> Result<Vec<Source>, String> {
+    Ok(Search::start(entries, roots)?.into_files())
+}
 
 /// The same, also with files that have an import that leads nowhere.
 pub fn discover_every(entries: &[&Path], roots: impl Into<Roots>) -> Result<Vec<Source>, String> {
-    discover_entries(entries, Search { every: true, ..Search::new(roots.into())? })
+    Ok(discover_entries(entries, Search { every: true, ..Search::new(roots.into())? })?.into_files())
 }
 
-fn discover_entries(entries: &[&Path], mut found: Search) -> Result<Vec<Source>, String> {
+fn discover_entries(entries: &[&Path], mut found: Search) -> Result<Search, String> {
     let roots = &found.roots;
+    let canon = &found.canon;
+    let empty_overlays = BTreeMap::new();
     let frames = super::schedule::map(entries, |entry| {
-        let text = fs::read_to_string(entry).map_err(|e| format!("{}: {e}", entry.display()))?;
-        let mut f = frame(roots, canonical(entry)?, text)?;
+        let resolved = canonical_cached(entry, Some(canon)).map_err(|e| format!("{}: {e}", entry.display()))?;
+        let mut f = match frame_from_disk(roots, resolved, &empty_overlays, Some(canon)) {
+            Ok(f) => f,
+            Err(Ok(msg)) => return Err(msg),
+            Err(Err(e)) => return Err(format!("{}: {e}", entry.display())),
+        };
         f.file.entry = true;
         Ok(f)
     });
@@ -428,13 +581,17 @@ fn discover_entries(entries: &[&Path], mut found: Search) -> Result<Vec<Source>,
         // Another entry may have imported it.
         if let Some(frame) = found.read.remove(&path) { found.visit(frame)? }
     }
-    first.map_or(Ok(found.order), Err)
+    first.map_or(Ok(found), Err)
 }
 
-struct Search {
+/// One search in import order. A build can inspect its files before
+/// choosing more entries. Start a new search to see edits.
+pub struct Search {
     roots: Roots,
     /// Go on after a file with imports that lead nowhere.
     every: bool,
+    /// Shared canonicalize() cache across all imports discovered in this search.
+    canon: CanonCache,
     /// Files that were read before their turn. An entry stays here until
     /// something imports it.
     read: HashMap<PathBuf, Frame>,
@@ -444,8 +601,33 @@ struct Search {
 }
 
 impl Search {
+    pub fn start(entries: &[&Path], roots: impl Into<Roots>) -> Result<Self, String> {
+        discover_entries(entries, Self::new(roots.into())?)
+    }
+
+    pub fn files(&self) -> &[Source] { &self.order }
+    pub fn into_files(self) -> Vec<Source> { self.order }
+
+    /// As if `entry` had been last in the original list. An earlier
+    /// import can itself become an entry. Keep its text and position.
+    pub fn with_entry(mut self, entry: &Path) -> Result<Self, String> {
+        let path = canonical_cached(entry, Some(&self.canon)).map_err(|e| format!("{}: {e}", entry.display()))?;
+        if let Some(file) = self.order.iter_mut().find(|f| f.path == path) {
+            file.entry = true;
+            return Ok(self)
+        }
+        discover_entries(&[entry], self)
+    }
+
     fn new(roots: Roots) -> Result<Self, String> {
-        Ok(Self { roots: roots.canonical()?, every: false, read: HashMap::default(), visited: HashMap::default(), order: Vec::new() })
+        Ok(Self {
+            roots: roots.canonical()?,
+            every: false,
+            canon: CanonCache::new(HashMap::default()),
+            read: HashMap::default(),
+            visited: HashMap::default(),
+            order: Vec::new(),
+        })
     }
 
     fn visit(&mut self, entry: Frame) -> Result<(), String> {
@@ -467,7 +649,8 @@ impl Search {
             next.retain(|path| !self.visited.contains_key(path) && !self.read.contains_key(path));
             if next.is_empty() { return }
             let roots = &self.roots;
-            let frames = super::schedule::map(&next, |path| frame(roots, path.clone(), text(path, overlays).ok()?).ok());
+            let canon = &self.canon;
+            let frames = super::schedule::map(&next, |path| frame_from_disk(roots, path.clone(), overlays, Some(canon)).ok());
             next = frames.iter().flatten().flat_map(Frame::paths).collect();
             self.read.extend(frames.into_iter().flatten().map(|frame| (frame.file.path.clone(), frame)));
         }
@@ -519,17 +702,18 @@ impl Search {
                 None => {
                     let child = match self.read.remove(&path) {
                         Some(frame) => frame,
-                        None => {
-                            let text = text(&path, overlays).map_err(|e| {
-                                diagnostic(
+                        None => match frame_from_disk(&self.roots, path.clone(), overlays, Some(&self.canon)) {
+                            Ok(frame) => frame,
+                            Err(Ok(err)) => return Err(err),
+                            Err(Err(e)) => {
+                                return Err(diagnostic(
                                     &label(&top.file.path),
                                     &top.file.text,
                                     span,
                                     &format!("cannot read {}: {e}", path.display()),
-                                )
-                            })?;
-                            frame(&self.roots, path.clone(), text)?
-                        }
+                                ));
+                            }
+                        },
                     };
                     self.accept(&child.file)?;
                     self.visited.insert(path, Some(base + stack.len()));
@@ -541,15 +725,20 @@ impl Search {
     }
 }
 
-/// Prefer a path relative to the working directory.
-pub fn label(path: &Path) -> String {
-    std::env::current_dir()
-        .ok()
-        .and_then(|dir| dir.canonicalize().ok())
-        .and_then(|dir| path.strip_prefix(dir).ok().map(Path::to_owned))
+pub(super) fn current_dir_canon() -> Option<PathBuf> {
+    std::env::current_dir().ok().and_then(|dir| dir.canonicalize().ok())
+}
+
+pub(super) fn label_with_cwd(path: &Path, cwd: Option<&Path>) -> String {
+    cwd.and_then(|dir| path.strip_prefix(dir).ok().map(Path::to_owned))
         .unwrap_or_else(|| path.to_owned())
         .to_string_lossy()
         .into_owned()
+}
+
+/// Prefer a path relative to the working directory.
+pub fn label(path: &Path) -> String {
+    label_with_cwd(path, current_dir_canon().as_deref())
 }
 
 /// The line and the column of a byte in a source, both counted from 1.
@@ -558,12 +747,7 @@ pub fn position(source: &str, at: usize) -> (usize, usize) {
     (before.matches('\n').count() + 1, before.rsplit('\n').next().unwrap().chars().count() + 1)
 }
 
-/// Further lines of the message, such as a goal and its context, follow the
-/// excerpt so that the location and its source stay together.
-pub fn diagnostic(path: &str, source: &str, span: Span, message: &str) -> String {
-    let (message, details) = message
-        .split_once('\n')
-        .map_or((message, String::new()), |(m, rest)| (m, format!("\n{rest}")));
+fn render_excerpt(source: &str, span: Span, marker: char) -> (usize, usize, String) {
     let start = source.floor_char_boundary(span.start as usize);
     let before = &source[..start];
     let (line, col) = position(source, start);
@@ -581,8 +765,37 @@ pub fn diagnostic(path: &str, source: &str, span: Span, message: &str) -> String
         .chars()
         .count()
         .max(1);
-    format!(
-        "{path}:{line}:{col}: error: {message}\n{text}\n{pad}{}{details}",
-        "^".repeat(width)
-    )
+    (line, col, format!("{text}\n{pad}{}", marker.to_string().repeat(width)))
+}
+
+/// Further lines of the message, such as a goal and its context, follow the
+/// excerpt so that the location and its source stay together.
+pub fn diagnostic(path: &str, source: &str, span: Span, message: &str) -> String {
+    diagnostic_with_notes(path, source, span, message, &[])
+}
+
+/// Like [`diagnostic`], also rendering secondary spanned `note:` excerpts right
+/// beneath the primary location (before any trailing detail/help lines).
+pub fn diagnostic_with_notes(
+    path: &str,
+    source: &str,
+    span: Span,
+    message: &str,
+    notes: &[(Span, String)],
+) -> String {
+    let (message, details) = message
+        .split_once('\n')
+        .map_or((message, String::new()), |(m, rest)| (m, format!("\n{rest}")));
+    let (line, col, excerpt) = render_excerpt(source, span, '^');
+    let mut out = format!("{path}:{line}:{col}: error: {message}\n{excerpt}");
+    for (nspan, nmsg) in notes {
+        if nspan.end > 0 {
+            let (nline, ncol, nexcerpt) = render_excerpt(source, *nspan, '-');
+            out += &format!("\n{path}:{nline}:{ncol}: note: {nmsg}\n{nexcerpt}");
+        } else {
+            out += &format!("\n  note: {nmsg}");
+        }
+    }
+    out += &details;
+    out
 }

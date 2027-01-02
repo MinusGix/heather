@@ -1,0 +1,154 @@
+// The correspondence between the two tables of values. The source table
+// depends on future replies. Every ordinary place and every live file place
+// has a fixed shape, and its runtime words are already in the target table.
+import self::file_frame;
+import self::file_spend;
+import self::in_step;
+
+namespace Native::Owning::InFiles {
+    fn Placed(t: Table<Value>, p: FileWhere, a: Atom) → Sort {
+        match p {
+            erased => flat(a) = [],
+            here(k) => ∃ v: Value, (flat(a) = [v]) × (t.get(k) = Some(v)),
+        }
+    }
+
+    theorem placed_grows(
+        { t, u: Table<Value> },
+        g: InHeap::Grows(t, u),
+        p: FileWhere, a: Atom,
+    ): Placed(t, p, a) → Placed(u, p, a) {
+        match p {
+            erased => λ h => h,
+            here(k) => λ h => ⟨h.witness, (h.proof.fst, g(k, h.witness, h.proof.snd))⟩,
+        }
+    }
+
+    struct Ready(d: Disk, s: Streams, a: Shapes, now: FileNow, n: ℕ, vs, t: Table<Value>) {
+        old: vs.size = n,
+        size: t.size = now.size,
+        there: t.get(now.disk) = Some(disk(d)),
+        low: Below(now.ours, n),
+        at_: (x: ℕ) → (v: Value) → vs.get(x) = Some(v)
+            → (is_file_ty(v.ty) = true → Member(x, now.ours))
+            → Holds(d, s, a(x), v) × Placed(t, now.places(x), a(x)),
+    }
+
+    fn put_shape(a: Shapes, n: ℕ, b: Atom) → Shapes { λ j => if j = n { b } else { a(j) } }
+
+    fn put_shapes(xs: List<Atom>) → ℕ → Shapes → Shapes {
+        match xs {
+            [] => λ _ a => a,
+            [b, .._] with (ih) => λ n a => ih(Succ(n), put_shape(a, n, b)),
+        }
+    }
+
+    fn Older(a, b: Shapes, n: ℕ) → Sort { (x: ℕ) → x < n → b(x) = a(x) }
+
+    theorem just_put(a: Shapes, n: ℕ, b: Atom): put_shape(a, n, b)(n) = b {
+        rw(put_shape);
+        if yes: n = n { Refl() } else { false_elim(yes(Refl())) }
+    }
+
+    theorem old_shape(a: Shapes, n: ℕ, b: Atom): Older(a, put_shape(a, n, b), n) {
+        λ j low => {
+            rw(put_shape);
+            if same_: j = n { false_elim(lt_irrefl(n, eq_subst_r(λ (k: ℕ) => k < n, same_, low))) } else { Refl() }
+        }
+    }
+
+    theorem put_older(xs: List<Atom>): (n: ℕ) → (a: Shapes) → Older(a, put_shapes(xs)(n, a), n) {
+        match xs {
+            [] => λ n a j low => Refl(),
+            [b, ..xs] with (ih) => λ n a j low =>
+                Eq::trans(ih(Succ(n), put_shape(a, n, b), j, by omega), old_shape(a, n, b, j, low)),
+        }
+    }
+
+    theorem old_weight(
+        { a, b: Shapes }, { n: ℕ },
+        older: Older(a, b, n),
+        i: ℕ, xs: List<ℕ>,
+    ): Below(xs, n) → weight(b, xs, i) = weight(a, xs, i) {
+        match xs {
+            [] => λ _ => Refl(),
+            [v, ..xs] with (ih) => λ low => {
+                rw(weight, older(v, low(v, Inl(Refl()))), ih(λ j h => low(j, Inr(h))));
+                Refl()
+            },
+        }
+    }
+
+    theorem just_where(p: ℕ → FileWhere, n: ℕ, w: FileWhere): put_where(p, n, w)(n) = w {
+        rw(put_where);
+        if yes: n = n { Refl() } else { false_elim(yes(Refl())) }
+    }
+
+    theorem old_where(p: ℕ → FileWhere, n: ℕ, w: FileWhere, j: ℕ, low: j < n): put_where(p, n, w)(j) = p(j) {
+        rw(put_where);
+        if same_: j = n { false_elim(lt_irrefl(n, eq_subst_r(λ (k: ℕ) => k < n, same_, low))) } else { Refl() }
+    }
+
+    fn add_live(n: ℕ, xs: List<ℕ>, live: Bool) → List<ℕ> { Bool::select(live, [n, ..xs], xs) }
+
+    theorem add_below({ n: ℕ }, { xs: List<ℕ> }, low: Below(xs, n), live: Bool): Below(add_live(n, xs, live), Succ(n)) {
+        match live {
+            false => λ j p => { have h := low(j, p); by omega },
+            true => λ j h => match h {
+                Inl(eq) => by omega,
+                Inr(p) => { have h := low(j, p); by omega },
+            },
+        }
+    }
+
+    theorem add_older(n: ℕ, xs: List<ℕ>, live: Bool, j: ℕ, low: j < n):
+        Member(j, add_live(n, xs, live)) → Member(j, xs)
+    {
+        match live {
+            false => λ h => h,
+            true => λ h => match h {
+                Inl(eq) => false_elim(lt_irrefl(n, eq_subst_r(λ (k: ℕ) => k < n, eq, low))),
+                Inr(p) => p,
+            },
+        }
+    }
+
+    // The three layouts differ only in the new value and whether it is linear.
+    theorem one_more(
+        { d: Disk }, { s: Streams }, { a: Shapes }, { now: FileNow }, { n: ℕ }, { vs, t: Table<Value> },
+        h: Ready(d, s, a, now, n, vs, t),
+        b: Atom, v: Value,
+        is: Holds(d, s, b, v),
+        w: FileWhere, u: Table<Value>, k: ℕ, live: Bool,
+        g: InHeap::Grows(t, u),
+        size: u.size = k,
+        pos: Placed(u, w, b),
+    ):
+        Ready(d, s, put_shape(a, n, b), FileNow::mk(k, now.disk, add_live(n, now.ours, live), put_where(now.places, n, w)), Succ(n), vs.push(v), u)
+    {
+        have old: vs.push(v).size = Succ(n) := {
+            have eq := h.old;
+            have more: vs.push(v).size = vs.size + 1 := Refl();
+            by omega
+        };
+        Ready::mk(
+            old, size, g(now.disk, disk(d), h.there), add_below(h.low, live),
+            λ j y place used => {
+                if eq: j = n {
+                    have same_: y = v := Option::some_inj(place.symm.trans(
+                        cong_fn(vs.push(v).get(), eq.trans(h.old.symm)).trans(Table::get_newest(vs, v))
+                    ));
+                    rw(eq, same_, just_where(now.places, n, w));
+                    (is, pos)
+                } else {
+                    have low: j < n := { have lt := Table::get_below(_, j, y, place); by omega };
+                    have prev: vs.get(j) = Some(y) :=
+                        Eq::trans(Table::get_older(vs, v, j, { have e := h.old; by omega }).symm, place);
+                    let was := h.at_(j, y, prev, λ file => add_older(n, now.ours, live, j, low, used(file)));
+                    rw(old_where(now.places, n, w, j, low));
+                    (was.fst, placed_grows(g, _, _, was.snd))
+                }
+            },
+        )
+    }
+}

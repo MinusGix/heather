@@ -165,7 +165,11 @@ impl<'s> Ast<'s> {
             names.bind(&x.kind);
             match &x.kind {
                 Expr::Lambda(params, _) => found.extend(params.iter().map(|p| p.kind.name.kind)),
-                Expr::Block(ss, _) => for &s in ss { if let Stmt::For { capture, .. } = &self[s].kind { found.insert(capture.kind); } },
+                Expr::Block(ss, _) => for &s in ss {
+                    let mut cur = s;
+                    while let Stmt::Defer(inner) = self[cur].kind { cur = inner; }
+                    if let Stmt::For { capture, .. } = &self[cur].kind { found.insert(capture.kind); }
+                },
                 _ => {}
             }
         }

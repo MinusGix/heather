@@ -22,6 +22,9 @@ The first two are what most functions satisfy for simple reasons, and what hurts
 
 **Done when** the first two are proved for one function of a C library as `gcc -O2` compiles it, without a proof written for that function.
 
+**Resolved (2026-12-30):** Implemented in [`lib/x86/Thread/Foreign.hthr`](../lib/x86/Thread/Foreign.hthr), [`lib/x86/Thread/ForeignSummary.hthr`](../lib/x86/Thread/ForeignSummary.hthr), [`lib/native/object/foreign_checked.hthr`](../lib/native/object/foreign_checked.hthr), and `heather inspect <obj.o> --audit [--audit-fn <sym>] [--emit-proof <file.hthr>]` ([`crates/k1-cli/src/inspect/audit.rs`](../crates/k1-cli/src/inspect/audit.rs), tested in [`crates/k1-cli/tests/foreign_audit.rs`](../crates/k1-cli/tests/foreign_audit.rs)). Automatically proves properties 1, 2, and 3 (plus dual Intel+AMD decoding, kernel-checked `Elf::Raw::func_bytes` symbol slicing, and multicore `X86Machine` soundness) with **0 axioms** and standalone kernel wire replay (`--proof --replay`) on real `gcc -O2` and x86-64 assembly functions across acyclic/`cmov`, stack frames/spills/red zone/`leave`, pure/spin loops (`∀ k`), and read-only & 2x-unrolled mutating `u8`/`u64` buffer loops, while refusing unsafe writes, clobbered callee-saved registers, unbalanced `rsp`, and unresolved call relocations. Broader coverage (multi-buffer loops, SIMD/FP, inter-procedural calls, automatic functional specs) continues under [[foreign-binary-contracts]].
+
+
 ## Log
 
 - 2026-12-30: [frame.py](../examples/c/frame.py) and [the machine theorem](../examples/c/frame/machine.hthr)

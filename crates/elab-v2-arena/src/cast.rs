@@ -21,7 +21,7 @@ pub(super) enum Kind { Nat, Of(u32), Any }
 impl Module {
     /// The types that a function declared `as ↑` goes between, or why it can't be one.
     pub(super) fn step_of(&self, id: u32) -> std::result::Result<(Kind, Kind), &'static str> {
-        let modes = self.modes.get(&id).map_or(&[][..], Vec::as_slice);
+        let modes = self.modes_of(id);
         let db = self.db.borrow();
         let (mut ty, mut from) = (db.decl_type(id).map_err(|_| "it has no type")?, None);
         let kind = |mut x| loop {

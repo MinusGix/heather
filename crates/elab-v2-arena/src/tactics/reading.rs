@@ -589,6 +589,10 @@ impl Reading {
         self.done.clear();
         self.steps.clear();
     }
+
+    pub(super) fn cache_len(&self) -> usize {
+        self.done.len() + self.unknowns.len() + self.seen.len()
+    }
 }
 
 /// What it takes to say where a variable or a universe of an instance is.

@@ -64,8 +64,10 @@ fn only_what_changed_is_opened() {
     for file in fs::read_dir(heather_k1_modules::folder(&p.0.join("cache")).join("receipts")).unwrap() {
         let path = file.unwrap().path();
         let mut bytes = fs::read(&path).unwrap();
-        bytes[40] ^= 1;
-        fs::write(path, bytes).unwrap();
+        if bytes.len() > 40 {
+            bytes[40] ^= 1;
+            fs::write(path, bytes).unwrap();
+        }
     }
     let damaged = p.check("top");
     assert_eq!((damaged.modules.len(), damaged.checked.len()), (4, 0));

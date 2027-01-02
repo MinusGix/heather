@@ -98,6 +98,7 @@ namespace Native {
             take_block(_) => 0,
             write_block(_) => 1,
             read_block(_) => 1,
+            clear_block(_) => 0,
             size_of_block(_) => 0,
             part_of_block(_) => 0,
         }

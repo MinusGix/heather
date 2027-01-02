@@ -1,7 +1,7 @@
 use super::*;
 use heather_k1_store as store;
-use std::{fs::File, io::{Cursor, Read, Seek, Write}, path::PathBuf,
-    sync::{Mutex, OnceLock, atomic::{AtomicU64, Ordering}}};
+use std::{fs::File, io::{Read, Seek, Write}, path::PathBuf,
+    sync::{OnceLock, atomic::{AtomicU64, Ordering}}};
 
 /// Process-local verified import snapshot captured after `Contents::check`,
 /// allowing subsequent importers to bypass wire decoding, `FactTable` lookup,
@@ -13,11 +13,67 @@ pub(super) struct VerifiedImport {
     pub deps: Box<[(u32, Hash)]>,
     pub head_keys: Option<heather_elab_v2_arena::CachedHeadKeys>,
     pub parent_keys: Option<heather_elab_v2_arena::CachedParentKeys>,
+    pub calling: OnceLock<heather_elab_v2_arena::CachedCalling>,
+}
+
+/// Lock-free location of a packed body slice (either inline in `seg-*.k1p` or
+/// lazily opened from `proof-*.k1p` only when an opaque proof is requested).
+#[derive(Debug)]
+enum BodyLoc {
+    Hot {
+        file: Arc<pack::PackFile>,
+        offset: u64,
+        len: u32,
+        checksum: u64,
+    },
+    Cold {
+        store: Arc<pack::PackStore>,
+        pack_id: u64,
+        offset: u64,
+        len: u32,
+        checksum: u64,
+    },
+}
+
+impl BodyLoc {
+    fn read(&self) -> Result<Vec<u8>> {
+        match self {
+            BodyLoc::Hot { file, offset, len, checksum } => file.read_checked(*offset, *len, *checksum),
+            BodyLoc::Cold { store, pack_id, offset, len, checksum } => {
+                let pf = store.open_cold(*pack_id)?;
+                pf.read_checked(*offset, *len, *checksum)
+            }
+        }
+    }
+
+    fn read_from_snapshots<'a>(
+        &self,
+        hot_base: u64,
+        hot: &'a [u8],
+        cold_base: u64,
+        cold: Option<&'a [u8]>,
+    ) -> Result<&'a [u8]> {
+        let (slice, checksum) = match *self {
+            BodyLoc::Hot { offset, len, checksum, .. } => {
+                let rel = usize::try_from(offset.checked_sub(hot_base).ok_or_else(|| invalid("body bounds"))?).map_err(invalid)?;
+                let end = rel.checked_add(len as usize).ok_or_else(|| invalid("body bounds"))?;
+                (hot.get(rel..end).ok_or_else(|| invalid("body bounds"))?, checksum)
+            }
+            BodyLoc::Cold { offset, len, checksum, .. } => {
+                let cold = cold.ok_or_else(|| invalid("missing cold snapshot"))?;
+                let rel = usize::try_from(offset.checked_sub(cold_base).ok_or_else(|| invalid("body bounds"))?).map_err(invalid)?;
+                let end = rel.checked_add(len as usize).ok_or_else(|| invalid("body bounds"))?;
+                (cold.get(rel..end).ok_or_else(|| invalid("body bounds"))?, checksum)
+            }
+        };
+        if store::checksum(slice) != checksum { return Err(invalid("pack checksum")) }
+        Ok(slice)
+    }
 }
 
 #[derive(Debug)]
 struct Body {
-    location: Option<store::BodyRef>,
+    location: Option<BodyLoc>,
     signature: std::ops::Range<usize>,
     ty: OnceLock<Expr>,
     decoded: OnceLock<Decl>,
@@ -46,12 +102,170 @@ pub(super) struct PhasePart {
 
 pub(super) type InstBinderSlot = OnceLock<Option<Box<[RawInstBinder]>>>;
 
+/// Compact DAG node retained by every opened [`Segment`], enabling lazy on-demand
+/// reconstruction of transitive `dependencies`, `visible` slot order, and
+/// `RegistryView` without eagerly allocating 30,000-slot tables on every settled import.
+#[derive(Debug)]
+pub(super) struct SettledNode {
+    pub name: String,
+    pub direct_deps: Box<[Arc<SettledNode>]>,
+    deps_cell: OnceLock<Arc<[String]>>,
+    trans_cell: OnceLock<Box<[Arc<SettledNode>]>>,
+    pub own_symbols: Box<[Symbol]>,
+    pub slots: Box<[Symbol]>,
+    pub has_helpers: bool,
+    pub phase_parts: Box<[PhasePart]>,
+    pub registry_delta: Arc<RegistryDelta>,
+}
+
+impl SettledNode {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn new(
+        name: String,
+        direct_deps: Box<[Arc<SettledNode>]>,
+        deps_opt: Option<Arc<[String]>>,
+        own_symbols: Box<[Symbol]>,
+        slots: Box<[Symbol]>,
+        has_helpers: bool,
+        phase_parts: Box<[PhasePart]>,
+        registry_delta: Arc<RegistryDelta>,
+    ) -> Arc<Self> {
+        let deps_cell = OnceLock::new();
+        if let Some(d) = deps_opt {
+            let _ = deps_cell.set(d);
+        }
+        Arc::new(Self {
+            name,
+            direct_deps,
+            deps_cell,
+            trans_cell: OnceLock::new(),
+            own_symbols,
+            slots,
+            has_helpers,
+            phase_parts,
+            registry_delta,
+        })
+    }
+
+    pub(super) fn transitive_nodes(&self) -> &[Arc<SettledNode>] {
+        self.trans_cell.get_or_init(|| {
+            let mut seen = HashSet::default();
+            let mut nodes = Vec::new();
+            for dep in &self.direct_deps {
+                for anc in dep.transitive_nodes() {
+                    if seen.insert(anc.name.as_str()) {
+                        nodes.push(Arc::clone(anc));
+                    }
+                }
+                if seen.insert(dep.name.as_str()) {
+                    nodes.push(Arc::clone(dep));
+                }
+            }
+            nodes.into_boxed_slice()
+        })
+    }
+
+    pub(super) fn dependencies(&self) -> &Arc<[String]> {
+        self.deps_cell.get_or_init(|| {
+            self.transitive_nodes().iter().map(|n| n.name.clone()).collect::<Vec<_>>().into()
+        })
+    }
+
+    pub(super) fn imported_slots(&self) -> Vec<Symbol> {
+        let trans = self.transitive_nodes();
+        let mut parts: Vec<(&SettledNode, &PhasePart)> = Vec::with_capacity(trans.len());
+        let mut cap = 0usize;
+        for node in trans {
+            cap += node.own_symbols.len();
+            for p in &node.phase_parts {
+                parts.push((node, p));
+            }
+        }
+        parts.sort_by_key(|&(_, p)| p.phase);
+        let mut slots = Vec::with_capacity(cap);
+        let mut seen_helpers = HashSet::default();
+        for (node, part) in parts {
+            let own = &node.own_symbols[part.rows.clone()];
+            if !node.has_helpers {
+                slots.extend_from_slice(own);
+            } else {
+                for &sym in own {
+                    if sym.is_helper() && !seen_helpers.insert(sym.text()) {
+                        continue;
+                    }
+                    slots.push(sym);
+                }
+            }
+        }
+        slots
+    }
+
+    pub(super) fn registry_view(&self) -> Arc<RegistryView> {
+        let slots = self.imported_slots();
+        let ids = Slots::of(&slots);
+        let trans = self.transitive_nodes();
+        let mut nodes: Vec<&SettledNode> = Vec::new();
+        let mut raw_deltas: Vec<&RegistryDelta> = Vec::new();
+        for node in trans {
+            if node.registry_delta.is_empty() { continue; }
+            nodes.push(node);
+            raw_deltas.push(&node.registry_delta);
+        }
+        let view = RegistryView::merge_relocated(&raw_deltas, |idx, id| {
+            let sym = nodes[idx].slots.get(id as usize).ok_or_else(|| invalid("registry slot"))?;
+            ids.get(sym).ok_or_else(|| invalid("registry import"))
+        }).unwrap_or_default();
+        Arc::new(view)
+    }
+}
+
+/// On-demand [`RegistryView`] handle on [`Segment`]. Pre-populated when a segment
+/// is compiled or planned directly, and computed lazily on first dereference for
+/// Case-A settled dependency segments.
+#[derive(Clone)]
+pub struct LazyRegistryView {
+    cell: Arc<OnceLock<Arc<RegistryView>>>,
+    node: Option<Arc<SettledNode>>,
+}
+
+impl LazyRegistryView {
+    pub(super) fn ready(view: Arc<RegistryView>) -> Self {
+        Self { cell: Arc::new(OnceLock::from(view)), node: None }
+    }
+
+    pub(super) fn deferred(node: Arc<SettledNode>) -> Self {
+        Self { cell: Arc::new(OnceLock::new()), node: Some(node) }
+    }
+
+    pub(super) fn arc(&self) -> &Arc<RegistryView> {
+        self.cell.get_or_init(|| {
+            self.node.as_ref().map_or_else(|| Arc::new(RegistryView::default()), |n| n.registry_view())
+        })
+    }
+}
+
+impl std::ops::Deref for LazyRegistryView {
+    type Target = RegistryView;
+    fn deref(&self) -> &RegistryView { self.arc() }
+}
+
+impl PartialEq for LazyRegistryView {
+    fn eq(&self, other: &Self) -> bool { **self == **other }
+}
+
+impl std::fmt::Debug for LazyRegistryView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { (**self).fmt(f) }
+}
+
 /// Precomputed per-segment intrinsic metadata, computed once at segment creation
 /// so every downstream importer avoids rescanning declarations or re-parsing names.
 #[derive(Debug)]
 pub(super) struct SegmentMeta {
+    pub init_phase: u8,
     pub has_helpers: bool,
     pub phase_parts: Box<[PhasePart]>,
+    pub widths: Box<[u16]>,
+    pub runs: Box<[(String, Box<[String]>)]>,
     /// For each own row when `!has_helpers`: `(root, group_first_local, group_width)`.
     pub row_groups: Box<[(u32, u32, u32)]>,
     pub nominal_heads: Box<[(&'static str, Symbol)]>,
@@ -71,24 +285,40 @@ pub struct Segment {
     /// How often that elaboration began again from the first declaration.
     pub restarts: usize,
     pub(super) source: String,
-    path: PathBuf,
+    key: Hash,
+    header_hash: Hash,
+    exported_rows_hash: Hash,
+    has_test_reads: bool,
+    seen_ok: bool,
+    row_tags: Box<[u8]>,
+    pack: Arc<pack::PackStore>,
+    hot_file: Arc<pack::PackFile>,
+    hot_off: u64,
+    hot_len: u32,
+    cold_pack: u64,
+    cold_off: u64,
+    cold_len: u32,
     registry_hash: Hash,
+    delta_location: Option<BodyLoc>,
     /// Only declarations and directives published by this unit.
     pub registry_delta: RegistryDelta,
     pub registry_reads: RegistryReads,
     /// Deduplicated transitive imports in this segment's slot numbering.
     /// With the numbers that [Self::visible] takes.
-    pub registry_view: Arc<RegistryView>,
-    file: Mutex<File>,
-    pub(super) dependencies: Arc<[String]>,
+    pub registry_view: LazyRegistryView,
+    pub(super) settled_node: Arc<SettledNode>,
     imports: Vec<String>,
     /// The declarations that a number in here stands for: the imports that it
     /// loaded, and then its own. So nothing here changes if an import has one more.
     slots: Vec<Symbol>,
     /// Lazy reverse map from `Symbol` to compacted index in `slots`.
     slot_index: OnceLock<HashMap<Symbol, u32>>,
-    /// All that it could use, in the order of this build, and then its own.
-    pub(super) visible: Vec<Symbol>,
+    /// Bitset of all transitive imported symbols (`slots` before `own_symbols`).
+    pub(super) imported_set: Symbols,
+    /// Bitset of all transitive imported + own symbols.
+    pub(super) all_set: Symbols,
+    /// Ordered `[imported_slots..., own_symbols...]`, materialized on demand for settled modules.
+    visible_cell: OnceLock<Vec<Symbol>>,
     pub(super) hidden: Symbols,
     pub(super) scope: Option<Symbols>,
     public: OnceLock<Symbols>,
@@ -106,13 +336,51 @@ pub struct Segment {
     signatures: Vec<u8>,
     bodies: Vec<Body>,
     pub(super) meta: SegmentMeta,
-    pub(super) own: receipt::OwnSurface,
+    pub(super) own: Option<receipt::OwnSurface>,
     pub(super) skip: Option<receipt::SkipInfo>,
 }
 
 impl Segment {
     fn rows_opaque(&self) -> bool {
         self.rows.iter().any(|row| row.module_opaque)
+    }
+    pub(super) fn own_opt(&self) -> Option<&receipt::OwnSurface> {
+        self.own.as_ref()
+    }
+    pub(super) fn dependencies(&self) -> &[String] {
+        self.settled_node.dependencies()
+    }
+    pub(super) fn dependencies_arc(&self) -> Arc<[String]> {
+        Arc::clone(self.settled_node.dependencies())
+    }
+    pub(super) fn visible_slice(&self) -> &[Symbol] {
+        self.visible_cell.get_or_init(|| {
+            let mut v = self.settled_node.imported_slots();
+            v.extend_from_slice(self.own_symbols());
+            v
+        })
+    }
+    pub(super) fn settled_pin_opt(&self, filters: &[Filter]) -> Option<Box<receipt::SettledPin>> {
+        self.seen_ok.then(|| Box::new(self.settled_pin(filters)))
+    }
+    pub(super) fn settled_pin(&self, filters: &[Filter]) -> receipt::SettledPin {
+        let rows = self.rows.iter().zip(&self.row_tags).map(|(r, &t)| (r.name.clone(), t)).collect();
+        let runs = self.meta.runs.iter().map(|(h, ts)| (h.clone(), ts.to_vec())).collect();
+        receipt::SettledPin {
+            segment_key: self.key,
+            header_hash: self.header_hash,
+            interface: self.interface,
+            exported_rows_hash: self.exported_rows_hash,
+            import_phase: self.meta.init_phase,
+            has_test_reads: self.has_test_reads,
+            scope_is_none: self.scope.is_none(),
+            trivial_vis: self.scope.is_none() && self.hidden.is_empty(),
+            rows,
+            widths: self.meta.widths.to_vec(),
+            private: self.private.clone(),
+            filters: filters.to_vec(),
+            runs,
+        }
     }
     pub(super) fn local_symbol(&self, i: usize) -> &Symbol {
         &self.slots[self.slots.len() - self.rows.len() + i]
@@ -136,12 +404,38 @@ impl Segment {
             .as_deref()
     }
     /// What a full name in its registrations is about.
-    pub(super) fn known_as(&self, name: &str) -> Option<&Symbol> {
-        known_as_in(&self.name, &self.visible, self.scope.as_ref(), name)
+    pub(super) fn known_as(&self, name: &str) -> Option<Symbol> {
+        if let Some(s) = Symbol::find(&self.name, name)
+            && self.all_set.contains(&s)
+            && self.own_symbols().contains(&s)
+        {
+            return Some(s);
+        }
+        let table = Symbol::read_table();
+        let mut first = None;
+        let mut second = false;
+        for &s in table.named(name) {
+            if self.imported_set.contains(&s) && self.scope.as_ref().is_none_or(|sc| sc.contains(&s)) {
+                if first.is_none() {
+                    first = Some(s);
+                } else {
+                    second = true;
+                    break;
+                }
+            }
+        }
+        drop(table);
+        if !second {
+            return first;
+        }
+        known_as_in(&self.name, self.visible_slice(), self.scope.as_ref(), name).copied()
     }
     pub(super) fn import_count(&self) -> usize { self.slots.len() - self.rows.len() }
     /// All that it could import.
-    pub(super) fn imported(&self) -> &[Symbol] { &self.visible[..self.visible.len() - self.rows.len()] }
+    pub(super) fn imported(&self) -> &[Symbol] {
+        let v = self.visible_slice();
+        &v[..v.len() - self.rows.len()]
+    }
     /// How many slots a row takes with those that are generated for it.
     pub(super) fn width(&self, i: usize) -> usize { self.blocks.get(&i).and_then(nominal::layout).map_or(1, |(_, width)| width) }
     /// What an importer had for this row, once one was compared with its content.
@@ -153,7 +447,7 @@ impl Segment {
     /// One hash for the modules behind it, in whatever order.
     pub(super) fn rests(&self) -> Hash {
         *self.rests.get_or_init(|| {
-            let mut names: Vec<_> = self.dependencies.iter().collect();
+            let mut names: Vec<_> = self.dependencies().iter().collect();
             names.sort_unstable();
             let mut bytes = vec![];
             for name in names { field(&mut bytes, name.as_bytes()) }
@@ -163,25 +457,70 @@ impl Segment {
     /// The names that an import can have from here.
     pub(super) fn public(&self) -> &Symbols {
         self.public.get_or_init(|| {
-            let mut all: Symbols = self.visible.iter().copied().collect();
+            let mut all = self.all_set.clone();
             all.remove(&self.hidden);
             all
         })
     }
-    pub fn path(&self) -> &Path { &self.path }
-    /// Path to the optional registry delta sidecar alongside this segment.
-    pub fn registry_path(&self) -> PathBuf { delta_path(&self.path, self.registry_hash) }
-    /// Persist a registry delta sidecar atomically beside this segment.
-    pub fn write_registry(&self, delta: &RegistryDelta) -> Result<()> {
-        let (hash, bytes) = encode_delta(delta)?;
-        if self.registry_hash != [0; 32] && hash != self.registry_hash {
-            return Err(invalid("immutable registry"))
-        }
-        write_delta(&self.registry_path(), &bytes)
+    /// Content-addressed cache key for this checked module.
+    pub fn key(&self) -> Hash { self.key }
+    /// Path of the hot pack file (`seg-*.k1p`) holding this segment.
+    pub fn path(&self) -> &Path { &self.hot_file.path }
+    /// Total packed bytes stored on disk for this segment (hot + cold tiers).
+    pub fn disk_bytes(&self) -> u64 { u64::from(self.hot_len) + u64::from(self.cold_len) }
+    /// Pack file path and byte range of this segment's hot K1DB slice.
+    pub fn hot_slice(&self) -> (&Path, u64, u32) { (&self.hot_file.path, self.hot_off, self.hot_len) }
+    /// Pack file path and byte range of this segment's cold proof blob, if any.
+    pub fn cold_slice(&self) -> Option<(PathBuf, u64, u32)> {
+        (self.cold_len > 0 && self.cold_pack != 0)
+            .then(|| (pack::cold_pack_path(self.pack.dir(), self.cold_pack), self.cold_off, self.cold_len))
     }
-    /// Require a matching delta when the segment header references one.
+    /// Read this segment as a standalone K1DB buffer, rehydrating any cold
+    /// opaque proof rows from `proof-*.k1p`.
+    pub fn read_k1db(&self) -> Result<Vec<u8>> {
+        let hot = self.hot_file.read_exact_at(self.hot_off, self.hot_len)?;
+        let db = store::Segment::open(&hot).map_err(invalid)?;
+        let mut owned_bodies: Vec<Vec<u8>> = Vec::with_capacity(db.len());
+        let mut metas: Vec<(u16, u16, Vec<u8>)> = Vec::with_capacity(db.len());
+        for i in 0..db.len() {
+            let e = db.get(i).ok_or_else(|| invalid("row"))?;
+            let iface = e.interface().map_err(invalid)?.to_vec();
+            if i > 0 && (e.flags & COLD_BODY_FLAG) != 0 {
+                let (rel_off, len, sum) = decode_cold_stub(e.body().map_err(invalid)?)?;
+                let pf = self.pack.open_cold(self.cold_pack)?;
+                let body = pf.read_checked(self.cold_off + u64::from(rel_off), len, sum)?;
+                metas.push((e.kind, e.flags & !COLD_BODY_FLAG, iface));
+                owned_bodies.push(body);
+            } else {
+                metas.push((e.kind, e.flags, iface));
+                owned_bodies.push(e.body().map_err(invalid)?.to_vec());
+            }
+        }
+        let decls: Vec<_> = metas.iter().zip(&owned_bodies).map(|((kind, flags, iface), body)| {
+            store::Decl { kind: *kind, flags: *flags, interface: iface, body }
+        }).collect();
+        store::encode(&decls).map_err(invalid)
+    }
+    /// Overwrite this segment's cache entry `(key, 0)` with standalone K1DB bytes.
+    pub fn overwrite_k1db(&self, bytes: &[u8]) -> Result<()> {
+        self.pack.overwrite_key(self.key, bytes, &[])
+    }
+    /// Remove this segment's cache entry from `segments.idx`.
+    pub fn remove_from_cache(&self) -> Result<()> {
+        self.pack.remove_key(self.key)
+    }
+    /// Read and verify the inlined registry delta stored in K1DB row 0 of this segment.
     pub fn load_registry(&self) -> Result<RegistryDelta> {
-        load_delta(&self.registry_path(), self.registry_hash)
+        let Some(loc) = &self.delta_location else {
+            return if self.registry_hash == [0; 32] {
+                Ok(RegistryDelta::default())
+            } else {
+                Err(invalid("missing registry"))
+            };
+        };
+        let bytes = loc.read()?;
+        if digest(&bytes) != self.registry_hash { return Err(invalid("stale registry")) }
+        RegistryDelta::decode(&bytes)
     }
     pub fn imports(&self) -> &[String] { &self.imports }
     pub fn interface(&self) -> Hash { self.interface }
@@ -198,7 +537,7 @@ impl Segment {
     /// Whether local declaration `name` is marked `priv`.
     pub fn is_private(&self, name: &str) -> bool { self.private.contains(name) }
     /// All that it could use has another number, which changes with its imports.
-    pub fn visible(&self, id: u32) -> Option<&Symbol> { self.visible.get(id as usize) }
+    pub fn visible(&self, id: u32) -> Option<&Symbol> { self.visible_slice().get(id as usize) }
     /// The number of a declaration in here, if it is one of its own or was loaded.
     pub fn id(&self, module: &str, name: &str) -> Option<u32> {
         self.slots.iter().position(|s| s.module == module && s.name == name).map(|i| i as u32)
@@ -218,9 +557,7 @@ impl Segment {
         let b = self.bodies.get(i).ok_or_else(|| invalid(("not local", id)))?;
         if b.location.is_none() { return Ok(None) }
         if let Some(d) = b.decoded.get() { return Ok(Some(d)) }
-        let mut file = self.file.lock().map_err(|_| invalid("file lock"))?;
-        if let Some(d) = b.decoded.get() { return Ok(Some(d)) }
-        let bytes = b.read(&mut *file)?;
+        let bytes = b.read()?;
         let decl = self.check_body(i, &bytes)?;
         Ok(Some(b.decoded.get_or_init(|| decl)))
     }
@@ -245,7 +582,7 @@ impl Segment {
     pub(super) fn body_bytes(&self, i: usize) -> Result<&[u8]> {
         let b = &self.bodies[i];
         if let Some(bytes) = b.bytes.get() { return Ok(bytes) }
-        let bytes = b.read(&mut *self.file.lock().map_err(|_| invalid("file lock"))?)?;
+        let bytes = b.read()?;
         self.check_body(i, &bytes)?;
         Ok(b.bytes.get_or_init(|| bytes))
     }
@@ -334,8 +671,8 @@ fn wire_constants(mut data: &[u8], out: &mut BTreeSet<u32>) -> Result<()> {
 }
 
 impl Body {
-    fn read(&self, file: &mut (impl Read + Seek)) -> Result<Vec<u8>> {
-        self.location.as_ref().ok_or_else(|| invalid("missing body"))?.read(file)
+    fn read(&self) -> Result<Vec<u8>> {
+        self.location.as_ref().ok_or_else(|| invalid("missing body"))?.read()
     }
 }
 
@@ -477,6 +814,23 @@ fn too_deep(unit: &Unit<'_>, rows: &[Row], i: usize) -> std::io::Error {
 }
 
 const CLASS_ALIAS_FLAG: u16 = 4;
+const COLD_BODY_FLAG: u16 = 8;
+
+fn encode_cold_stub(rel_off: u32, len: u32, checksum: u64) -> [u8; 16] {
+    let mut out = [0u8; 16];
+    out[0..4].copy_from_slice(&rel_off.to_le_bytes());
+    out[4..8].copy_from_slice(&len.to_le_bytes());
+    out[8..16].copy_from_slice(&checksum.to_le_bytes());
+    out
+}
+
+fn decode_cold_stub(bytes: &[u8]) -> Result<(u32, u32, u64)> {
+    if bytes.len() != 16 { return Err(invalid("cold body stub")) }
+    let rel_off = u32::from_le_bytes(bytes[0..4].try_into().unwrap());
+    let len = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
+    let checksum = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
+    Ok((rel_off, len, checksum))
+}
 
 /// Encoded row bytes alongside metadata for in-memory Segment construction.
 #[derive(Debug)]
@@ -819,16 +1173,52 @@ fn encode_from_arena(
     Ok(parts)
 }
 
-fn join_with_refs(header: &[u8], parts: &[EncodedPart], rows: &[Row]) -> Result<(Vec<u8>, Vec<Option<store::BodyRef>>)> {
+#[allow(clippy::type_complexity)]
+fn join_tiered(
+    header: &[u8],
+    delta_bytes: &[u8],
+    parts: &[EncodedPart],
+    rows: &[Row],
+) -> Result<(Vec<u8>, Vec<u8>, Vec<Option<store::BodyRef>>, Vec<Option<(u32, u32, u64)>>)> {
+    let mut cold = Vec::new();
+    let mut stubs: Vec<Option<[u8; 16]>> = Vec::with_capacity(parts.len());
+    let mut cold_locs: Vec<Option<(u32, u32, u64)>> = Vec::with_capacity(parts.len());
+    for part in parts {
+        let is_opaque = part.kind == 2 || part.kind == u16::from(MODULE_OPAQUE);
+        if is_opaque && !part.stored.is_empty() {
+            let rel_off = u32::try_from(cold.len()).map_err(|_| invalid("segment size"))?;
+            let len = u32::try_from(part.stored.len()).map_err(|_| invalid("segment size"))?;
+            let sum = store::checksum(&part.stored);
+            cold.extend_from_slice(&part.stored);
+            stubs.push(Some(encode_cold_stub(rel_off, len, sum)));
+            cold_locs.push(Some((rel_off, len, sum)));
+        } else {
+            stubs.push(None);
+            cold_locs.push(None);
+        }
+    }
     let mut entries = Vec::with_capacity(parts.len() + 1);
-    entries.push(store::Decl { kind: MODULE, flags: 0, interface: header, body: &[] });
-    entries.extend(parts.iter().zip(helper_flags(rows)).map(|(part, flags)| store::Decl {
-        kind: part.kind,
-        flags: flags | if part.may_be_class_alias { CLASS_ALIAS_FLAG } else { 0 },
-        interface: &part.interface,
-        body: &part.stored,
-    }));
-    store::encode_with_refs(&entries).map_err(invalid)
+    entries.push(store::Decl { kind: MODULE, flags: 0, interface: header, body: delta_bytes });
+    for ((part, flags), stub) in parts.iter().zip(helper_flags(rows)).zip(&stubs) {
+        let mut row_flags = flags | if part.may_be_class_alias { CLASS_ALIAS_FLAG } else { 0 };
+        let body: &[u8] = if let Some(s) = stub {
+            row_flags |= COLD_BODY_FLAG;
+            s
+        } else {
+            &part.stored
+        };
+        entries.push(store::Decl {
+            kind: part.kind,
+            flags: row_flags,
+            interface: &part.interface,
+            body,
+        });
+    }
+    let (hot, refs) = store::encode_with_refs(&entries).map_err(invalid)?;
+    if hot.len() as u64 + cold.len() as u64 > MAX_BYTES {
+        return Err(invalid("segment size"));
+    }
+    Ok((hot, cold, refs, cold_locs))
 }
 
 pub(super) fn publish(path: &Path, bytes: &[u8]) -> Result<File> {
@@ -847,13 +1237,16 @@ pub(super) fn publish(path: &Path, bytes: &[u8]) -> Result<File> {
     result
 }
 
-fn module_header<'a>(db: &store::Segment<'a>) -> Result<(Hash, &'a [u8])> {
+#[allow(clippy::type_complexity)]
+fn module_header<'a>(db: &store::Segment<'a>) -> Result<(Hash, &'a [u8], &'a [u8], Option<store::BodyRef>)> {
     let header = db.get(0).ok_or_else(|| invalid("module header"))?;
     let mut data = header.interface().map_err(invalid)?;
-    if header.kind != MODULE || header.flags != 0 || !header.body().map_err(invalid)?.is_empty() {
+    if header.kind != MODULE || header.flags != 0 {
         return Err(invalid("module header"))
     }
-    Ok((hash(&mut data)?, data))
+    let body = header.body().map_err(invalid)?;
+    let body_ref = header.body_ref().map_err(invalid)?;
+    Ok((hash(&mut data)?, data, body, body_ref))
 }
 
 fn read_segment(file: &mut File) -> Result<Vec<u8>> {
@@ -873,39 +1266,13 @@ fn encode_delta(delta: &RegistryDelta) -> Result<(Hash, Vec<u8>)> {
     Ok((digest(&bytes), bytes))
 }
 
-// The unsuffixed path is reserved for optional standalone deltas. Never
-// unlink a digest path: a previous segment may still be open in a reader.
-fn delta_path(path: &Path, expected: Hash) -> PathBuf {
-    if expected == [0; 32] { return path.with_extension("k1r") }
-    let hex: String = expected.iter().map(|b| format!("{b:02x}")).collect();
-    path.with_extension(format!("{hex}.k1r"))
-}
-
-/// Where the last result goes when the imports have changed. So an edit that is
-/// undone costs nothing, and neither does going back and forth between two branches.
-fn older(path: &Path) -> PathBuf { path.with_extension("old.k1s") }
-
-fn write_delta(path: &Path, bytes: &[u8]) -> Result<()> {
-    if !bytes.is_empty() { return publish(path, bytes).map(drop) }
-    match fs::remove_file(path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-        result => result,
+fn decode_inline_delta(body: &[u8], expected: Hash) -> Result<RegistryDelta> {
+    if expected == [0; 32] {
+        if !body.is_empty() { return Err(invalid("stale registry")) }
+        return Ok(RegistryDelta::default())
     }
-}
-
-fn load_delta(path: &Path, expected: Hash) -> Result<RegistryDelta> {
-    // Cache directories are trusted. Reject links (including dangling ones)
-    // before opening, and never read devices or pipes as registry data.
-    match fs::symlink_metadata(path) {
-        Ok(meta) if !meta.is_file() => return Err(invalid("non-regular registry")),
-        Ok(_) => {}
-        Err(e) if e.kind() == io::ErrorKind::NotFound && expected == [0; 32] =>
-            return Ok(RegistryDelta::default()),
-        Err(e) => return Err(e),
-    }
-    let bytes = read_segment(&mut File::open(path)?)?;
-    if expected != [0; 32] && digest(&bytes) != expected { return Err(invalid("stale registry")) }
-    RegistryDelta::decode(&bytes)
+    if digest(body) != expected { return Err(invalid("stale registry")) }
+    RegistryDelta::decode(body)
 }
 
 pub(super) fn number(data: &mut &[u8]) -> Result<u32> {
@@ -979,13 +1346,21 @@ fn read_reads<'a>(
     Ok((reads, local_hyps, reads_stamp, (age_pairs, brings_dst)))
 }
 
-fn load_delta_checked(path: &Path, expected: Hash) -> Result<RegistryDelta> {
-    if expected == [0; 32] {
-        write_delta(&delta_path(path, expected), &[])?;
-        Ok(RegistryDelta::default())
-    } else {
-        load_delta(&delta_path(path, expected), expected)
+fn read_reads_fast(data: &mut &[u8]) -> Result<RegistryReads> {
+    let mut reads = RegistryReads::default();
+    for keys in [&mut reads.classes, &mut reads.tables] {
+        for _ in 0..number(data)? { keys.insert(string(data)?); }
     }
+    match take(data, 1)?[0] {
+        0 => {}
+        1 => {
+            let n = number(data)? as usize;
+            for _ in 0..n { let _ = text(data)?; }
+        }
+        _ => return Err(invalid("local hyps flag")),
+    }
+    let _ = hash(data)?;
+    Ok(reads)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1313,13 +1688,30 @@ fn build_segment_meta(
     init_phase: u8,
     instance_binders: Box<[InstBinderSlot]>,
 ) -> SegmentMeta {
+    let widths: Box<[u16]> = unit.widths.iter().map(|&w| u16::try_from(w).unwrap_or(u16::MAX)).collect();
+    let runs: Box<[(String, Box<[String]>)]> = unit.runs.iter()
+        .map(|(h, ts)| ((*h).to_owned(), ts.clone().into_boxed_slice()))
+        .collect();
+    build_segment_meta_from_parts(&widths, runs, rows, own_syms, blocks, init_phase, instance_binders)
+}
+
+fn build_segment_meta_from_parts(
+    widths: &[u16],
+    runs: Box<[(String, Box<[String]>)]>,
+    rows: &[Signature],
+    own_syms: &[Symbol],
+    blocks: &BTreeMap<usize, Decl>,
+    init_phase: u8,
+    instance_binders: Box<[InstBinderSlot]>,
+) -> SegmentMeta {
     let has_helpers = own_syms.iter().any(|s| s.is_helper());
     let mut phase_parts = Vec::new();
     let mut cur_phase = init_phase;
     let mut row = 0usize;
     let mut first_root = 0usize;
     let mut start_row = 0usize;
-    for (root, &width) in unit.widths.iter().enumerate() {
+    for (root, &w16) in widths.iter().enumerate() {
+        let width = usize::from(w16);
         let mut new_phase = cur_phase;
         let before = row;
         while width != 0 && own_syms[row].is_helper() {
@@ -1340,13 +1732,14 @@ fn build_segment_meta(
             row += 1;
         }
     }
-    phase_parts.push(PhasePart { roots: first_root..unit.widths.len(), rows: start_row..row, phase: cur_phase });
+    phase_parts.push(PhasePart { roots: first_root..widths.len(), rows: start_row..row, phase: cur_phase });
 
     let mut row_groups = Vec::new();
     if !has_helpers {
         row_groups.reserve(rows.len());
         let mut local = 0usize;
-        for (root, &width) in unit.widths.iter().enumerate() {
+        for (root, &w16) in widths.iter().enumerate() {
+            let width = usize::from(w16);
             if width == 0 { continue }
             let group_start = local;
             let mut seen = 0usize;
@@ -1379,8 +1772,11 @@ fn build_segment_meta(
     }
 
     SegmentMeta {
+        init_phase,
         has_helpers,
         phase_parts: phase_parts.into_boxed_slice(),
+        widths: widths.into(),
+        runs,
         row_groups: row_groups.into_boxed_slice(),
         nominal_heads: nominal_heads.into_boxed_slice(),
         reducible_heads: reducible_heads.into_boxed_slice(),
@@ -1389,19 +1785,410 @@ fn build_segment_meta(
     }
 }
 
+/// Eagerly capture process-local `VerifiedImport` and support verification
+/// snapshots for a freshly checked module's own declarations before `Module`
+/// is dropped, so even the first downstream importer skips wire decoding,
+/// `FactTable` lookup, WHNF head/parent key computation, and `Speller::write`.
+#[allow(clippy::type_complexity)]
+fn capture_own_verified(
+    module: &Module,
+    schema: &[Row],
+    private: &BTreeSet<String>,
+    content_hashes: &[Hash],
+    contents: &Contents<'_>,
+    places: &HashMap<u32, u32>,
+) -> (Vec<Option<VerifiedImport>>, Vec<Option<Box<[Hash]>>>) {
+    let (first, count) = (contents.names.len() as u32, places.len() as u32);
+    let mut verified: Vec<Option<VerifiedImport>> = (0..schema.len()).map(|_| None).collect();
+    let mut support: Vec<Option<Box<[Hash]>>> = (0..schema.len()).map(|_| None).collect();
+    let map_slot = |cid: u32| -> Option<u32> {
+        if cid >= first { Some(cid - first + count) } else { places.get(&cid).copied() }
+    };
+    let hash_at = |cid: u32| -> Option<Hash> {
+        let c = cid as usize;
+        if cid < first { contents.hash_opt(c) } else { content_hashes.get(c - first as usize).copied() }
+    };
+    let map_dep = |cid: u32| -> Option<(u32, Hash)> {
+        Some((map_slot(cid)?, hash_at(cid)?))
+    };
+    let mut i = 0;
+    while i < schema.len() {
+        let (ref row_name, tag, _) = schema[i];
+        let width = 1 + schema[i + 1..].iter().take_while(|row| row.1 == nominal::GENERATED).count();
+        let slot = first + i as u32;
+        if row_name.starts_with('#') {
+            if row_name == "#nat/0"
+                && i + 60 <= schema.len()
+                && schema[i..i + 60].iter().all(|r| r.0.starts_with("#nat/"))
+            {
+                support[i] = Some(Box::new([]));
+            } else if row_name == "#acc/0"
+                && i + 7 <= schema.len()
+                && schema[i..i + 7].iter().all(|r| r.0.starts_with("#acc/"))
+                && let Some(ops) = module.operations()
+            {
+                let nb = ops[0];
+                if let Some(hashes) = (0..60u32).map(|k| hash_at(nb + k)).collect::<Option<Box<[Hash]>>>() {
+                    support[i] = Some(hashes);
+                }
+            }
+            i += width;
+            continue;
+        }
+        if tag == MODULE_OPAQUE || private.contains(row_name) || row_name.contains("#proof/") {
+            i += width;
+            continue;
+        }
+        if matches!(tag, nominal::IND | nominal::COIND) {
+            if let Some((entry, raw_deps, raw_parents)) = module.capture_verified_block(slot, width)
+                && let Some(deps) = raw_deps.into_iter().map(map_dep).collect::<Option<Box<[_]>>>()
+            {
+                let parent_keys = raw_parents.and_then(|p| p.remap(&mut |cid| map_slot(cid)));
+                verified[i] = Some(VerifiedImport {
+                    entry,
+                    deps,
+                    head_keys: None,
+                    parent_keys,
+                    calling: OnceLock::new(),
+                });
+            }
+        } else if matches!(tag, 0..=2)
+            && width == 1
+            && let Some((entry, raw_deps, raw_heads)) = module.capture_verified_own_term(slot, tag == 2)
+            && let Some(deps) = raw_deps.into_iter().map(map_dep).collect::<Option<Box<[_]>>>()
+        {
+            let head_keys = raw_heads.and_then(|h| h.remap(&mut |cid| map_slot(cid)));
+            verified[i] = Some(VerifiedImport {
+                entry,
+                deps,
+                head_keys,
+                parent_keys: None,
+                calling: OnceLock::new(),
+            });
+        }
+        i += width;
+    }
+    (verified, support)
+}
+
+fn helper_flags_pairs(rows: &[(String, u8)]) -> impl Iterator<Item = u16> + '_ {
+    rows.iter().scan(0, |flags, (name, _)| {
+        *flags |= match name.as_str() {
+            "#nat/0" => 1,
+            "#acc/0" => 2,
+            _ => 0,
+        };
+        Some(*flags)
+    })
+}
+
+/// Fast `O(|own_rows| + |direct_imports|)` segment opener for Case-A settled
+/// modules whose [`Receipt`] stamp already matched `KEY`, source text hash, and
+/// direct dependency offers. Verifies hot pack slice checksum, cold pack bounds,
+/// `header_hash`, `segment_key`, inline `RegistryDelta` digest, row tags/flags/layout,
+/// and `exported_rows_hash`. Any mismatch returns `Err` so the caller falls back
+/// cleanly to full `build_one`.
+pub(super) fn open_settled(
+    pack: &Arc<pack::PackStore>,
+    name: &str,
+    source: &str,
+    imports: &[String],
+    pin: &receipt::SettledPin,
+    done: &impl Finished,
+) -> Result<Segment> {
+    let _reading = trace::phase("read cache");
+    let try_slot = |slot: u8| -> Result<Segment> {
+        let pack_entry = pack.lookup(pin.segment_key, slot).ok_or_else(|| invalid("cache miss"))?;
+        let (hot_file, bytes) = pack.read_hot(&pack_entry)?;
+        if pack_entry.cold_len > 0 {
+            let cold_end = pack_entry.cold_off.checked_add(u64::from(pack_entry.cold_len))
+                .ok_or_else(|| invalid("cold bounds"))?;
+            pack.check_cold_bounds(pack_entry.cold_pack, cold_end)?;
+        }
+        let db = store::Segment::open(&bytes).map_err(invalid)?;
+        let header_entry = db.get(0).ok_or_else(|| invalid("module header"))?;
+        if header_entry.kind != MODULE || header_entry.flags != 0 {
+            return Err(invalid("module header"));
+        }
+        let raw_header = header_entry.interface().map_err(invalid)?;
+        if digest(raw_header) != pin.header_hash {
+            return Err(invalid("module header hash"));
+        }
+        let (actual, mut data, delta_body, delta_ref) = module_header(&db)?;
+        if actual != pin.segment_key {
+            return Err(invalid("module header"));
+        }
+        let delta_location = delta_ref.map(|r| BodyLoc::Hot {
+            file: Arc::clone(&hot_file),
+            offset: pack_entry.hot_off + u64::from(r.offset()),
+            len: r.len(),
+            checksum: r.checksum(),
+        });
+        let mut imported_set = Symbols::new();
+        let mut direct_deps = Vec::with_capacity(imports.len());
+        for dep in imports {
+            let dseg = &done[dep.as_str()];
+            imported_set.add(&dseg.all_set);
+            direct_deps.push(Arc::clone(&dseg.settled_node));
+        }
+        let registry_hash = hash(&mut data)?;
+        let loaded_codes = seen::Record::read_loaded_only(&mut data)?;
+        let loaded_len = loaded_codes.len();
+        let mut numbered = Vec::with_capacity(loaded_len + pin.rows.len());
+        {
+            let table = Symbol::read_table();
+            for code in loaded_codes {
+                let sym = table.by_code(code).ok_or_else(|| invalid("missing loaded symbol"))?;
+                if !imported_set.contains(&sym) {
+                    return Err(invalid("loaded symbol outside imports"));
+                }
+                numbered.push(sym);
+            }
+        }
+        for (rname, _) in &pin.rows {
+            numbered.push(symbol(name, rname));
+        }
+        let registry_reads = read_reads_fast(&mut data)?;
+        if pin.has_test_reads {
+            let _ = read_reads_fast(&mut data)?;
+        }
+        let delta = decode_inline_delta(delta_body, registry_hash)?;
+        let learned = read_learned(&mut data)?;
+        let warnings = read_warnings(&mut data)?;
+        if heather_elab_v2_arena::strict() && !warnings.is_empty() {
+            return Err(invalid("checked for `scripts/respell`"));
+        }
+        if db.len() != pin.rows.len() + 1 {
+            return Err(invalid("row count"));
+        }
+
+        let instance_ids: BTreeSet<_> = delta.instances.iter().map(|r| r.decl_id as usize).collect();
+        let mut exported_rows = Sha256::new();
+        let mut rows = Vec::with_capacity(pin.rows.len());
+        let mut row_tags = Vec::with_capacity(pin.rows.len());
+        let mut signatures = Vec::new();
+        let mut blocks = BTreeMap::new();
+        let mut block_end = 0;
+        let mut bodies = Vec::with_capacity(pin.rows.len());
+
+        for (i, ((rname, tag), flags)) in pin.rows.iter().zip(helper_flags_pairs(&pin.rows)).enumerate() {
+            let entry = db.get(i + 1).unwrap();
+            let mut rdata = entry.interface().map_err(invalid)?;
+            if entry.kind != u16::from(*tag) || (entry.flags & !(CLASS_ALIAS_FLAG | COLD_BODY_FLAG)) != flags {
+                return Err(invalid("frontend facts"));
+            }
+            let facts = hash(&mut rdata)?;
+            let may_be_class_alias = (entry.flags & CLASS_ALIAS_FLAG) != 0;
+            let is_cold = (entry.flags & COLD_BODY_FLAG) != 0;
+            if !matches!(*tag, 0 | 1 | 2 | MODULE_OPAQUE | nominal::IND | nominal::COIND | nominal::GENERATED) {
+                return Err(invalid("declaration kind"));
+            }
+            let has_body = matches!(*tag, 1 | 2 | MODULE_OPAQUE);
+            let location = if is_cold {
+                if !matches!(*tag, 2 | MODULE_OPAQUE) { return Err(invalid("body presence")) }
+                let (rel_off, len, checksum) = decode_cold_stub(entry.body().map_err(invalid)?)?;
+                let end = u64::from(rel_off).checked_add(u64::from(len)).ok_or_else(|| invalid("cold body bounds"))?;
+                if len == 0 || pack_entry.cold_pack == 0 || end > u64::from(pack_entry.cold_len) {
+                    return Err(invalid("cold body bounds"));
+                }
+                Some(BodyLoc::Cold {
+                    store: Arc::clone(pack),
+                    pack_id: pack_entry.cold_pack,
+                    offset: pack_entry.cold_off + u64::from(rel_off),
+                    len,
+                    checksum,
+                })
+            } else {
+                let body_ref = entry.body_ref().map_err(invalid)?;
+                if body_ref.is_some() != has_body { return Err(invalid("body presence")) }
+                body_ref.map(|r| BodyLoc::Hot {
+                    file: Arc::clone(&hot_file),
+                    offset: pack_entry.hot_off + u64::from(r.offset()),
+                    len: r.len(),
+                    checksum: r.checksum(),
+                })
+            };
+            let content = hash(&mut rdata)?;
+            let value = if has_body { hash(&mut rdata)? } else { [0; 32] };
+            if (i < block_end) != (*tag == nominal::GENERATED) {
+                return Err(invalid("block width"));
+            }
+            let (univ_params, ty_cell) = if matches!(*tag, nominal::IND | nominal::COIND) {
+                let mut envelope = wire::decode(rdata).map_err(invalid)?;
+                let block = envelope.pop().ok_or_else(|| invalid("missing block"))?;
+                let (kind, width) = nominal::layout(&block).ok_or_else(|| invalid("block"))?;
+                if kind != *tag || width == 0 || width > pin.rows.len() - i {
+                    return Err(invalid("block layout"));
+                }
+                block_end = i + width;
+                blocks.insert(i, block);
+                if envelope.len() != 1 { return Err(invalid("signature count")) }
+                let Decl::Axiom { ty, univ_params } = envelope.pop().unwrap()
+                    else { return Err(invalid("signature")) };
+                (univ_params, OnceLock::from(ty))
+            } else {
+                (k1_arena::parse_axiom_wire_arity(rdata).map_err(invalid)?, OnceLock::new())
+            };
+            let learned_by = learned.get(&i).map(|l| learned_hash(l, &numbered, univ_params)).transpose()?;
+            let mut iface_hash = Sha256::new();
+            iface_hash.update(&facts[..]);
+            iface_hash.update(&content);
+            if let Some(l) = &learned_by { iface_hash.update(l); }
+            let interface = iface_hash.finish();
+            if !instance_ids.contains(&(loaded_len + i)) {
+                exported_rows.update(&(rname.len() as u64).to_le_bytes());
+                exported_rows.update(rname.as_bytes());
+                exported_rows.update(&interface);
+            }
+            rows.push(Signature {
+                name: rname.clone(),
+                univ_params,
+                content,
+                interface,
+                unfolding: (*tag == 1).then_some(value),
+                proof: matches!(*tag, 2 | MODULE_OPAQUE).then_some(value),
+                module_opaque: *tag == MODULE_OPAQUE,
+                axiom: *tag == 0,
+                may_be_class_alias,
+            });
+            row_tags.push(*tag);
+            let start = signatures.len();
+            signatures.extend_from_slice(rdata);
+            let signature = start..signatures.len();
+            bodies.push(Body {
+                location,
+                signature,
+                ty: ty_cell,
+                decoded: OnceLock::new(),
+                bytes: OnceLock::new(),
+                constants: Default::default(),
+                written: OnceLock::new(),
+                verified: OnceLock::new(),
+                support_verified: OnceLock::new(),
+            });
+        }
+
+        if exported_rows.finish() != pin.exported_rows_hash {
+            return Err(invalid("exported rows hash"));
+        }
+
+        let own_syms = &numbered[loaded_len..];
+        let instance_binders: Box<[_]> = (0..delta.instances.len()).map(|_| OnceLock::new()).collect();
+        let widths: Box<[u16]> = pin.widths.clone().into_boxed_slice();
+        let runs: Box<[(String, Box<[String]>)]> = pin.runs.iter()
+            .map(|(h, ts)| (h.clone(), ts.clone().into_boxed_slice()))
+            .collect();
+        let meta = build_segment_meta_from_parts(
+            &widths, runs, &rows, own_syms, &blocks, pin.import_phase, instance_binders,
+        );
+
+        let mut all_set = imported_set.clone();
+        all_set.extend(own_syms.iter().copied());
+
+        let (scope, hidden) = if pin.trivial_vis {
+            (None, Symbols::new())
+        } else if pin.scope_is_none {
+            let mut hidden = Symbols::new();
+            let table = Symbol::read_table();
+            for (rname, _) in &pin.rows {
+                if !rname.starts_with(['#', '$']) {
+                    for &s in table.named(rname) {
+                        if imported_set.contains(&s) {
+                            hidden.insert(s);
+                        }
+                    }
+                }
+            }
+            drop(table);
+            for p in &pin.private {
+                hidden.insert(symbol(name, p));
+            }
+            (None, hidden)
+        } else {
+            let filters: std::borrow::Cow<'_, [Filter]> = if pin.filters.is_empty() && !imports.is_empty() {
+                std::borrow::Cow::Owned(vec![Filter { export: false, selection: None }; imports.len()])
+            } else {
+                std::borrow::Cow::Borrowed(&pin.filters)
+            };
+            super::visibility_settled(name, imports, &filters, &pin.rows, &pin.private, done, &imported_set)?
+        };
+
+        let settled_node = SettledNode::new(
+            name.to_owned(),
+            direct_deps.into_boxed_slice(),
+            None,
+            own_syms.to_vec().into_boxed_slice(),
+            numbered.clone().into_boxed_slice(),
+            meta.has_helpers,
+            meta.phase_parts.clone(),
+            Arc::new(delta.clone()),
+        );
+        let registry_view = LazyRegistryView::deferred(Arc::clone(&settled_node));
+
+        Ok(Segment {
+            name: name.into(),
+            private: pin.private.clone(),
+            hydrated: 0,
+            restarts: 0,
+            source: source.into(),
+            key: pin.segment_key,
+            header_hash: pin.header_hash,
+            exported_rows_hash: pin.exported_rows_hash,
+            has_test_reads: pin.has_test_reads,
+            seen_ok: true,
+            row_tags: row_tags.into_boxed_slice(),
+            pack: Arc::clone(pack),
+            hot_file,
+            hot_off: pack_entry.hot_off,
+            hot_len: pack_entry.hot_len,
+            cold_pack: pack_entry.cold_pack,
+            cold_off: pack_entry.cold_off,
+            cold_len: pack_entry.cold_len,
+            registry_hash,
+            delta_location,
+            registry_delta: delta,
+            registry_reads,
+            registry_view,
+            settled_node,
+            imports: imports.to_vec(),
+            slots: numbered,
+            slot_index: OnceLock::new(),
+            imported_set,
+            all_set,
+            visible_cell: OnceLock::new(),
+            hidden,
+            scope,
+            public: OnceLock::new(),
+            rests: OnceLock::new(),
+            numbers: OnceLock::new(),
+            rows,
+            blocks,
+            learned,
+            warnings,
+            interface: pin.interface,
+            signatures,
+            bodies,
+            meta,
+            own: None,
+            skip: None,
+        })
+    };
+    try_slot(0).or_else(|_| try_slot(1))
+}
+
 /// `context` is all that the module depends on whatever it asks for, and `forwarded` what
 /// its imports offer. With `whole`, it depends on all of that plus `whole_behind`.
 #[allow(clippy::type_complexity)]
-pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
-    (context, forwarded, whole_behind, whole, test_context, check_tests): (Vec<u8>, Vec<u8>, Vec<u8>, bool, Option<(Vec<u8>, bool)>, bool),
-    (contents, slot_ids, scope, selection_names): (&Contents<'_>, Arc<Slots>, Option<&Symbols>, Vec<String>),
+pub(super) fn materialize(pack: &Arc<pack::PackStore>, name: &str, unit: &Unit<'_>,
+    (context, forwarded, whole_behind, whole, test_context, check_tests, need_receipt_meta): (Vec<u8>, Vec<u8>, Vec<u8>, bool, Option<(Vec<u8>, bool)>, bool, bool),
+    (contents, slot_ids, scope, hidden, imported_set, direct_deps, selection_names): (&Contents<'_>, Arc<Slots>, Option<Symbols>, Symbols, Symbols, Box<[Arc<SettledNode>]>, Vec<String>),
     (dependencies, imports, targets, import_phase): (Vec<String>, registry_cache::Imports, BTreeMap<String, Hash>, u8),
-    compile: impl FnOnce(&[Symbol], &Arc<Slots>, &Arc<RegistryView>, bool) -> Result<(Compiled, Module)>)
+    compile: impl FnOnce(&[Symbol], &Arc<Slots>, Option<&Symbols>, &Arc<RegistryView>, bool) -> Result<(Compiled, Module)>)
     -> Result<(Segment, bool, bool)>
 {
     let slots = contents.names;
     let reading = trace::phase("read cache");
-    let seen = Seen::new(contents, Arc::clone(&slot_ids), scope, &imports.view);
+    let seen = Seen::new(contents, Arc::clone(&slot_ids), scope.as_ref(), &imports.view);
     // Local names are already bound by the non-test token hash. The visible interface
     // never depends on `test theorem`s so importers' keys and `Offer` stay identical.
     let mut visible = Sha256::new();
@@ -1413,11 +2200,6 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
     }
     input_notest.update(&unit.tokens);
     let key_notest = input_notest.finish();
-    let path_of = |key: Hash| {
-        let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
-        dir.join(format!("{hex}.k1s"))
-    };
-    let path_notest = path_of(key_notest);
     let whole_with_tests = test_context.as_ref().is_some_and(|t| t.1);
     let withtest = test_context.map(|(extra, whole_with_tests)| {
         let mut input = visible.clone();
@@ -1428,8 +2210,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         input.update(&unit.tokens);
         input.update(b"with-tests/v1");
         input.update(&extra);
-        let key = input.finish();
-        (key, path_of(key))
+        input.finish()
     });
     visible.update(&forwarded);
     drop((context, forwarded, whole_behind));
@@ -1447,11 +2228,23 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         }
         Ok(())
     };
-    let open = |mut file: File, path: &Path, key: Hash, has_test_reads: bool| -> Result<_> {
-        let bytes = read_segment(&mut file)?;
+    let open = |pack_entry: pack::PackEntry, key: Hash, has_test_reads: bool| -> Result<_> {
+        let (hot_file, bytes) = pack.read_hot(&pack_entry)?;
+        if pack_entry.cold_len > 0 {
+            let cold_end = pack_entry.cold_off.checked_add(u64::from(pack_entry.cold_len))
+                .ok_or_else(|| invalid("cold bounds"))?;
+            pack.check_cold_bounds(pack_entry.cold_pack, cold_end)?;
+        }
         let db = store::Segment::open(&bytes).map_err(invalid)?;
-        let (actual, mut data) = module_header(&db)?;
+        let header_hash = digest(db.get(0).ok_or_else(|| invalid("module header"))?.interface().map_err(invalid)?);
+        let (actual, mut data, delta_body, delta_ref) = module_header(&db)?;
         if actual != key { return Err(invalid("module header")) }
+        let delta_location = delta_ref.map(|r| BodyLoc::Hot {
+            file: Arc::clone(&hot_file),
+            offset: pack_entry.hot_off + u64::from(r.offset()),
+            len: r.len(),
+            checksum: r.checksum(),
+        });
         let registry_hash = hash(&mut data)?;
         let record = seen::Record::read(&mut data)?;
         let loaded = seen.again(&record)?;
@@ -1462,7 +2255,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         } else {
             (None, None)
         };
-        let delta = load_delta_checked(path, registry_hash)?;
+        let delta = decode_inline_delta(delta_body, registry_hash)?;
         let learned = read_learned(&mut data)?;
         let warnings = read_warnings(&mut data)?;
         if heather_elab_v2_arena::strict() && !warnings.is_empty() { return Err(invalid("checked for `scripts/respell`")) }
@@ -1472,26 +2265,50 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         if db.len() != schema.len() + 1 { return Err(invalid("row count")) }
         let mut exported = visible.clone();
         exported.update(&reads_stamp);
+        let mut exported_rows = Sha256::new();
         let instance_ids: BTreeSet<_> = delta.instances.iter().map(|r| r.decl_id as usize).collect();
         let mut rows = Vec::with_capacity(schema.len());
+        let mut row_tags = Vec::with_capacity(schema.len());
         let mut signatures = Vec::new();
         let mut blocks = BTreeMap::new();
         let mut block_end = 0;
         let mut bodies = Vec::with_capacity(schema.len());
-        for (i, ((name, tag, facts), flags)) in schema.iter().zip(helper_flags(&schema)).enumerate() {
+        for (i, ((rname, tag, facts), flags)) in schema.iter().zip(helper_flags(&schema)).enumerate() {
             let entry = db.get(i + 1).unwrap();
             let mut data = entry.interface().map_err(invalid)?;
-            if entry.kind != u16::from(*tag) || (entry.flags & !CLASS_ALIAS_FLAG) != flags || hash(&mut data)? != *facts {
+            if entry.kind != u16::from(*tag) || (entry.flags & !(CLASS_ALIAS_FLAG | COLD_BODY_FLAG)) != flags || hash(&mut data)? != *facts {
                 return Err(invalid("frontend facts"))
             }
             let may_be_class_alias = (entry.flags & CLASS_ALIAS_FLAG) != 0;
+            let is_cold = (entry.flags & COLD_BODY_FLAG) != 0;
             if !matches!(*tag, 0 | 1 | 2 | MODULE_OPAQUE | nominal::IND | nominal::COIND | nominal::GENERATED) {
                 return Err(invalid("declaration kind"))
             }
-            // Detect corrupt proofs on warm hits without decoding them.
-            let location = entry.body_ref().map_err(invalid)?;
             let has_body = matches!(*tag, 1 | 2 | MODULE_OPAQUE);
-            if location.is_some() != has_body { return Err(invalid("body presence")) }
+            let location = if is_cold {
+                if !matches!(*tag, 2 | MODULE_OPAQUE) { return Err(invalid("body presence")) }
+                let (rel_off, len, checksum) = decode_cold_stub(entry.body().map_err(invalid)?)?;
+                let end = u64::from(rel_off).checked_add(u64::from(len)).ok_or_else(|| invalid("cold body bounds"))?;
+                if len == 0 || pack_entry.cold_pack == 0 || end > u64::from(pack_entry.cold_len) {
+                    return Err(invalid("cold body bounds"))
+                }
+                Some(BodyLoc::Cold {
+                    store: Arc::clone(pack),
+                    pack_id: pack_entry.cold_pack,
+                    offset: pack_entry.cold_off + u64::from(rel_off),
+                    len,
+                    checksum,
+                })
+            } else {
+                let body_ref = entry.body_ref().map_err(invalid)?;
+                if body_ref.is_some() != has_body { return Err(invalid("body presence")) }
+                body_ref.map(|r| BodyLoc::Hot {
+                    file: Arc::clone(&hot_file),
+                    offset: pack_entry.hot_off + u64::from(r.offset()),
+                    len: r.len(),
+                    checksum: r.checksum(),
+                })
+            };
             let content = hash(&mut data)?;
             let value = if has_body { hash(&mut data)? } else { [0; 32] };
             if (i < block_end) != (*tag == nominal::GENERATED) {
@@ -1520,62 +2337,94 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
             if let Some(l) = &learned_by { iface_hash.update(l); }
             let interface = iface_hash.finish();
             if !instance_ids.contains(&(loaded.len() + i)) {
-                exported.update(&(name.len() as u64).to_le_bytes());
-                exported.update(name.as_bytes());
+                exported.update(&(rname.len() as u64).to_le_bytes());
+                exported.update(rname.as_bytes());
                 exported.update(&interface);
+                exported_rows.update(&(rname.len() as u64).to_le_bytes());
+                exported_rows.update(rname.as_bytes());
+                exported_rows.update(&interface);
             }
-            rows.push(Signature { name: name.clone(), univ_params, content, interface,
+            rows.push(Signature { name: rname.clone(), univ_params, content, interface,
                 unfolding: (*tag == 1).then_some(value), proof: matches!(*tag, 2 | MODULE_OPAQUE).then_some(value),
                 module_opaque: *tag == MODULE_OPAQUE, axiom: *tag == 0, may_be_class_alias });
+            row_tags.push(*tag);
             let start = signatures.len();
             signatures.extend_from_slice(data);
             let signature = start..signatures.len();
             bodies.push(Body { location, signature, ty: ty_cell, decoded: OnceLock::new(), bytes: OnceLock::new(), constants: Default::default(), written: OnceLock::new(), verified: OnceLock::new(), support_verified: OnceLock::new() });
         }
-        // Check the sidecar against the actual target, even on a warm hit.
+        // Check the inlined registry delta against the actual target, even on a warm hit.
         // The module key also pins the complete source and import interfaces.
         verify_derives(&rows, &delta, &numbered)?;
         let phase = import_phase;
         let instance_binders: Box<[_]> = (0..delta.instances.len()).map(|_| OnceLock::new()).collect();
         let meta = build_segment_meta(unit, &rows, &numbered[loaded.len()..], &blocks, phase, instance_binders);
         let eligible = !whole && (!has_test_reads || !whole_with_tests);
-        let (own, skip) = build_receipt_meta(
-            name, unit, phase, &dependencies, &rows, &numbered, &all, scope,
-            registry_hash, &delta, &registry_reads, &reads_stamp, test_reads.as_ref(), reads_age, test_age,
-            &imports, &targets, record.asked_strs(),
-            eligible, &selection_names,
-        )?;
-        Ok(Segment { name: name.into(), private: unit.private.clone(), hydrated: 0, restarts: 0, source: unit.source.into(), path: path.to_path_buf(), registry_hash, file: Mutex::new(file), dependencies: dependencies.clone().into(),
-            imports: unit.imports.clone(), hidden: Symbols::new(), scope: None, public: OnceLock::new(), rests: OnceLock::new(), numbers: OnceLock::new(), slots: numbered, slot_index: OnceLock::new(), visible: all, rows, blocks, learned, warnings, interface: exported.finish(), signatures,
-            bodies, meta, registry_delta: delta, registry_reads, registry_view: Arc::new(RegistryView::default()), own, skip })
+        let (own, skip) = if need_receipt_meta {
+            let (own, skip) = build_receipt_meta(
+                name, unit, phase, &dependencies, &rows, &numbered, &all, scope.as_ref(),
+                registry_hash, &delta, &registry_reads, &reads_stamp, test_reads.as_ref(), reads_age, test_age,
+                &imports, &targets, record.asked_strs(),
+                eligible, &selection_names,
+            )?;
+            (Some(own), skip)
+        } else {
+            (None, None)
+        };
+        let own_syms = &numbered[loaded.len()..];
+        let mut all_set = imported_set.clone();
+        all_set.extend(own_syms.iter().copied());
+        let deps_arc: Arc<[String]> = dependencies.clone().into();
+        let settled_node = SettledNode::new(
+            name.to_owned(),
+            direct_deps.clone(),
+            Some(deps_arc),
+            own_syms.to_vec().into_boxed_slice(),
+            numbered.clone().into_boxed_slice(),
+            meta.has_helpers,
+            meta.phase_parts.clone(),
+            Arc::new(delta.clone()),
+        );
+        Ok(Segment { name: name.into(), private: unit.private.clone(), hydrated: 0, restarts: 0, source: unit.source.into(),
+            key, header_hash, exported_rows_hash: exported_rows.finish(), has_test_reads, seen_ok: true, row_tags: row_tags.into_boxed_slice(),
+            pack: Arc::clone(pack), hot_file, hot_off: pack_entry.hot_off, hot_len: pack_entry.hot_len,
+            cold_pack: pack_entry.cold_pack, cold_off: pack_entry.cold_off, cold_len: pack_entry.cold_len,
+            registry_hash, delta_location, settled_node,
+            imports: unit.imports.clone(), hidden: hidden.clone(), scope: scope.clone(), public: OnceLock::new(), rests: OnceLock::new(), numbers: OnceLock::new(),
+            slots: numbered, slot_index: OnceLock::new(), imported_set: imported_set.clone(), all_set, visible_cell: OnceLock::from(all),
+            rows, blocks, learned, warnings, interface: exported.finish(), signatures,
+            bodies, meta, registry_delta: delta, registry_reads, registry_view: LazyRegistryView::ready(Arc::new(RegistryView::default())), own, skip })
     };
-    let try_open = |p: &Path, k: Hash, has_test_reads: bool| {
-        let one = |fp: &Path| open(File::open(fp)?, p, k, has_test_reads);
-        one(p).or_else(|_| one(&older(p)))
+    let try_open = |k: Hash, has_test_reads: bool| {
+        let one = |slot: u8| {
+            let entry = pack.lookup(k, slot).ok_or_else(|| invalid("cache miss"))?;
+            open(entry, k, has_test_reads)
+        };
+        one(0).or_else(|_| one(1))
     };
     let kept = if trace::rechecks(name) {
         Err(invalid("watched"))
-    } else if let Some((key_wt, ref path_wt)) = withtest {
+    } else if let Some(key_wt) = withtest {
         if check_tests {
-            try_open(path_wt, key_wt, true).map(|seg| (seg, true))
+            try_open(key_wt, true).map(|seg| (seg, true))
         } else {
-            try_open(path_wt, key_wt, true).map(|seg| (seg, true))
-                .or_else(|_| try_open(&path_notest, key_notest, false).map(|seg| (seg, false)))
+            try_open(key_wt, true).map(|seg| (seg, true))
+                .or_else(|_| try_open(key_notest, false).map(|seg| (seg, false)))
         }
     } else {
-        try_open(&path_notest, key_notest, false).map(|seg| (seg, true))
+        try_open(key_notest, false).map(|seg| (seg, true))
     };
     if let Ok((mut seg, tests_checked)) = kept {
-        seg.registry_view = imports.view;
+        seg.registry_view = LazyRegistryView::ready(imports.view);
         return Ok((seg, false, tests_checked))
     }
     drop(reading);
-    let (key, path, has_test_reads, tests_checked) = match &withtest {
-        Some((k, p)) if check_tests => (*k, p.as_path(), true, true),
-        Some(_) => (key_notest, path_notest.as_path(), false, false),
-        None => (key_notest, path_notest.as_path(), false, true),
+    let (key, has_test_reads, tests_checked) = match withtest {
+        Some(k) if check_tests => (k, true, true),
+        Some(_) => (key_notest, false, false),
+        None => (key_notest, false, true),
     };
-    let (mut compiled, module) = compile(slots, &slot_ids, &imports.view, has_test_reads)?;
+    let (mut compiled, module) = compile(slots, &slot_ids, scope.as_ref(), &imports.view, has_test_reads)?;
     let _writing = trace::phase("write cache");
     let (schema, all) = expand(unit, &compiled.layout, name, slots)?;
     let content_hashes = contents.own(&module, &all, &schema)?;
@@ -1605,6 +2454,8 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
     let (first, count) = (slots.len() as u32, places.len() as u32);
     let mut place = |id: u32| if id >= first { Ok(id - first + count) } else { places.get(&id).copied().ok_or(k::Error::Unknown(id)) };
     let parts = encode_from_arena(&module, &compiled.roots, &names, &schema, &content_hashes, unit, Some(&imports), &mut place)?;
+    let (mut eager_verified, mut eager_support) =
+        capture_own_verified(&module, &schema, &unit.private, &content_hashes, contents, &places);
     drop(module);
     drop(compiled.roots);
     let mut header = key.to_vec();
@@ -1613,9 +2464,9 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         row.payload_hash = target(&row.head, schema.iter().position(|own| own.0 == row.head).map(|i| content_hashes[i]))?;
     }
     let (registry_hash, delta_bytes) = encode_delta(&compiled.delta)?;
-    // Keep `registry_hash` immediately after `key` for `prune_registry_sidecars`.
     header.extend(registry_hash);
-    if !seen.note(&mut header, &loaded, &compiled.asked) {
+    let seen_ok = seen.note(&mut header, &loaded, &compiled.asked);
+    if !seen_ok {
         // Whatever is wrong with the record, the module is correct. It's checked again
         // next time, and `scripts/test` looks for this name in the profile.
         let _refused = trace::phase_of("not kept", name);
@@ -1624,29 +2475,33 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
     let test_age = has_test_reads.then(|| reads_header(&mut header, &imports, &compiled.test_reads, &loaded, None).1);
     header.extend(learned_bytes);
     header.extend(compiled.layout);
-    let (bytes, refs) = join_with_refs(&header, &parts, &schema)?;
-    // Publish the dependency first. Keep our own inode even if another
-    // builder immediately replaces this key with a different slot layout.
-    write_delta(&delta_path(path, registry_hash), &delta_bytes)?;
-    if fs::metadata(path).is_ok_and(|m| m.len() != bytes.len() as u64 || fs::read(path).is_ok_and(|old| old != bytes)) {
-        let _ = fs::rename(path, older(path));
-    }
-    let file = publish(path, &bytes)?;
-    drop(bytes);
+    let header_hash = digest(&header);
+    let (hot_bytes, cold_bytes, refs, cold_locs) = join_tiered(&header, &delta_bytes, &parts, &schema)?;
+    let (pack_entry, hot_file) = pack.append(key, &hot_bytes, &cold_bytes)?;
+    drop((hot_bytes, cold_bytes));
+    let mut refs = refs.into_iter();
+    let delta_location = refs.next().flatten().map(|r| BodyLoc::Hot {
+        file: Arc::clone(&hot_file),
+        offset: pack_entry.hot_off + u64::from(r.offset()),
+        len: r.len(),
+        checksum: r.checksum(),
+    });
 
     // Construct the fresh Segment directly from the already-validated in-memory data,
-    // avoiding re-reading the segment/sidecar from disk and re-decoding every signature.
+    // avoiding re-reading the segment from disk and re-decoding every signature.
     let mut exported = visible;
     exported.update(&reads_stamp);
+    let mut exported_rows = Sha256::new();
     let instance_ids: BTreeSet<_> = compiled.delta.instances.iter().map(|r| r.decl_id as usize).collect();
     let mut rows = Vec::with_capacity(schema.len());
+    let mut row_tags = Vec::with_capacity(schema.len());
     let mut signatures = Vec::new();
     let mut blocks = BTreeMap::new();
     let mut bodies = Vec::with_capacity(schema.len());
-    for (i, (((row_name, tag, facts), content), (part, location))) in schema
+    for (i, (((row_name, tag, facts), content), ((part, body_ref), cold_loc))) in schema
         .iter()
         .zip(content_hashes)
-        .zip(parts.into_iter().zip(refs.into_iter().skip(1)))
+        .zip(parts.into_iter().zip(refs).zip(cold_locs))
         .enumerate()
     {
         if let Some(block) = part.block {
@@ -1662,6 +2517,9 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
             exported.update(&(row_name.len() as u64).to_le_bytes());
             exported.update(row_name.as_bytes());
             exported.update(&interface);
+            exported_rows.update(&(row_name.len() as u64).to_le_bytes());
+            exported_rows.update(row_name.as_bytes());
+            exported_rows.update(&interface);
         }
         rows.push(Signature {
             name: row_name.clone(),
@@ -1669,49 +2527,101 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
             content,
             interface,
             unfolding: (*tag == 1).then_some(part.value),
-            proof: matches!(*tag, 2 | MODULE_OPAQUE).then_some(part.value),
+            proof: matches!(*tag, 2 | MODULE_OPAQUE).then_some(value_or_zero(*tag, part.value)),
             module_opaque: *tag == MODULE_OPAQUE,
             axiom: *tag == 0,
             may_be_class_alias: part.may_be_class_alias,
         });
+        row_tags.push(*tag);
         let start = signatures.len();
         signatures.extend_from_slice(&part.interface[part.sig_offset..]);
         let signature = start..signatures.len();
+        let location = if let Some((rel_off, len, checksum)) = cold_loc {
+            Some(BodyLoc::Cold {
+                store: Arc::clone(pack),
+                pack_id: pack_entry.cold_pack,
+                offset: pack_entry.cold_off + u64::from(rel_off),
+                len,
+                checksum,
+            })
+        } else {
+            body_ref.map(|r| BodyLoc::Hot {
+                file: Arc::clone(&hot_file),
+                offset: pack_entry.hot_off + u64::from(r.offset()),
+                len: r.len(),
+                checksum: r.checksum(),
+            })
+        };
         // Retain reducible definition bytes in memory so downstream importers in the
         // same build skip disk seeks and body re-decoding; drop opaque proof bytes.
         let cached_bytes = if *tag == 1 { OnceLock::from(part.stored) } else { OnceLock::new() };
-        bodies.push(Body { location, signature, ty: OnceLock::new(), decoded: OnceLock::new(), bytes: cached_bytes, constants: Default::default(), written: OnceLock::new(), verified: OnceLock::new(), support_verified: OnceLock::new() });
+        let verified_cell = eager_verified[i].take().map_or_else(OnceLock::new, OnceLock::from);
+        let support_cell = eager_support[i].take().map_or_else(OnceLock::new, OnceLock::from);
+        bodies.push(Body { location, signature, ty: OnceLock::new(), decoded: OnceLock::new(), bytes: cached_bytes, constants: Default::default(), written: OnceLock::new(), verified: verified_cell, support_verified: support_cell });
     }
     verify_derives(&rows, &compiled.delta, &numbered)?;
     let phase = import_phase;
     let meta = build_segment_meta(unit, &rows, &numbered[loaded.len()..], &blocks, phase, instance_binders);
     let eligible = !whole && (!has_test_reads || !whole_with_tests);
-    let (own, skip) = build_receipt_meta(
-        name, unit, phase, &dependencies, &rows, &numbered, &all, scope,
-        registry_hash, &compiled.delta, &compiled.reads, &reads_stamp,
-        has_test_reads.then_some(&compiled.test_reads), reads_age, test_age,
-        &imports, &targets, compiled.asked.iter().map(Arc::as_ref),
-        eligible, &selection_names,
-    )?;
+    let (own, skip) = if need_receipt_meta {
+        let (own, skip) = build_receipt_meta(
+            name, unit, phase, &dependencies, &rows, &numbered, &all, scope.as_ref(),
+            registry_hash, &compiled.delta, &compiled.reads, &reads_stamp,
+            has_test_reads.then_some(&compiled.test_reads), reads_age, test_age,
+            &imports, &targets, compiled.asked.iter().map(Arc::as_ref),
+            eligible, &selection_names,
+        )?;
+        (Some(own), skip)
+    } else {
+        (None, None)
+    };
+    let own_syms = &numbered[loaded.len()..];
+    let mut all_set = imported_set.clone();
+    all_set.extend(own_syms.iter().copied());
+    let deps_arc: Arc<[String]> = dependencies.into();
+    let settled_node = SettledNode::new(
+        name.to_owned(),
+        direct_deps,
+        Some(deps_arc),
+        own_syms.to_vec().into_boxed_slice(),
+        numbered.clone().into_boxed_slice(),
+        meta.has_helpers,
+        meta.phase_parts.clone(),
+        Arc::new(compiled.delta.clone()),
+    );
     let segment = Segment {
         name: name.into(),
         private: unit.private.clone(),
         hydrated: loaded.len(),
         restarts: compiled.restarts,
         source: unit.source.into(),
-        path: path.to_path_buf(),
+        key,
+        header_hash,
+        exported_rows_hash: exported_rows.finish(),
+        has_test_reads,
+        seen_ok,
+        row_tags: row_tags.into_boxed_slice(),
+        pack: Arc::clone(pack),
+        hot_file,
+        hot_off: pack_entry.hot_off,
+        hot_len: pack_entry.hot_len,
+        cold_pack: pack_entry.cold_pack,
+        cold_off: pack_entry.cold_off,
+        cold_len: pack_entry.cold_len,
         registry_hash,
-        file: Mutex::new(file),
-        dependencies: dependencies.into(),
+        delta_location,
+        settled_node,
         imports: unit.imports.clone(),
-        hidden: Symbols::new(),
-        scope: None,
+        hidden,
+        scope,
         public: OnceLock::new(),
         rests: OnceLock::new(),
         numbers: OnceLock::from(names),
         slots: numbered,
         slot_index: OnceLock::new(),
-        visible: all,
+        imported_set,
+        all_set,
+        visible_cell: OnceLock::from(all),
         rows,
         blocks,
         learned: compiled.learned,
@@ -1722,12 +2632,15 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         meta,
         registry_delta: compiled.delta,
         registry_reads: compiled.reads,
-        registry_view: imports.view,
+        registry_view: LazyRegistryView::ready(imports.view),
         own,
         skip,
     };
     Ok((segment, true, tests_checked))
 }
+
+#[inline]
+fn value_or_zero(_tag: u8, v: Hash) -> Hash { v }
 
 /// Checked declarations of a whole project in one slot numbering.
 #[derive(Debug, Default)]
@@ -1974,7 +2887,7 @@ impl Build {
     /// Leave out the old client and any unrelated modules in this build.
     pub(super) fn link_imports(&self, client: &str) -> Result<Linked> {
         let seg = self.modules.get(client).ok_or_else(|| invalid(("missing", client)))?;
-        self.link_in(seg.dependencies.iter().map(String::as_str).collect(), Replay::Imports)
+        self.link_in(seg.dependencies().iter().map(String::as_str).collect(), Replay::Imports)
     }
 
     fn link_in(&self, order: Vec<&str>, scope: Replay<'_>) -> Result<Linked> {
@@ -1991,9 +2904,27 @@ impl Build {
     /// The declaration that a name means at the end of a module.
     pub fn resolve(&self, module: &str, name: &str) -> Result<Option<Symbol>> {
         let seg = self.modules.get(module).ok_or_else(|| invalid(("missing", module)))?;
-        let (imports, own) = seg.visible.split_at(seg.visible.len() - seg.rows.len());
-        if let Some(sym) = own.iter().find(|s| s.name == name) { return Ok(Some(*sym)) }
-        let open: Vec<_> = imports.iter().filter(|s| s.name == name
+        if let Some(sym) = seg.own_symbols().iter().find(|s| s.name == name) {
+            return Ok(Some(*sym));
+        }
+        let table = Symbol::read_table();
+        let mut first = None;
+        let mut many = false;
+        for &s in table.named(name) {
+            if seg.imported_set.contains(&s) && seg.scope.as_ref().is_none_or(|scope| scope.contains(&s)) {
+                if first.is_none() {
+                    first = Some(s);
+                } else {
+                    many = true;
+                    break;
+                }
+            }
+        }
+        drop(table);
+        if !many {
+            return Ok(first);
+        }
+        let open: Vec<_> = seg.imported().iter().filter(|s| s.name == name
             && seg.scope.as_ref().is_none_or(|scope| scope.contains(s))).collect();
         match open.as_slice() {
             [a, b, ..] => Err(io::Error::new(io::ErrorKind::InvalidInput,
@@ -2007,7 +2938,7 @@ impl Build {
     {
         let order = if let Some(name) = target {
             let seg = self.modules.get(name).ok_or_else(|| invalid(("missing", name)))?;
-            seg.dependencies.iter().map(String::as_str).chain([name]).collect()
+            seg.dependencies().iter().map(String::as_str).chain([name]).collect()
         } else {
             self.batches.iter().flatten().map(String::as_str).collect()
         };
@@ -2051,11 +2982,13 @@ impl Build {
             let slots: Arc<[u32]> = slots.into();
             let identity = slots.iter().copied().eq(0..end);
             let local = !matches!(scope, Replay::Module(t) if t != name);
-            let mut file = owner.file.lock().map_err(|_| invalid("file lock"))?;
-            // A full pass needs every body. Amortize file seeks across a
-            // segment while still checking each originally pinned BodyRef.
-            // Imported segments keep sparse reads to skip opaque proofs.
-            let mut snapshot = local.then(|| read_segment(&mut file).map(Cursor::new)).transpose()?;
+            // A full pass needs every body. Amortize pack reads into one hot
+            // and one cold read per local segment while checking each pinned
+            // checksum. Imported segments keep sparse hot reads to skip opaque proofs.
+            let hot_snapshot = local.then(|| owner.hot_file.read_exact_at(owner.hot_off, owner.hot_len)).transpose()?;
+            let cold_snapshot = (local && owner.cold_len > 0)
+                .then(|| owner.pack.open_cold(owner.cold_pack)?.read_exact_at(owner.cold_off, owner.cold_len))
+                .transpose()?;
             let mut i = 0;
             while i < owner.rows.len() {
                 let sig = &owner.rows[i];
@@ -2069,15 +3002,23 @@ impl Build {
                     block = Some(&linked);
                 }
                 let width = block.and_then(nominal::layout).map_or(1, |(_, n)| n);
-                let bytes = match &mut snapshot {
-                    Some(data) if body.location.is_some() => Some(body.read(data)?),
-                    None if sig.reducible() => Some(body.read(&mut *file)?),
-                    _ => None,
+                let owned_body;
+                let bytes: Option<&[u8]> = if let Some(hot) = hot_snapshot.as_deref() {
+                    if let Some(loc) = &body.location {
+                        Some(loc.read_from_snapshots(owner.hot_off, hot, owner.cold_off, cold_snapshot.as_deref())?)
+                    } else {
+                        None
+                    }
+                } else if sig.reducible() {
+                    owned_body = body.read()?;
+                    Some(owned_body.as_slice())
+                } else {
+                    None
                 };
                 if slots[slots.len() - owner.rows.len() + i] < next {
                     // The canonical copy was checked already. Check the pinned
                     // duplicate body against its canonical fingerprint too.
-                    if let Some(data) = bytes.as_deref() {
+                    if let Some(data) = bytes {
                         owner.check_body(i, data)?;
                     }
                     i += 1;
@@ -2085,7 +3026,7 @@ impl Build {
                 }
                 let signature = &owner.signatures[body.signature.clone()];
                 let rows = &owner.rows[i..i + width];
-                let id = add(ReplayRow { module: name, owner, row_start: i, block, rows, signature, body: bytes.as_deref(), slots: &slots, identity })
+                let id = add(ReplayRow { module: name, owner, row_start: i, block, rows, signature, body: bytes, slots: &slots, identity })
                     .map_err(|e| invalid((name, &sig.name, e)))?;
                 if id != (next..next + width as u32) { return Err(invalid("declaration order")) }
                 next = id.end;
@@ -2101,7 +3042,8 @@ impl Build {
 
 /// Offline only. Call with exclusive access to a trusted cache directory
 /// (no builders, pinned readers or filesystem changes during the sweep).
-/// Validate all segment headers before unlinking any digest sidecar.
+/// Validate `segments.idx` and any legacy segment headers before unlinking
+/// orphaned `.k1r` sidecars or unreferenced `.k1p` pack files.
 pub fn prune_registry_sidecars(cache: &Path) -> Result<usize> {
     fn hex(s: &str) -> bool {
         s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
@@ -2110,9 +3052,9 @@ pub fn prune_registry_sidecars(cache: &Path) -> Result<usize> {
     for path in dir.ancestors().filter(|p| !p.as_os_str().is_empty()) {
         if !fs::symlink_metadata(path)?.is_dir() { return Err(invalid("expected cache directory")) }
     }
-    let mut live = BTreeSet::new();
+    let (live_hot, live_cold) = pack::live_packs(&dir)?;
     let mut candidates = Vec::new();
-    for entry in fs::read_dir(dir)? {
+    for entry in fs::read_dir(&dir)? {
         let entry = entry?;
         let kind = entry.file_type()?;
         if kind.is_symlink() { return Err(invalid("cache symlink")) }
@@ -2123,17 +3065,18 @@ pub fn prune_registry_sidecars(cache: &Path) -> Result<usize> {
         if let Some(key) = name.strip_suffix(".k1s").map(|s| s.strip_suffix(".old").unwrap_or(s)).filter(|s| hex(s)) {
             let bytes = read_segment(&mut File::open(&path)?)?;
             let db = store::Segment::open(&bytes).map_err(invalid)?;
-            let (actual, data) = module_header(&db)?;
+            let (actual, _, _, _) = module_header(&db)?;
             let actual: String = actual.iter().map(|b| format!("{b:02x}")).collect();
             if actual != key { return Err(invalid("module header")) }
-            live.insert(delta_path(&path.with_file_name(key), hash(&mut &*data)?));
         } else if let Some((key, digest)) = name.strip_suffix(".k1r").and_then(|s| s.split_once('.'))
             && hex(key) && hex(digest)
         {
             candidates.push(path);
+        } else if let Some((is_hot, id)) = pack::parse_pack_filename(name) {
+            let live = if is_hot { live_hot.contains(&id) } else { live_cold.contains(&id) };
+            if !live { candidates.push(path); }
         }
     }
-    candidates.retain(|p| !live.contains(p));
     for path in &candidates { fs::remove_file(path)? }
     Ok(candidates.len())
 }
@@ -2141,20 +3084,26 @@ pub fn prune_registry_sidecars(cache: &Path) -> Result<usize> {
 #[test]
 fn offline_registry_gc() {
     let root = std::env::temp_dir().join(format!("k1-gc-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
     fs::create_dir(&root).unwrap();
-    let b = build(&root, &[("a", "axiom x: Nat; register native x;")]).unwrap();
-    let live = b.modules["a"].registry_path();
+    let b = build(&root, &[("a", "axiom x: Nat; register native x; theorem t: Nat { x }")]).unwrap();
+    let hot_pack = b.modules["a"].path().to_path_buf();
+    let (cold_pack, _, _) = b.modules["a"].cold_slice().unwrap();
+    assert_eq!(b.modules["a"].load_registry().unwrap(), b.modules["a"].registry_delta);
     drop(b);
-    let segment = live.with_extension("").with_extension("k1s");
-    let stale = segment.with_extension(format!("{}.k1r", "0".repeat(64)));
-    let standalone = segment.with_extension("k1r");
-    let orphan = folder(&root).join("segments").join(format!("{0}.{0}.k1r", "a".repeat(64)));
-    for p in [&stale, &standalone, &orphan] { fs::write(p, []).unwrap() }
+    let seg_dir = folder(&root).join("segments");
+    let key_hex = "b".repeat(64);
+    let stale = seg_dir.join(format!("{key_hex}.{}.k1r", "0".repeat(64)));
+    let standalone = seg_dir.join(format!("{key_hex}.k1r"));
+    let orphan = seg_dir.join(format!("{0}.{0}.k1r", "a".repeat(64)));
+    let dead_hot = seg_dir.join(format!("seg-{}.k1p", "f".repeat(16)));
+    let dead_cold = seg_dir.join(format!("proof-{}.k1p", "e".repeat(16)));
+    for p in [&stale, &standalone, &orphan, &dead_hot, &dead_cold] { fs::write(p, []).unwrap() }
     #[cfg(unix)] {
-        let link = folder(&root).join("segments/link");
-        std::os::unix::fs::symlink(&live, &link).unwrap();
+        let link = seg_dir.join("link");
+        std::os::unix::fs::symlink(&hot_pack, &link).unwrap();
         assert!(prune_registry_sidecars(&root).is_err());
-        assert!(stale.exists());
+        assert!(stale.exists() && dead_hot.exists());
         fs::remove_file(link).unwrap();
     }
     let broken = orphan.with_extension("").with_extension("k1s");
@@ -2162,8 +3111,9 @@ fn offline_registry_gc() {
     assert!(prune_registry_sidecars(&root).is_err());
     assert!(orphan.exists());
     fs::remove_file(broken).unwrap();
-    assert_eq!(prune_registry_sidecars(&root).unwrap(), 2);
-    assert!(live.exists() && standalone.exists() && !stale.exists() && !orphan.exists());
+    assert_eq!(prune_registry_sidecars(&root).unwrap(), 4);
+    assert!(hot_pack.exists() && cold_pack.exists() && standalone.exists());
+    assert!(!stale.exists() && !orphan.exists() && !dead_hot.exists() && !dead_cold.exists());
     assert_eq!(prune_registry_sidecars(&root).unwrap(), 0);
     fs::remove_dir_all(root).unwrap();
 }

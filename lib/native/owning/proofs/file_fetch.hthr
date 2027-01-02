@@ -1,0 +1,90 @@
+// Reading requires a window inside the supplied buffer. Its bounds follow
+// from the source run, even if Linux would refuse the descriptor.
+import self::file_syscall;
+import self::file_decode;
+
+namespace Native::Owning::InFiles {
+    fn fetched(ch: FileChannel, fd, at_, most: u64, p: Text) → Left([[w64_, ch_ty, buf8_]]) {
+        let ok := valid(fd);
+        let a := after_file(ch, Linux::Request::read(fd, most.to_nat()), ok);
+        Inl((a.fst.word, (a.snd, (received(p, at_, most, a.fst, ok), ()))))
+    }
+
+    theorem fetch_as(ch: FileChannel, fd, at_, most: u64, p: Text, x: Left([[w64_, ch_ty, buf8_]])):
+        ChannelCall::read_does((ch, (fd, (at_, (most, (p, ())))))) = Some(x)
+            → (at_.to_nat() + most.to_nat() <= p.len()) × (x = fetched(ch, fd, at_, most, p))
+    {
+        rw(ChannelCall::read_does);
+        match decision: le_dec(at_.to_nat() + most.to_nat(), p.len()) {
+            Inr(_) => λ no => { rw(decision) in no; Option::none_ne_some(no) },
+            Inl(fits) => λ h => (fits, {
+                rw(decision) in h;
+                let r := FileChannel::read_into(ch, fd, at_, most, p, fits);
+                have back: x = Inl((r.fst, (r.snd.fst, (r.snd.snd, ())))) := Option::some_inj(h).symm;
+                rw(back, fetched, valid);
+                rw(FileChannel::read_into);
+                if yes: 3 <= fd.to_nat() {
+                    rw(leb_true(yes));
+                    Refl()
+                } else {
+                    rw(leb_false(lt_of_not_le(fd.to_nat(), 3, yes)));
+                    Refl()
+                }
+            }),
+        }
+    }
+
+    theorem read_right(q: Program, free: Free(q)): Implements(q, ChannelCall::read, fetch_code) {
+        λ d now t kept l xs layout _ v r held runs => {
+            let ch := pull(channel_arg, held, v = v, us = [w64_, w64_, w64_, buf8_]);
+            let num := pull(word_arg, ch.more, us = [w64_, w64_, buf8_]);
+            let offset := pull(word_arg, num.more, us = [w64_, buf8_]);
+            let limit := pull(word_arg, offset.more, us = [buf8_]);
+            let pg := pull(page_arg, limit.more, us = []);
+            let c := ch.key;
+            let fd := num.key;
+            let at_ := offset.key;
+            let most := limit.key;
+            let p := pg.key;
+            let req := Linux::Request::read(fd, most.to_nat());
+            let ok := valid(fd);
+            let event := Visit::read(c.slot, fd, most);
+            let a := sent(d, event);
+            let pre := distribute(d, Succ(c.slot), ok);
+            let after := received(p, at_, most, a.fst, ok);
+            let ys := [word(a.fst.word), Atom::channel(c), page(after)];
+            let args := [Atom::channel(c), word(fd), word(at_), word(most), page(p)];
+            have shape: xs = args :=
+                cons_shape(ch.shape, cons_shape(num.shape, cons_shape(offset.shape, cons_shape(limit.shape, cons_shape(pg.shape, no_more(pg.more))))));
+            have owner: 0 < count(args, Succ(c.slot)) := {
+                have pos := owns_slot(c);
+                have lt: 0 < for_file(c, Succ(c.slot)) + (0 + (0 + (0 + (0 + 0)))) := by omega;
+                lt
+            };
+            have le: (i: ℕ) → count(ys, i) <= count(args, i) := λ i => {
+                have small: 0 + (for_file(c, i) + (0 + 0)) <= for_file(c, i) + (0 + (0 + (0 + (0 + 0)))) := by omega;
+                small
+            };
+            let ran := λ (s: Streams) => {
+                let u := pre(s);
+                let file := v(u).fst;
+                have same_: v(u) = (file, (fd, (at_, (most, (p, ()))))) :=
+                    both_same(Refl(), both_same(num.first(u), both_same(offset.first(u), both_same(limit.first(u), both_same(pg.first(u), Refl())))));
+                let eq := Eq::trans(cong_fn(ChannelCall::read_does, same_.symm), runs(u));
+                fetch_as(file, fd, at_, most, p, r(u), eq)
+            };
+            let call_ := read_call(free, d.raw, fd, at_, most, p, ran(quiet).fst);
+            emitted_as(shape, Emitted::mk(a.snd, pre, ys,
+                in_buffer(layout_as(layout, shape), l, a.snd, a.fst.word, after, call_),
+                response_change(d, event, args, ys, ch.first(quiet).snd, owner, owner, le),
+                λ s => {
+                    let u := pre(s);
+                    let file := v(u).fst;
+                    have ans: after_file(file, req, ok) = (a.fst, channel_at(a.snd, s, c)) :=
+                        file_answer(d, event, c.slot, s, file, ch.first(u).fst);
+                    rw(ran(s).snd, fetched, ans);
+                    Matches::mk(Refl(), (Refl(), ((Refl(), ch.first(u).snd), (Refl(), Refl()))))
+                }))
+        }
+    }
+}

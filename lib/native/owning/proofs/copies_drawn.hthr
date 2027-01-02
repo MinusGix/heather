@@ -129,6 +129,8 @@ namespace Native::Owning::Outline {
                 look => copied_place(S, d, x, true, v, Ty::owning(Kind::look), v, s, h, Refl()),
                 owners => OneCopied::mk(s.regs, Refl(), (), Inr(Refl())),
                 block(_) => OneCopied::mk(s.regs, Refl(), (), Inr(Refl())),
+                disk_pool => OneCopied::mk(s.regs, Refl(), (), Inr(Refl())),
+                channel => OneCopied::mk(s.regs, Refl(), (), Inr(Refl())),
             },
         }
     }

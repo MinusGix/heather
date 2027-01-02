@@ -1,0 +1,265 @@
+// Generic operational resource semantics parameterized over ANY `Pcm<A>(⋄, valid)`.
+//
+// Each register `r < bound` and local stack owner `j < locals` holds a PCM value `a: A`,
+// paired with an external frame `frame: A` (everything outside the routine).
+// The total resource state is `whole(e) = fold_nat(e.regs, bound) ⋄ fold_nat(e.locals, locals) ⋄ e.frame`.
+//
+// Notice that `OpStep` defines pure PCM state transitions without assuming `Resource::check`
+// passed; `sound.hthr` then proves that any routine passing `check_routine` preserves
+// `valid(whole(e))`, exact linear conservation (zero leaked non-unit resources on every
+// normal or `?` exit), and multi-pin steadiness at every step and arbitrary call depth.
+import std::algebra::pcm;
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::logic;
+import std::data::list::list;
+import std::num::nat;
+import std::num::nat::{ Nat::eq_bool };
+import self::syntax;
+import self::check;
+
+namespace Native::Resource {
+    // ## Finite PCM product over `0 .. n - 1`
+
+    fn set_fn<A>(f: ℕ → A, k: ℕ, v: A) → ℕ → A { λ i => if Nat::eq_bool(i, k) { v } else { f(i) } }
+
+    fn fold_nat<A>(op as ⋄: A → A → A, unit: A, f: ℕ → A, n: ℕ) → A {
+        match n {
+            0 => unit,
+            k + 1 with (ih) => f(k) ⋄ ih,
+        }
+    }
+
+    fn fold_list<A>(op as ⋄: A → A → A, unit: A, xs: List<A>) → A {
+        match xs {
+            [] => unit,
+            [x, .._] with (ih) => x ⋄ ih,
+        }
+    }
+
+    // Clear a list of registers to `unit` and sum their old values in `⋄`.
+    fn clear_regs<A>(unit: A, rs: List<ℕ>, f: ℕ → A) → ℕ → A {
+        match rs generalizing (f) {
+            [] => f,
+            [r, .._] with (ih) => ih(set_fn(f, r, unit)),
+        }
+    }
+
+    fn gather_regs<A>(op as ⋄: A → A → A, unit: A, rs: List<ℕ>, f: ℕ → A) → A {
+        match rs {
+            [] => unit,
+            [r, .._] with (ih) => f(r) ⋄ ih,
+        }
+    }
+
+    fn write_pairs<A>(ds: List<ℕ × A>, f: ℕ → A) → ℕ → A {
+        match ds generalizing (f) {
+            [] => f,
+            [(r, v), .._] with (ih) => ih(set_fn(f, r, v)),
+        }
+    }
+
+    // ## Runtime PCM environment for a routine
+
+    struct Env<A> {
+        regs: ℕ → A,
+        locals: ℕ → A,
+        frame: A,
+    }
+
+    fn env_get<A>(e: Env<A>, o: Origin, unit: A) → A {
+        match o {
+            reg(r) => e.regs(r),
+            local(j) => e.locals(j),
+            forwarded(_) => unit,
+        }
+    }
+
+    fn env_set<A>(e: Env<A>, o: Origin, v: A) → Env<A> {
+        match o {
+            reg(r) => Env::mk(set_fn(e.regs, r, v), e.locals, e.frame),
+            local(j) => Env::mk(e.regs, set_fn(e.locals, j, v), e.frame),
+            forwarded(_) => e,
+        }
+    }
+
+    fn whole<A>(op as ⋄: A → A → A, unit: A, bound, locals: ℕ, e: Env<A>) → A {
+        (fold_nat(op, unit, e.regs, bound) ⋄ fold_nat(op, unit, e.locals, locals)) ⋄ e.frame
+    }
+
+    // ## Single-operation PCM transitions
+
+    // A step of `Op` on an `Env<A>` for a given `Pcm<A>(op, valid)`.
+    inductive OpStep<A: Setoid>(op as ⋄: A → A → A, valid: A → Sort, d: Pcm<A>(op, valid), bound, locals: ℕ):
+        Op → Env<A> → Env<A> → Sort
+        {
+            plain(dst: ℕ, e: Env<A>):
+                OpStep(op, valid, d, bound, locals, Op::plain(dst), e, Env::mk(set_fn(e.regs, dst, d.unit), e.locals, e.frame)),
+            move_(dst, src: ℕ, e: Env<A>):
+                OpStep(op, valid, d, bound, locals, Op::move_(dst, src), e, Env::mk(set_fn(set_fn(e.regs, src, d.unit), dst, e.regs(src)), e.locals, e.frame)),
+            // Minting introduces a fresh resource `x` compatible with the entire current state.
+            mint(dst, tag: ℕ, x: A, e: Env<A>, compat: valid(x ⋄ whole(op, d.unit, bound, locals, e))):
+                OpStep(op, valid, d, bound, locals, Op::mint(dst, tag), e, Env::mk(set_fn(e.regs, dst, x), e.locals, e.frame)),
+            // Using a resource applies any frame-preserving PCM update `Pcm::Update(old, new)`.
+            use_(target: Origin, steady: Bool, new_val: A, e: Env<A>, upd: Pcm::Update(op, valid, env_get(e, target, d.unit), new_val)):
+                OpStep(op, valid, d, bound, locals, Op::use_(target, steady), e, env_set(e, target, new_val)),
+            // Splitting decomposes `parent ≈ rem ⋄ child`.
+            split(dst: ℕ, parent: Origin, tag: ℕ, rem, child: A, e: Env<A>, parts: (rem ⋄ child) ≈ env_get(e, parent, d.unit)):
+                OpStep(op, valid, d, bound, locals, Op::split(dst, parent, tag), e, Env::mk(set_fn(env_set(e, parent, rem).regs, dst, child), env_set(e, parent, rem).locals, e.frame)),
+            // Merging recombines `parent ⋄ child` back into `parent` and clears `child` to `unit`.
+            merge(parent: Origin, child: ℕ, e: Env<A>):
+                OpStep(op, valid, d, bound, locals, Op::merge(parent, child), e, env_set(Env::mk(set_fn(e.regs, child, d.unit), e.locals, e.frame), parent, env_get(e, parent, d.unit) ⋄ e.regs(child))),
+            // Pinning introduces a compatible pin witness `p_tok` into `dst`.
+            pin(dst: ℕ, target: Origin, tag: ℕ, p_tok: A, e: Env<A>, compat: valid(p_tok ⋄ whole(op, d.unit, bound, locals, e))):
+                OpStep(op, valid, d, bound, locals, Op::pin(dst, target, tag), e, Env::mk(set_fn(e.regs, dst, p_tok), e.locals, e.frame)),
+            // Unpinning consumes the pin guard register back to `unit`.
+            unpin(guard: ℕ, e: Env<A>):
+                OpStep(op, valid, d, bound, locals, Op::unpin(guard), e, Env::mk(set_fn(e.regs, guard, d.unit), e.locals, e.frame)),
+            // Consuming a standalone linear resource resets its register to `unit`.
+            consume(src: ℕ, e: Env<A>):
+                OpStep(op, valid, d, bound, locals, Op::consume(src), e, Env::mk(set_fn(e.regs, src, d.unit), e.locals, e.frame)),
+            // Packing composes all `srcs` into `dst` and clears each `src` to `unit`.
+            pack(dst: ℕ, srcs: List<ℕ>, tag: ℕ, extra_deps, extra_pins: List<Origin>, e: Env<A>):
+                OpStep(op, valid, d, bound, locals, Op::pack(dst, srcs, tag, extra_deps, extra_pins), e, Env::mk(set_fn(clear_regs(d.unit, srcs, e.regs), dst, gather_regs(op, d.unit, srcs, e.regs)), e.locals, e.frame)),
+            // Unpacking splits `e.regs(src)` into `vals` matching `dsts` (`fold(vals) ≈ e.regs(src)`).
+            unpack(
+                src: ℕ,
+                dsts: List<UnpackDst>,
+                vals: List<ℕ × A>,
+                e: Env<A>,
+                same_regs: vals.map(λ p => p.fst) = dsts.map(λ u => u.reg),
+                parts: fold_list(op, d.unit, vals.map(λ p => p.snd)) ≈ e.regs(src),
+            ):
+                OpStep(op, valid, d, bound, locals, Op::unpack(src, dsts), e, Env::mk(write_pairs(vals, set_fn(e.regs, src, d.unit)), e.locals, e.frame)),
+            // Absorbing pushes `elem`'s PCM resource into `bag` (`bag ⋄ elem`) and resets `elem` to `unit`.
+            absorb(bag, elem: ℕ, e: Env<A>):
+                OpStep(op, valid, d, bound, locals, Op::absorb(bag, elem), e, Env::mk(set_fn(set_fn(e.regs, elem, d.unit), bag, e.regs(bag) ⋄ e.regs(elem)), e.locals, e.frame)),
+            // Extracting splits `bag ≈ rem ⋄ elem_val`, leaving `rem` in `bag` and installing `elem_val` into `dst`.
+            extract(bag, dst: ℕ, elem_ob: Obligation, rem, elem_val: A, e: Env<A>, parts: (rem ⋄ elem_val) ≈ e.regs(bag)):
+                OpStep(op, valid, d, bound, locals, Op::extract(bag, dst, elem_ob), e, Env::mk(set_fn(set_fn(e.regs, bag, rem), dst, elem_val), e.locals, e.frame)),
+        }
+
+    // ## Outcomes, loops, and call semantics
+
+    // How executing a piece of `Code` can terminate:
+    // - `next(e)`: fell through to the next statement.
+    // - `left(l, e)`: jumped out via `leave(l)`.
+    // - `exited(way, ret_regs, e)`: returned from the routine on `way` with `ret_regs`.
+    inductive Outcome<A> {
+        next(e: Env<A>),
+        left(l: ℕ, e: Env<A>),
+        exited(way: ℕ, ret_regs: List<ℕ>, e: Env<A>),
+    }
+
+    // Computes the checker's post-call slot state for a chosen exit way `way` and destination registers `dsts`.
+    fn call_way_slots(
+        locals, bound: ℕ,
+        sig: Signature,
+        args: List<Origin>,
+        way: ℕ,
+        dsts: List<ℕ>,
+        s: Slots,
+    ) → Option<Slots> {
+        match sig.ways.get(way) {
+            None => None,
+            Some(ws) => match check_arg_aliasing(args, sig.params) {
+                Some(_) => None,
+                None => match apply_call_args(locals, bound, args, s, args, sig.params, s) {
+                    refused(_) => None,
+                    ok(aout) => match no_dup_nats(dsts) {
+                        true => match apply_call_returns(bound, args, aout.forwarded, dsts, ws.returns, aout.slots) {
+                            refused(_) => None,
+                            ok(s_after) => Some(s_after),
+                        },
+                        false => None,
+                    },
+                },
+            },
+        }
+    }
+
+    // What an abstract call transition does to the caller's environment:
+    // clears consumed args, updates borrowed args via frame-preserving updates, and installs
+    // return values into `dsts` for the chosen exit way `way` (0 for `call`, 0 or 1 for `call2`),
+    // preserving overall PCM validity and leaving every untouched slot unchanged.
+    struct CallSpec<A: Setoid>(op as ⋄: A → A → A, valid: A → Sort, d: Pcm<A>(op, valid)) {
+        runs: (bound, locals: ℕ) → Signature → List<Origin> → ℕ → List<ℕ> → Env<A> → Env<A> → Sort,
+        preserves:
+            (bound, locals: ℕ) → (sig: Signature) → (args: List<Origin>) → (way: ℕ) → (dsts: List<ℕ>)
+            → (s, s_after: Slots) → (e, e2: Env<A>)
+            → s.len() = bound
+                → call_way_slots(locals, bound, sig, args, way, dsts, s) = Some(s_after)
+                → (∀ r < bound, slot_at(s, r) = Slot::plain → e.regs(r) ≈ d.unit)
+                → valid(whole(op, d.unit, bound, locals, e))
+                → runs(bound, locals, sig, args, way, dsts, e, e2)
+                → (∀ r < bound, slot_at(s_after, r) = Slot::plain → e2.regs(r) ≈ d.unit)
+                    ∧ valid(whole(op, d.unit, bound, locals, e2)),
+    }
+
+    // Loop iterations ending in a `leave` or `exit`.
+    inductive LoopRuns<A>(step: Env<A> → Outcome<A> → Sort): Env<A> → Outcome<A> → Sort {
+        done_left(e, e2: Env<A>, l: ℕ, one: step(e, Outcome::left(l, e2))): LoopRuns(step, e, Outcome::left(l, e2)),
+        done_exit(e, e2: Env<A>, w: ℕ, rs: List<ℕ>, one: step(e, Outcome::exited(w, rs, e2))): LoopRuns(step, e, Outcome::exited(w, rs, e2)),
+        again(e, e1: Env<A>, out: Outcome<A>, one: step(e, Outcome::next(e1)), rest: LoopRuns(step, e1, out)): LoopRuns(step, e, out),
+    }
+
+    // Big-step operational execution of `Code` on `Env<A>`.
+    fn Runs<A: Setoid>(
+        { op as ⋄: A → A → A },
+        { valid: A → Sort },
+        d: Pcm<A>(op, valid),
+        G: ℕ → Signature,
+        CS: CallSpec<A>(op, valid, d),
+        bound, locals: ℕ,
+        c: Code,
+    ) → Env<A> → Outcome<A> → Sort {
+        match c {
+            skip => λ e out => out = Outcome::next(e),
+            op(o) => λ e out => ∃ e2: Env<A>, OpStep(op, valid, d, bound, locals, o, e, e2) ∧ (out = Outcome::next(e2)),
+            seq(_, _) with (first, then) => λ e out =>
+                (∃ e1: Env<A>, first(e, Outcome::next(e1)) ∧ then(e1, out))
+                    ∨ (∃ l: ℕ, ∃ e1: Env<A>, first(e, Outcome::left(l, e1)) ∧ (out = Outcome::left(l, e1)))
+                    ∨ (∃ w: ℕ, ∃ rs: List<ℕ>, ∃ e1: Env<A>, first(e, Outcome::exited(w, rs, e1)) ∧ (out = Outcome::exited(w, rs, e1))),
+            branch(_, _) with (yes, no) => λ e out => yes(e, out) ∨ no(e, out),
+            block(_) with (body) => λ e out =>
+                (∃ e1: Env<A>, body(e, Outcome::next(e1)) ∧ (out = Outcome::next(e1)))
+                    ∨ (∃ e1: Env<A>, body(e, Outcome::left(0, e1)) ∧ (out = Outcome::next(e1)))
+                    ∨ (∃ l: ℕ, ∃ e1: Env<A>, body(e, Outcome::left(Succ(l), e1)) ∧ (out = Outcome::left(l, e1)))
+                    ∨ (∃ w: ℕ, ∃ rs: List<ℕ>, ∃ e1: Env<A>, body(e, Outcome::exited(w, rs, e1)) ∧ (out = Outcome::exited(w, rs, e1))),
+            leave(l) => λ e out => out = Outcome::left(l, e),
+            repeat(_) with (body) => λ e out => LoopRuns::<A>(body, e, out),
+            exit(w, rs) => λ e out => out = Outcome::exited(w, rs, e),
+            call(c, dsts) => λ e out =>
+                ∃ e2: Env<A>, CS.runs(bound, locals, G(c.routine), c.args, 0, dsts, e, e2) ∧ (out = Outcome::next(e2)),
+            call2(c, ok_dsts, _, err_dsts, _) with (ok_k, err_k) => λ e out =>
+                (∃ e1: Env<A>, CS.runs(bound, locals, G(c.routine), c.args, 0, ok_dsts, e, e1) ∧ ok_k(e1, out))
+                    ∨ (∃ e1: Env<A>, CS.runs(bound, locals, G(c.routine), c.args, 1, err_dsts, e, e1) ∧ err_k(e1, out)),
+        }
+    }
+
+    // ## Pin-steadiness invariant on an execution trace
+
+    // Every `!steady` `Op::use_` executed anywhere inside `c` happens only when NO live register
+    // in the checker's state pins `target` (proved directly from `check_code` passing).
+    fn NoPinnedMove(s: Slots, target: Origin) → Sort {
+        ∀ r: ℕ, ∀ ob: Obligation, slot_at(s, r) = Slot::linear(ob) → has_origin(ob.pins, target) = false
+    }
+
+    // Zero leaked linear resources on routine exit: after transferring `ret_regs`, every register
+    // `r < bound` that is not a borrowed parameter holds `≈ d.unit`, AND no returned obligation
+    // depends on or pins any routine-local stack owner `Origin::local(j)`.
+    struct CleanExit<A: Setoid>(
+        op as ⋄: A → A → A, valid: A → Sort, d: Pcm<A>(op, valid),
+        bound, locals: ℕ,
+        sig: Signature,
+        way: ℕ,
+        ret_regs: List<ℕ>,
+        e: Env<A>,
+    ) {
+        valid_whole: valid(whole(op, d.unit, bound, locals, e)),
+        exit_slots: Slots,
+        slots_len: exit_slots.len() = bound,
+        exit_ok: check_exit(bound, sig, way, ret_regs, exit_slots) = None,
+        plain_unit: ∀ r < bound, slot_at(exit_slots, r) = Slot::plain → e.regs(r) ≈ d.unit,
+    }
+}

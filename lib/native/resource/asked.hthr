@@ -1,0 +1,647 @@
+// What `heather build` asks the kernel when checking linear resources and Option B
+// signatures on compiled `Native::Code` routines. Nothing rests on the bytes returned:
+// the generated `proof.hthr` proves `check_part(...) = RoutineResult::passed` directly
+// inside the kernel.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::algebra::pcm;
+import std::data::bitvec::core;
+import std::data::bytes;
+import std::data::list::list;
+import std::num::nat;
+import std::num::nat::{ Nat::eq_bool };
+import native::answer;
+import native::table;
+import native::value;
+import native::code;
+import native::code::{ Native::Does };
+import native::machine::parts;
+import self::syntax;
+import self::check;
+import self::semantics;
+import self::sound;
+import self::compose;
+import self::native_bridge;
+import self::native_bridge_sound;
+
+namespace Native::Resource::Bridge {
+    fn as_byte(n: ℕ) → u8 { BitVec::of_nat(n) }
+
+    fn u32_le(n: ℕ) → List<u8> { Bytes::write_le(4)(n) }
+
+    // ## Environment & ResourceSpec lookup helpers
+
+    fn plain_way(us: List<Native::Ty>) → WaySpec {
+        WaySpec::mk(us.map(λ _ => ReturnMode::plain))
+    }
+
+    fn plain_sig(f: Native::Routine) → Signature {
+        Signature::mk(f.params.map(λ _ => ParamMode::plain), f.ways.map(plain_way))
+    }
+
+    fn lookup_sig(overrides: List<ℕ × Signature>, id: ℕ) → Option<Signature> {
+        match overrides {
+            [] => None,
+            [p, .._] with (rest) => if Nat::eq_bool(p.fst, id) { Some(p.snd) } else { rest },
+        }
+    }
+
+    fn lookup_part_sig(parts: List<Native::Part>, id: ℕ) → Signature {
+        match parts {
+            [] => Signature::mk([], [WaySpec::mk([])]),
+            [p, .._] with (rest) => if Nat::eq_bool(p.f.name, id) { plain_sig(p.f) } else { rest },
+        }
+    }
+
+    // Builds the callee signature environment `G` from explicit resource `overrides`
+    // plus automatic `plain_sig` defaults for every other compiled routine in `parts`.
+    fn env_from_parts(overrides: List<ℕ × Signature>, parts: List<Native::Part>) → ℕ → Signature {
+        λ id => match lookup_sig(overrides, id) {
+            Some(sig) => sig,
+            None => lookup_part_sig(parts, id),
+        }
+    }
+
+    // Lookup table helpers for `ResourceSpec` function fields (`arg_origin`, `linear_join`, `op_at`, `branch_at`).
+    fn origin_of(entries: List<(ℕ × ℕ) × Origin>) → ℕ → ℕ → Origin {
+        match entries {
+            [] => λ _ r => Origin::reg(r),
+            [p, .._] with (rest) => λ id r =>
+                if Nat::eq_bool(p.fst.fst, id) && Nat::eq_bool(p.fst.snd, r) { p.snd } else { rest(id, r) },
+        }
+    }
+
+    fn join_of(entries: List<ℕ × List<Bool>>) → ℕ → List<Bool> {
+        match entries {
+            [] => λ _ => [],
+            [p, .._] with (rest) => λ id => if Nat::eq_bool(p.fst, id) { p.snd } else { rest(id) },
+        }
+    }
+
+    fn op_of(entries: List<ℕ × Op>) → ℕ → Option<Op> {
+        match entries {
+            [] => λ _ => None,
+            [p, .._] with (rest) => λ id => if Nat::eq_bool(p.fst, id) { Some(p.snd) } else { rest(id) },
+        }
+    }
+
+    fn branch_of(entries: List<ℕ × (Op × Op)>) → ℕ → Option<Op × Op> {
+        match entries {
+            [] => λ _ => None,
+            [p, .._] with (rest) => λ id => if Nat::eq_bool(p.fst, id) { Some(p.snd) } else { rest(id) },
+        }
+    }
+
+    fn call_post_of(entries: List<(ℕ × ℕ) × Op>) → ℕ → ℕ → Option<Op> {
+        match entries {
+            [] => λ _ _ => None,
+            [p, .._] with (rest) => λ id w =>
+                if Nat::eq_bool(p.fst.fst, id) && Nat::eq_bool(p.fst.snd, w) { Some(p.snd) } else { rest(id, w) },
+        }
+    }
+
+    // Direct entry point for checking a `Native::Part` (used both by `check_many_outcome`
+    // and by the kernel-checked `theorem resource_k` declarations in `proof.hthr`).
+    fn check_part(G: ℕ → Signature, spec: ResourceSpec, part: Native::Part) → RoutineResult {
+        check_native_routine(G, spec, part.f.ways, part.f.params, part.code)
+    }
+
+    // ## Whole-program `Compose::ProgChecked` & `Native::Goes` soundness certificate
+
+    fn outline_part(spec: ResourceSpec, part: Native::Part) → Routine {
+        outline_routine(spec, part.f.ways, part.f.params, part.code)
+    }
+
+    fn lookup_part_body(items: List<ResourceSpec × Native::Part>, id: ℕ) → Option<Routine> {
+        match items {
+            [] => None,
+            [item, .._] with (rest) =>
+                if Nat::eq_bool(item.snd.f.name, id) {
+                    Some(outline_part(item.fst, item.snd))
+                } else {
+                    rest
+                },
+        }
+    }
+
+    fn prog_from_checked(G: ℕ → Signature, items: List<ResourceSpec × Native::Part>) → Compose::Prog {
+        Compose::Prog::mk(G, λ id => lookup_part_body(items, id))
+    }
+
+    fn eq_param_mode(a, b: ParamMode) → Bool {
+        match a {
+            plain => match b {
+                plain => true,
+                _ => false,
+            },
+            borrow(t1, r1, s1) => match b {
+                borrow(t2, r2, s2) => Nat::eq_bool(t1, t2) && eq_bool_val(r1, r2) && eq_bool_val(s1, s2),
+                _ => false,
+            },
+            consume(t1) => match b {
+                consume(t2) => Nat::eq_bool(t1, t2),
+                _ => false,
+            },
+            merge_into(p1, t1) => match b {
+                merge_into(p2, t2) => Nat::eq_bool(p1, p2) && Nat::eq_bool(t1, t2),
+                _ => false,
+            },
+            unpin(t1) => match b {
+                unpin(t2) => Nat::eq_bool(t1, t2),
+                _ => false,
+            },
+            forward(t1) => match b {
+                forward(t2) => Nat::eq_bool(t1, t2),
+                _ => false,
+            },
+        }
+    }
+
+    fn eq_param_modes(a, b: List<ParamMode>) → Bool {
+        match a generalizing (b) {
+            [] => match b {
+                [] => true,
+                [_, .._] => false,
+            },
+            [x, .._] with (ih) => match b {
+                [] => false,
+                [y, ..ys] => eq_param_mode(x, y) && ih(ys),
+            },
+        }
+    }
+
+    fn eq_return_mode(a, b: ReturnMode) → Bool {
+        match a {
+            plain => match b {
+                plain => true,
+                _ => false,
+            },
+            fresh(t1) => match b {
+                fresh(t2) => Nat::eq_bool(t1, t2),
+                _ => false,
+            },
+            split_from(p1, t1) => match b {
+                split_from(p2, t2) => Nat::eq_bool(p1, p2) && Nat::eq_bool(t1, t2),
+                _ => false,
+            },
+            pin_of(p1, t1) => match b {
+                pin_of(p2, t2) => Nat::eq_bool(p1, p2) && Nat::eq_bool(t1, t2),
+                _ => false,
+            },
+            forwarded(p1) => match b {
+                forwarded(p2) => Nat::eq_bool(p1, p2),
+                _ => false,
+            },
+        }
+    }
+
+    fn eq_return_modes(a, b: List<ReturnMode>) → Bool {
+        match a generalizing (b) {
+            [] => match b {
+                [] => true,
+                [_, .._] => false,
+            },
+            [x, .._] with (ih) => match b {
+                [] => false,
+                [y, ..ys] => eq_return_mode(x, y) && ih(ys),
+            },
+        }
+    }
+
+    fn eq_way_spec(a, b: WaySpec) → Bool { eq_return_modes(a.returns, b.returns) }
+
+    fn eq_way_specs(a, b: List<WaySpec>) → Bool {
+        match a generalizing (b) {
+            [] => match b {
+                [] => true,
+                [_, .._] => false,
+            },
+            [x, .._] with (ih) => match b {
+                [] => false,
+                [y, ..ys] => eq_way_spec(x, y) && ih(ys),
+            },
+        }
+    }
+
+    fn eq_signature(a, b: Signature) → Bool {
+        eq_param_modes(a.params, b.params) && eq_way_specs(a.ways, b.ways)
+    }
+
+    priv theorem and_true_left(a, b: Bool, h: (a && b) = true): a = true {
+        match a generalizing (h) {
+            true => Refl(),
+            false => false_elim(impossible_ft(h)),
+        }
+    }
+
+    priv theorem and_true_right(a, b: Bool, h: (a && b) = true): b = true {
+        match a generalizing (h) {
+            true => h,
+            false => false_elim(impossible_ft(h)),
+        }
+    }
+
+    priv theorem eq_param_mode_sound(a, b: ParamMode, h: eq_param_mode(a, b) = true): a = b {
+        match a generalizing (b, h) {
+            plain => match b generalizing (h) {
+                plain => Refl(),
+                borrow(_, _, _) => false_elim(impossible_ft(h)),
+                consume(_) => false_elim(impossible_ft(h)),
+                merge_into(_, _) => false_elim(impossible_ft(h)),
+                unpin(_) => false_elim(impossible_ft(h)),
+                forward(_) => false_elim(impossible_ft(h)),
+            },
+            borrow(t1, r1, s1) => match b generalizing (h) {
+                borrow(t2, r2, s2) => {
+                    have h12 := and_true_left(Nat::eq_bool(t1, t2) && eq_bool_val(r1, r2), eq_bool_val(s1, s2), h);
+                    have hs :=
+                        eq_bool_val_sound(s1, s2, and_true_right(Nat::eq_bool(t1, t2) && eq_bool_val(r1, r2), eq_bool_val(s1, s2), h));
+                    have ht := eq_nat_sound(t1, t2, and_true_left(Nat::eq_bool(t1, t2), eq_bool_val(r1, r2), h12));
+                    have hr :=
+                        eq_bool_val_sound(r1, r2, and_true_right(Nat::eq_bool(t1, t2), eq_bool_val(r1, r2), h12));
+                    rw(ht, hr, hs);
+                    Refl()
+                },
+                plain => false_elim(impossible_ft(h)),
+                consume(_) => false_elim(impossible_ft(h)),
+                merge_into(_, _) => false_elim(impossible_ft(h)),
+                unpin(_) => false_elim(impossible_ft(h)),
+                forward(_) => false_elim(impossible_ft(h)),
+            },
+            consume(t1) => match b generalizing (h) {
+                consume(t2) => { rw(eq_nat_sound(t1, t2, h)); Refl() },
+                plain => false_elim(impossible_ft(h)),
+                borrow(_, _, _) => false_elim(impossible_ft(h)),
+                merge_into(_, _) => false_elim(impossible_ft(h)),
+                unpin(_) => false_elim(impossible_ft(h)),
+                forward(_) => false_elim(impossible_ft(h)),
+            },
+            merge_into(p1, t1) => match b generalizing (h) {
+                merge_into(p2, t2) => {
+                    have hp := eq_nat_sound(p1, p2, and_true_left(Nat::eq_bool(p1, p2), Nat::eq_bool(t1, t2), h));
+                    have ht := eq_nat_sound(t1, t2, and_true_right(Nat::eq_bool(p1, p2), Nat::eq_bool(t1, t2), h));
+                    rw(hp, ht);
+                    Refl()
+                },
+                plain => false_elim(impossible_ft(h)),
+                borrow(_, _, _) => false_elim(impossible_ft(h)),
+                consume(_) => false_elim(impossible_ft(h)),
+                unpin(_) => false_elim(impossible_ft(h)),
+                forward(_) => false_elim(impossible_ft(h)),
+            },
+            unpin(t1) => match b generalizing (h) {
+                unpin(t2) => { rw(eq_nat_sound(t1, t2, h)); Refl() },
+                plain => false_elim(impossible_ft(h)),
+                borrow(_, _, _) => false_elim(impossible_ft(h)),
+                consume(_) => false_elim(impossible_ft(h)),
+                merge_into(_, _) => false_elim(impossible_ft(h)),
+                forward(_) => false_elim(impossible_ft(h)),
+            },
+            forward(t1) => match b generalizing (h) {
+                forward(t2) => { rw(eq_nat_sound(t1, t2, h)); Refl() },
+                plain => false_elim(impossible_ft(h)),
+                borrow(_, _, _) => false_elim(impossible_ft(h)),
+                consume(_) => false_elim(impossible_ft(h)),
+                merge_into(_, _) => false_elim(impossible_ft(h)),
+                unpin(_) => false_elim(impossible_ft(h)),
+            },
+        }
+    }
+
+    priv theorem eq_param_modes_sound(a, b: List<ParamMode>, h: eq_param_modes(a, b) = true): a = b {
+        match a generalizing (b, h) {
+            [] => match b generalizing (h) {
+                [] => Refl(),
+                [_, .._] => false_elim(impossible_ft(h)),
+            },
+            [x, ..xs] with (ih) => match b generalizing (h) {
+                [] => false_elim(impossible_ft(h)),
+                [y, ..ys] => {
+                    have hx := eq_param_mode_sound(x, y, and_true_left(eq_param_mode(x, y), eq_param_modes(xs, ys), h));
+                    have hxs := ih(ys, and_true_right(eq_param_mode(x, y), eq_param_modes(xs, ys), h));
+                    rw(hx, hxs);
+                    Refl()
+                },
+            },
+        }
+    }
+
+    priv theorem eq_return_mode_sound(a, b: ReturnMode, h: eq_return_mode(a, b) = true): a = b {
+        match a generalizing (b, h) {
+            plain => match b generalizing (h) {
+                plain => Refl(),
+                fresh(_) => false_elim(impossible_ft(h)),
+                split_from(_, _) => false_elim(impossible_ft(h)),
+                pin_of(_, _) => false_elim(impossible_ft(h)),
+                forwarded(_) => false_elim(impossible_ft(h)),
+            },
+            fresh(t1) => match b generalizing (h) {
+                fresh(t2) => { rw(eq_nat_sound(t1, t2, h)); Refl() },
+                plain => false_elim(impossible_ft(h)),
+                split_from(_, _) => false_elim(impossible_ft(h)),
+                pin_of(_, _) => false_elim(impossible_ft(h)),
+                forwarded(_) => false_elim(impossible_ft(h)),
+            },
+            split_from(p1, t1) => match b generalizing (h) {
+                split_from(p2, t2) => {
+                    have hp := eq_nat_sound(p1, p2, and_true_left(Nat::eq_bool(p1, p2), Nat::eq_bool(t1, t2), h));
+                    have ht := eq_nat_sound(t1, t2, and_true_right(Nat::eq_bool(p1, p2), Nat::eq_bool(t1, t2), h));
+                    rw(hp, ht);
+                    Refl()
+                },
+                plain => false_elim(impossible_ft(h)),
+                fresh(_) => false_elim(impossible_ft(h)),
+                pin_of(_, _) => false_elim(impossible_ft(h)),
+                forwarded(_) => false_elim(impossible_ft(h)),
+            },
+            pin_of(p1, t1) => match b generalizing (h) {
+                pin_of(p2, t2) => {
+                    have hp := eq_nat_sound(p1, p2, and_true_left(Nat::eq_bool(p1, p2), Nat::eq_bool(t1, t2), h));
+                    have ht := eq_nat_sound(t1, t2, and_true_right(Nat::eq_bool(p1, p2), Nat::eq_bool(t1, t2), h));
+                    rw(hp, ht);
+                    Refl()
+                },
+                plain => false_elim(impossible_ft(h)),
+                fresh(_) => false_elim(impossible_ft(h)),
+                split_from(_, _) => false_elim(impossible_ft(h)),
+                forwarded(_) => false_elim(impossible_ft(h)),
+            },
+            forwarded(p1) => match b generalizing (h) {
+                forwarded(p2) => { rw(eq_nat_sound(p1, p2, h)); Refl() },
+                plain => false_elim(impossible_ft(h)),
+                fresh(_) => false_elim(impossible_ft(h)),
+                split_from(_, _) => false_elim(impossible_ft(h)),
+                pin_of(_, _) => false_elim(impossible_ft(h)),
+            },
+        }
+    }
+
+    priv theorem eq_return_modes_sound(a, b: List<ReturnMode>, h: eq_return_modes(a, b) = true): a = b {
+        match a generalizing (b, h) {
+            [] => match b generalizing (h) {
+                [] => Refl(),
+                [_, .._] => false_elim(impossible_ft(h)),
+            },
+            [x, ..xs] with (ih) => match b generalizing (h) {
+                [] => false_elim(impossible_ft(h)),
+                [y, ..ys] => {
+                    have hx :=
+                        eq_return_mode_sound(x, y, and_true_left(eq_return_mode(x, y), eq_return_modes(xs, ys), h));
+                    have hxs := ih(ys, and_true_right(eq_return_mode(x, y), eq_return_modes(xs, ys), h));
+                    rw(hx, hxs);
+                    Refl()
+                },
+            },
+        }
+    }
+
+    priv theorem eq_way_spec_sound(a, b: WaySpec, h: eq_way_spec(a, b) = true): a = b {
+        match a generalizing (b, h) {
+            mk(ra) => match b generalizing (h) {
+                mk(rb) => { rw(eq_return_modes_sound(ra, rb, h)); Refl() },
+            },
+        }
+    }
+
+    priv theorem eq_way_specs_sound(a, b: List<WaySpec>, h: eq_way_specs(a, b) = true): a = b {
+        match a generalizing (b, h) {
+            [] => match b generalizing (h) {
+                [] => Refl(),
+                [_, .._] => false_elim(impossible_ft(h)),
+            },
+            [x, ..xs] with (ih) => match b generalizing (h) {
+                [] => false_elim(impossible_ft(h)),
+                [y, ..ys] => {
+                    have hx := eq_way_spec_sound(x, y, and_true_left(eq_way_spec(x, y), eq_way_specs(xs, ys), h));
+                    have hxs := ih(ys, and_true_right(eq_way_spec(x, y), eq_way_specs(xs, ys), h));
+                    rw(hx, hxs);
+                    Refl()
+                },
+            },
+        }
+    }
+
+    theorem eq_signature_sound(a, b: Signature, h: eq_signature(a, b) = true): a = b {
+        match a generalizing (b, h) {
+            mk(pa, wa) => match b generalizing (h) {
+                mk(pb, wb) => {
+                    have hp :=
+                        eq_param_modes_sound(pa, pb, and_true_left(eq_param_modes(pa, pb), eq_way_specs(wa, wb), h));
+                    have hw :=
+                        eq_way_specs_sound(wa, wb, and_true_right(eq_param_modes(pa, pb), eq_way_specs(wa, wb), h));
+                    rw(hp, hw);
+                    Refl()
+                },
+            },
+        }
+    }
+
+    // Executable whole-program check: verifies both signature agreement with `G` and
+    // `check_part(G, spec, part) = RoutineResult::passed` for every checked routine.
+    fn check_prog_items(G: ℕ → Signature, items: List<ResourceSpec × Native::Part>) → Bool {
+        match items {
+            [] => true,
+            [item, .._] with (rest) =>
+                eq_signature(item.fst.sig, G(item.snd.f.name))
+                    && match check_part(G, item.fst, item.snd) {
+                        passed => rest,
+                        refused(_) => false,
+                    },
+        }
+    }
+
+    // Zero-axiom certificate lifting `check_prog_items(G, items) = true` to whole-program
+    // `Compose::ProgChecked(prog_from_checked(G, items))`!
+    theorem prog_checked_of_items(
+        G: ℕ → Signature, items: List<ResourceSpec × Native::Part>,
+        ok: check_prog_items(G, items) = true,
+    ): Compose::ProgChecked(prog_from_checked(G, items)) {
+        λ id r hbody =>
+            match items generalizing (ok, hbody) {
+                [] => false_elim(Option::none_ne_some(hbody)),
+                [item, ..rest] with (ih) => {
+                    rw(check_prog_items) in ok;
+                    have hsig_b := and_true_left(
+                        eq_signature(item.fst.sig, G(item.snd.f.name)),
+                        match check_part(G, item.fst, item.snd) {
+                            passed => check_prog_items(G, rest),
+                            refused(_) => false,
+                        },
+                        ok,
+                    );
+                    have hchk_all := and_true_right(
+                        eq_signature(item.fst.sig, G(item.snd.f.name)),
+                        match check_part(G, item.fst, item.snd) {
+                            passed => check_prog_items(G, rest),
+                            refused(_) => false,
+                        },
+                        ok,
+                    );
+                    have hsig_eq: item.fst.sig = G(item.snd.f.name) :=
+                        eq_signature_sound(item.fst.sig, G(item.snd.f.name), hsig_b);
+                    match hres: check_part(G, item.fst, item.snd) {
+                        refused(_) => false_elim(impossible_ft(hchk_all)),
+                        passed => {
+                            have hbody2: lookup_part_body([item, ..rest], id) = Some(r) := hbody;
+                            rw(lookup_part_body) in hbody2;
+                            match heq: Nat::eq_bool(item.snd.f.name, id) {
+                                true => {
+                                    have hr: outline_part(item.fst, item.snd) = r := Option::some_inj(hbody2);
+                                    have hid: item.snd.f.name = id := eq_nat_sound(item.snd.f.name, id, heq);
+                                    rw(-hr, -hid);
+                                    ⟨hsig_eq, hres⟩
+                                },
+                                false => ih(hchk_all, hbody2),
+                            }
+                        },
+                    }
+                },
+            }
+    }
+
+    // Whole-program `Native::Goes` + `CleanExit` soundness corollary for any compiled `Native::Part`,
+    // discharging every Heather-to-Heather call automatically via `Compose::ProgChecked(P)`!
+    theorem part_goes_program_sound<A: Setoid>(
+        { op as ⋄: A → A → A }, { valid: A → Sort }, d: Pcm<A>(op, valid), D: Native::Does, P: Compose::Prog,
+        hc: Compose::ProgChecked(P), LeafCS: CallSpec<A>(op, valid, d), depth: ℕ, spec: ResourceSpec,
+        part: Native::Part,
+        passed: check_part(P.sigs, spec, part) = RoutineResult::passed,
+        e_nat: Native::Env(Native::Table::of_list(part.f.params)), e0: Env<A>,
+        init_plain_unit: ∀ i < spec.reg_bound,
+        slot_at(start_slots(outline_part(spec, part)), i) = Slot::plain → e0.regs(i) ≈ d.unit,
+        init_valid: valid(whole(op, d.unit, spec.reg_bound, spec.locals, e0)),
+        left_out: Native::Left(part.f.ways), e_end: Env<A>,
+        run: RoutineGoesWithPcm(
+            d, D, P.sigs, Compose::ComposeProof::prog_call_spec(d, P, hc, LeafCS, depth),
+            spec, part.f.ways, part.f.params, part.code, e_nat, e0, left_out, e_end,
+        ),
+    ): Native::Goes(D, part.f.ways, Native::Table::of_list(part.f.params), part.code)(e_nat, left_out)
+        ∧ ∃ ret_regs: List<ℕ>,
+        CleanExit(op, valid, d, spec.reg_bound, spec.locals, spec.sig, left_index(part.f.ways)(left_out), ret_regs, e_end)
+    {
+        native_goes_program_sound(
+            d, D, P, hc, LeafCS, depth, spec, part.f.ways, part.f.params, part.code,
+            passed, e_nat, e0, init_plain_unit, init_valid, left_out, e_end, run,
+        )
+    }
+
+    fn PcmOf(A: Type, inst S: Setoid<A>, op: A → A → A, valid: A → Sort) → Sort {
+        Pcm<A>(op, valid)
+    }
+
+    fn PartProgramSoundFor(
+        P: Compose::Prog,
+        hc: Compose::ProgChecked(P),
+        spec: ResourceSpec,
+        part: Native::Part,
+        A: Type,
+        inst S: Setoid<A>,
+        op: A → A → A,
+        valid: A → Sort,
+        d: Pcm<A>(op, valid),
+    ) → Sort(1) {
+        ∀ D: Native::Does,
+            ∀ LeafCS: CallSpec<A>(op, valid, d),
+            ∀ depth: ℕ,
+            ∀ e_nat: Native::Env(Native::Table::of_list(part.f.params)),
+            ∀ e0: Env<A>,
+            ∀ init_plain_unit: (∀ i < spec.reg_bound,
+                slot_at(start_slots(outline_part(spec, part)), i) = Slot::plain → e0.regs(i) ≈ d.unit),
+            ∀ init_valid: valid(whole(op, d.unit, spec.reg_bound, spec.locals, e0)),
+            ∀ left_out: Native::Left(part.f.ways),
+            ∀ e_end: Env<A>,
+            ∀ run: RoutineGoesWithPcm(
+                d, D, P.sigs, Compose::ComposeProof::prog_call_spec(d, P, hc, LeafCS, depth),
+                spec, part.f.ways, part.f.params, part.code, e_nat, e0, left_out, e_end,
+            ),
+            Native::Goes(D, part.f.ways, Native::Table::of_list(part.f.params), part.code)(e_nat, left_out)
+                ∧ ∃ ret_regs: List<ℕ>,
+            CleanExit(op, valid, d, spec.reg_bound, spec.locals, spec.sig, left_index(part.f.ways)(left_out), ret_regs, e_end)
+    }
+
+    // Universally quantified whole-program `Native::Goes` + `CleanExit` soundness certificate
+    // for a compiled `Native::Part`, parameterized over any small `Pcm<A>` and leaf `CallSpec`.
+    fn PartProgramSound(
+        P: Compose::Prog,
+        hc: Compose::ProgChecked(P),
+        spec: ResourceSpec,
+        part: Native::Part,
+    ) → Sort(1) {
+        ∀ A: Type,
+            ∀ S: Setoid<A>,
+            ∀ op: A → A → A,
+            ∀ valid: A → Sort,
+            ∀ d: PcmOf(A, S = S, op, valid),
+            PartProgramSoundFor(P, hc, spec, part, A, S = S, op, valid, d)
+    }
+
+    priv theorem part_program_sound_for(
+        P: Compose::Prog, hc: Compose::ProgChecked(P), spec: ResourceSpec, part: Native::Part,
+        passed: check_part(P.sigs, spec, part) = RoutineResult::passed,
+        A: Type,
+        inst S: Setoid<A>,
+        op: A → A → A, valid: A → Sort, d: Pcm<A>(op, valid),
+    ): PartProgramSoundFor(P, hc, spec, part, A, op, valid, d) {
+        λ D LeafCS depth e_nat e0 init_plain_unit init_valid left_out e_end run =>
+            part_goes_program_sound(
+                d, D, P, hc, LeafCS, depth, spec, part, passed,
+                e_nat, e0, init_plain_unit, init_valid, left_out, e_end, run,
+            )
+    }
+
+    theorem part_program_sound(
+        P: Compose::Prog, hc: Compose::ProgChecked(P), spec: ResourceSpec, part: Native::Part,
+        passed: check_part(P.sigs, spec, part) = RoutineResult::passed,
+    ): PartProgramSound(P, hc, spec, part) {
+        λ A S op valid d => part_program_sound_for(P, hc, spec, part, passed, A, S = S, op, valid, d)
+    }
+
+    // ## Diagnostic encoding for `heather build`
+
+    fn origin_bytes(o: Origin) → List<u8> {
+        match o {
+            reg(r) => [as_byte(0), ..u32_le(r)],
+            local(j) => [as_byte(1), ..u32_le(j)],
+            forwarded(p) => [as_byte(2), ..u32_le(p)],
+        }
+    }
+
+    fn why_bytes(w: Why) → List<u8> {
+        match w {
+            out_of_bounds(r) => [as_byte(1), ..u32_le(r)],
+            not_live(o) => [as_byte(2), ..origin_bytes(o)],
+            overwritten_live(r) => [as_byte(3), ..u32_le(r)],
+            leaked(r) => [as_byte(4), ..u32_le(r)],
+            branch_mismatch(r) => [as_byte(5), ..u32_le(r)],
+            loop_mismatch(r) => [as_byte(6), ..u32_le(r)],
+            still_depended(o, by) => [as_byte(7), ..origin_bytes(o) ++ u32_le(by)],
+            still_pinned(o, by) => [as_byte(8), ..origin_bytes(o) ++ u32_le(by)],
+            read_only(o) => [as_byte(9), ..origin_bytes(o)],
+            unsteady(o) => [as_byte(10), ..origin_bytes(o)],
+            pin_escapes(r, j) => [as_byte(11), ..u32_le(r) ++ u32_le(j)],
+            wrong_parent(child, expected) => [as_byte(12), ..u32_le(child) ++ origin_bytes(expected)],
+            wrong_kind(r) => [as_byte(13), ..u32_le(r)],
+            has_deps(r) => [as_byte(14), ..u32_le(r)],
+            duplicate_arg(o) => [as_byte(15), ..origin_bytes(o)],
+            signature_mismatch => [as_byte(16)],
+            missing_exit => [as_byte(17)],
+        }
+    }
+
+    fn check_many_from(G: ℕ → Signature, items: List<ResourceSpec × Native::Part>, idx: ℕ) → List<u8> {
+        match items generalizing (idx) {
+            [] => [as_byte(1)],
+            [item, .._] with (rest) => match check_part(G, item.fst, item.snd) {
+                passed => rest(Succ(idx)),
+                refused(w) => [as_byte(0), ..u32_le(idx) ++ why_bytes(w)],
+            },
+        }
+    }
+
+    // Evaluates `check_part` for each `(spec, part)` in order:
+    // - `[1]` if every routine passes, or
+    // - `[0, idx_le32, why_tag, ...payload]` for the first refused routine.
+    fn check_many_outcome(G: ℕ → Signature, items: List<ResourceSpec × Native::Part>) → ℕ {
+        Native::answer(check_many_from(G, items, 0))
+    }
+}

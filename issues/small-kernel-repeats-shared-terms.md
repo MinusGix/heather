@@ -4,7 +4,7 @@ status: open
 labels: [kernel,performance,sharing]
 area: kernel
 created: 2026-12-23
-updated: 2026-12-25
+updated: 2027-01-01
 ---
 
 `crates/k1` infers the type of a subterm again each time it meets it, even when it is the same node in the same
@@ -13,9 +13,9 @@ every line:
 
     let x1 = pair(x0, x0); let x2 = pair(x1, x1); let x3 = pair(x2, x2); …
 
-The growth test (`crates/k1-corpus/tests/growth.rs`) has it as `lets used twice`: 6 lines take 1,548 steps and 12
-take 98,309. A proof by `omega` over n chained facts costs about ×5 for twice the facts in this kernel and ×2.5 in
-the fast one. I haven't checked that it has the same cause.
+The growth test (`crates/k1-corpus/tests/growth.rs`) has it as `lets used twice`. With 12 bindings the small
+kernel takes 65,627 steps, 60.8 times as many as with six. See the log for a separate cost in `omega` that
+has since gone away.
 
 The fast kernel remembers the type of each open term with the environment it was found in
 (`judge.rs::infer_value`). This kernel is meant to be small enough to read in one sitting, so a table there has to
@@ -36,10 +36,47 @@ for instance `push_all::loop_eq` and `merge#agrees`, and what rested on them, we
 
 The other large cost in this kernel is [[proofs-in-definitions-as-theorems]].
 
+## File programs
+
+On clean master `1ab363b1e600165c73351bb27f336e1a42542938`, the focused
+`the_rest_of_std_in_the_small_kernel` test in `crates/k1-cli/tests/library.rs`
+checked 16,878 declarations and reported 13 names missing from the list
+at five million steps. Nine were in `std::world::multi_disk`. The other
+four were the two single-read termination proofs, the line-length loop
+equation in `open_fd`, and the paste loop equation in `open_fd_list`.
+
+A smaller example in [read_files.hthr](../lib/std/world/read_files.hthr)
+is the cleanup loop that pops readers and closes them. Its step function
+checked in 36,313 steps, while the generated equation for the same loop
+exhausted 12.5 million. The two state variables are the disk and the
+vector. This measurement leaves the reason for the gap open. For the
+individual calls, proving the word equations and the effect on the
+remaining replies separately saves repeated work.
+
+### 🔴 ALSO FAILING ON MASTER
+
+The new `variables in a loop` growth probe failed one of one doubling checks for the small kernel on
+`1ab363b1e600165c73351bb27f336e1a42542938`. At 16 and 32 mutable words, all four declarations checked.
+They took 2,102,724 and 11,604,030 steps in total. The third declaration alone grew from 1,268,554 to
+8,512,756. The corresponding totals in the fast kernel were 38,329 and 47,496.
+
+### Sharing across a batch
+
+On Wave A, the elaborator was rebuilding a shared term separately at each root when handing the small kernel
+a batch of declarations. Encoding and decoding the same batch first made the 32-variable loop much cheaper.
+The [bridge](../crates/elab-v2-arena/src/bridge.rs) now uses one exporter for the batch. An ID names one
+expression throughout the borrow, including when the loop body appears again in its equation.
+
+In `scripts/test --release -p heather-k1-corpus --test growth -- --nocapture`, the small kernel cost for
+32 variables fell from 11,366,400 to 3,629,019 steps. Doubling from 16 to 32 now costs 4.0×, within the
+usual 4.5× bound. The elaborator and fast kernel still take 114,309 and 46,519 steps and the file is still
+47,156 bytes. This preserves sharing across declarations. Inferring the type of a shared value at each use
+within one declaration remains expensive.
+
 ## Done when
 
-The two cases in `growth.rs` no longer carry this issue, or we decide that the cost is acceptable and say so in the
-kernel's documentation.
+The `lets used twice` case in `growth.rs` no longer carries this issue, or we decide that the cost is
+acceptable and say so in the kernel's documentation.
 
 ## Log
 

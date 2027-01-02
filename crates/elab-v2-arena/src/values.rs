@@ -169,6 +169,11 @@ impl Elab<'_, '_> {
     /// A term where `value` has the next variable in its place. If something
     /// in the term only makes sense for the value itself, it stays as it is.
     pub(super) fn with_variable(&mut self, x: E, (value, ty): (E, E), d: usize) -> Result<E> {
+        // Reducing projections and known instances can discard free
+        // variables. Only filling a hole can introduce a missing one.
+        if !self.a.about[x.index()].holes && !self.a.can_contain(x, value, 0) {
+            return self.a.shift(x, 1)
+        }
         let shown = self.showing(x, value, d)?;
         let new = self.a.abstracted(shown, value)?;
         if !self.a.depends_on(new, 0, d)? { return Ok(new) }
@@ -249,21 +254,76 @@ impl Elab<'_, '_> {
     /// The goal with each call written out that computes by `value`. In
     /// `a <= f(x)` that is `f(x)`, although `<=` waits for the value as well.
     pub(super) fn written_out(&mut self, x: E, value: E, d: usize) -> Result<E> {
+        self.written_out_in(x, value, d, &mut HashMap::default())
+    }
+
+    fn written_out_in(&mut self, x: E, value: E, d: usize, memo: &mut HashMap<E, E>) -> Result<E> {
+        if let Some(&y) = memo.get(&x) { return Ok(y) }
         self.a.tick(d)?;
-        let inside = match self.a.get(x) {
+        let out = match self.a.get(x) {
             // Under a binder the value would be another term.
-            Lam(..) | Pi(..) | Sigma(..) => return Ok(x),
-            node => { let node = node.map(|y, _| self.written_out(y, value, d + 1))?; self.a.put(node)? }
-        };
-        if inside != x { return Ok(inside) }
-        if let (Global(id, _), _) = self.a.head_args(x) && matches!(self.module.definitions.get(id as usize), Some(Some(_))) {
-            let inside = self.a.whnf(self.module, x, d)?;
-            if inside == x { return Ok(x) }
-            let inside = self.a.beta_inside(inside, &mut HashMap::default(), d)?;
-            // If an argument shows the choice, the call can stay.
-            if self.waits_for(inside, value, d)? && !self.chooses_by(x, value, d)? {
-                return self.a.with_calls(self.module, inside, x, d)
+            Lam(..) | Pi(..) | Sigma(..) => x,
+            App(..) => {
+                let (head, args) = self.a.head_args(x);
+                let new_head = match head {
+                    Global(..) => None,
+                    _ => {
+                        let h = self.a.put(head)?;
+                        let nh = self.written_out_in(h, value, d + 1, memo)?;
+                        (nh != h).then_some(nh)
+                    }
+                };
+                let mut new_args: Option<Vec<E>> = None;
+                for (i, &arg) in args.iter().enumerate() {
+                    let na = self.written_out_in(arg, value, d + 1, memo)?;
+                    if na != arg && new_args.is_none() {
+                        new_args = Some(args[..i].to_vec());
+                    }
+                    if let Some(ref mut v) = new_args { v.push(na); }
+                }
+                if new_head.is_some() || new_args.is_some() {
+                    let h = match new_head { Some(h) => h, None => self.a.put(head)? };
+                    let a = new_args.as_deref().unwrap_or(&args);
+                    self.a.apply(h, a)?
+                } else if let Global(id, _) = head {
+                    self.written_out_call(x, id, args.len(), value, d)?
+                } else {
+                    x
+                }
             }
+            Global(id, _) => self.written_out_call(x, id, 0, value, d)?,
+            node => {
+                let mapped = node.map(|y, _| self.written_out_in(y, value, d + 1, memo))?;
+                let inside = self.a.put(mapped)?;
+                if inside != x { inside } else { x }
+            }
+        };
+        memo.insert(x, out);
+        Ok(out)
+    }
+
+    fn written_out_call(&mut self, x: E, id: u32, arity: usize, value: E, d: usize) -> Result<E> {
+        let Some(&Some(body)) = self.module.definitions.get(id as usize) else { return Ok(x) };
+        // An under-saturated function definition always reduces to a `Lam`, which cannot wait for `value`.
+        {
+            let db = self.module.db.borrow();
+            let mut cur = body;
+            let mut lams = 0usize;
+            while lams <= arity && let Some(node) = db.view(cur) && node.tag == k1_arena::Tag::Lam {
+                cur = node.children().nth(1).unwrap();
+                lams += 1;
+            }
+            if lams > arity { return Ok(x) }
+        }
+        let inside = self.a.whnf(self.module, x, d)?;
+        if inside == x { return Ok(x) }
+        if !matches!(self.a.head_of(inside), Rec(..) | ElimNat(..) | Fst(_) | Snd(_)) {
+            return Ok(x);
+        }
+        let inside = self.a.beta_inside(inside, &mut HashMap::default(), d)?;
+        // If an argument shows the choice, the call can stay.
+        if self.waits_for(inside, value, d)? && !self.chooses_by(x, value, d)? {
+            return self.a.with_calls(self.module, inside, x, d)
         }
         Ok(x)
     }

@@ -706,17 +706,20 @@ namespace Linux {
                 true => Refl(),
                 false => match beq(number, bv(257, 64)) && beq(rdi, here) && beq(rdx, to_read) {
                     true => Refl(),
-                    false => match beq(number, bv(257, 64)) && beq(rdi, here) && beq(rdx, to_reserve) {
+                    false => match beq(number, bv(257, 64)) && beq(rdi, here) && beq(rdx, to_write) && beq(r10, mode_0666) {
                         true => Refl(),
-                        false => match beq(number, bv(3, 64)) {
+                        false => match beq(number, bv(257, 64)) && beq(rdi, here) && beq(rdx, to_reserve) {
                             true => Refl(),
-                            false => match beq(number, bv(72, 64)) && beq(rsi, f_getfd) {
+                            false => match beq(number, bv(3, 64)) {
                                 true => Refl(),
-                                false => match beq(number, bv(228, 64)) {
+                                false => match beq(number, bv(72, 64)) && beq(rsi, f_getfd) {
                                     true => Refl(),
-                                    false => match beq(number, bv(231, 64)) {
+                                    false => match beq(number, bv(228, 64)) {
                                         true => Refl(),
-                                        false => Refl(),
+                                        false => match beq(number, bv(231, 64)) {
+                                            true => Refl(),
+                                            false => Refl(),
+                                        },
                                     },
                                 },
                             },

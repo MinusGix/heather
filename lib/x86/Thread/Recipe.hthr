@@ -571,3 +571,12 @@ namespace FlagInstr {
         }
     }
 }
+
+namespace CacheInstr {
+    fn recipe(i: CacheInstr) → Option<Described> {
+        match i {
+            pause => Recipe::done.told(),
+            _ => None,
+        }
+    }
+}

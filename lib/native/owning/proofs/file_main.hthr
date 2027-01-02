@@ -1,0 +1,120 @@
+// What an executable with a split disk finds at startup. The page and
+// argument stack precede the lent resources. Only the disk is replaced.
+import self::file_wrap;
+import self::file_link;
+import self::linux_ends;
+
+namespace Native::Owning::InFiles {
+    fn disk_of(o: World) → Disk { beginning(o.thing(Lent::disk.about())) }
+
+    fn lent_with_pool(o: World, s: Streams, ks: List<Lent>, at_: ℕ) → Vals(lent_types_with_pool(ks, at_)) {
+        match ks generalizing (at_) {
+            [] => (),
+            [k, ..ks] with (ih) => match at_ {
+                0 => (initial_pool(disk_of(o), s), lent_from(o, ks)),
+                i + 1 => (k.at_first()(o.thing(k.about())), ih(i)),
+            },
+        }
+    }
+
+    theorem no_files_lent(ks: List<Lent>): has_file_tys(lent_types(ks)) = false {
+        match ks {
+            [] => Refl(),
+            [_, .._] with (ih) => ih,
+        }
+    }
+
+    theorem prepare_lent(o: World, ks: List<Lent>):
+        (at_: ℕ) → ks.get(at_) = Some(Lent::disk)
+            → Prepared(disk_of(o), InHeap::listed(lent_types(ks))(lent_from(o, ks)), at_,
+                λ s => InHeap::listed(lent_types_with_pool(ks, at_))(lent_with_pool(o, s, ks, at_)))
+    {
+        match ks {
+            [] => λ _ no => Option::none_ne_some(no),
+            [k, ..ks] with (ih) => λ at_ => match at_ {
+                0 => λ is => {
+                    have eq: k = Lent::disk := Option::some_inj(is);
+                    rw(eq);
+                    prepare_disk(disk_of(o), Refl(), λ _ => Refl(), InHeap::listed(lent_types(ks))(lent_from(o, ks)),
+                        { rw(InHeap::types_listed); no_files_lent(ks) })
+                },
+                i + 1 =>
+                    λ is => prepare_before(Value::mk(Ty::thing(k), k.at_first()(o.thing(k.about()))), Refl(), ih(i, is)),
+            },
+        }
+    }
+
+    fn front(r: Room) → List<Ty> { main_params(r, []) }
+
+    theorem plain_front(r: Room): has_file_tys(front(r)) = false {
+        match r {
+            Room::mk(_, count, args, behind) => match (count, args, behind) {
+                _ => Refl(),
+            },
+        }
+    }
+
+    theorem listed_main(
+        r: Room, ks: List<Lent>, { words: List<Text> }, m: Filled(r, words), o: World,
+    ): InHeap::listed(main_params(r, ks))(main_given(r, ks, m, o)) =
+        InHeap::listed(front(r))(main_given(r, [], m, o)) ++ InHeap::listed(lent_types(ks))(lent_from(o, ks))
+    {
+        match r {
+            Room::mk(_, count, args, behind) => match (count, args, behind) {
+                _ => Refl(),
+            },
+        }
+    }
+
+    theorem main_length(r: Room, ks: List<Lent>): main_params(r, ks).len() = front(r).len() + ks.len() {
+        have length: lent_types(ks).len() = ks.len() := len_map(ks, Ty::thing);
+        match r {
+            Room::mk(_, count, args, behind) => match (count, args, behind) {
+                _ => by omega,
+            },
+        }
+    }
+
+    theorem value_length(us: List<Ty>, v: Vals(us)): InHeap::listed(us)(v).len() = us.len() {
+        Eq::trans(InHeap::types_long(InHeap::listed(us)(v)).symm,
+            cong_fn(λ (ts: List<Ty>) => ts.len(), InHeap::types_listed(us, v)))
+    }
+
+    fn given_files(
+        r: Room,
+        ks: List<Lent>,
+        at_: ℕ,
+        { words: List<Text> },
+        m: Filled(r, words),
+        o: World,
+        s: Streams,
+    ) → Vals(front(r) ++ lent_types_with_pool(ks, at_)) {
+        joined(front(r), lent_types_with_pool(ks, at_))(main_given(r, [], m, o), lent_with_pool(o, s, ks, at_))
+    }
+
+    theorem prepare_main(
+        r: Room, ks: List<Lent>, at_: ℕ,
+        is: ks.get(at_) = Some(Lent::disk),
+        { words: List<Text> }, m: Filled(r, words), o: World,
+    ): Prepared(disk_of(o), InHeap::listed(main_params(r, ks))(main_given(r, ks, m, o)), front(r).len() + at_,
+        λ s => InHeap::listed(front(r) ++ lent_types_with_pool(ks, at_))(given_files(r, ks, at_, m, o, s)))
+    {
+        let us := front(r);
+        let ps := lent_types_with_pool(ks, at_);
+        let v := main_given(r, [], m, o);
+        let vs := InHeap::listed(us)(v);
+        let after := λ (s: Streams) => lent_with_pool(o, s, ks, at_);
+        let held := prepare_prefix(prepare_lent(o, ks, at_, is), vs, { rw(InHeap::types_listed); plain_front(r) });
+        rw(listed_main, value_length(us, v).symm);
+        Prepared::mk(
+            held.xs,
+            held.apart,
+            λ s => {
+                carry(λ xs => Hold(disk_of(o), s, held.xs)(xs), _, _,
+                    InHeap::listed_joined(us, ps, after(s), v).symm, held.holds(s))
+            },
+            held.which,
+            held.rest,
+        )
+    }
+}

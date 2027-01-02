@@ -1,0 +1,1056 @@
+// Multi-file disk abstractions lifting `StandardDisk`'s single-handle (`busy: Bool`) bottleneck,
+// verified with ghost ticket-set PCM accounting (`std::algebra::pcm_ticket`).
+//
+// This is a model for proving ticket conservation. Native programs import
+// `std::world::split_disk` for linear files and a Linux entry point.
+//
+// Provides both patterns analyzed in `docs/language/handles-and-tokens-design.md`:
+// - Pattern A (`MultiDisk` + inspectable `FileHandle { fd: u64, ticket: ℕ }`):
+//   token-owned handles that callers can inspect/log while passing `&mut MultiDisk` on operations,
+//   with proved ticket-set conservation across normal exits, non-LIFO closes, and `?` error exits.
+// - Pattern B (`SplitDisk` + `SplitFile`):
+//   dynamic token splitting where each open file receives an independent `Receive`-capable
+//   `SplitFile` token (`Input<File<SplitFile>>`), plugging directly into `std::world::copy::copy`
+//   and `Read::all` on multiple simultaneously open files without blocking each other.
+import self::copy;
+import self::disk;
+import self::error;
+import self::files;
+import self::input;
+import self::linux;
+import self::output;
+import self::read;
+import self::text;
+import self::thing;
+import self::write;
+import std::algebra::pcm;
+import std::algebra::pcm_ticket;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop;
+import std::core::result;
+import std::data::list::copied;
+import std::data::list::list;
+import std::data::list::words;
+import std::num;
+import std::word;
+
+// In either model, closing two fresh tickets in opening order restores
+// the original set. Commute the removals, then undo the two insertions.
+priv theorem release_pair(
+    before, first, both: Tickets, a, b: ℕ,
+    valid: before.Valid(), one_valid: first.Valid(),
+    fresh_a: before.has(a) = false,
+    fresh_b: first.has(b) = false,
+    took_a: first = Tickets::one(a).join(before),
+    took_b: both = Tickets::one(b).join(first),
+): both.remove(a).remove(b) ≈ before {
+    have back: both.remove(b) ≈ first := { rw(took_b); Tickets::remove_mint(first, b, one_valid, fresh_b) };
+    have earlier: both.remove(b).remove(a) ≈ first.remove(a) :=
+        ⟨back.left, λ n => {
+            rw(Tickets::remove_has(both.remove(b), a, n), Tickets::remove_has(first, a, n), back.right(n));
+            Refl()
+        }⟩;
+    have start: first.remove(a) ≈ before := { rw(took_a); Tickets::remove_mint(before, a, valid, fresh_a) };
+    Tickets::same_trans(_, _, _, Tickets::remove_comm(both, a, b), Tickets::same_trans(_, _, _, earlier, start))
+}
+
+// ## Pattern A: `MultiDisk` + inspectable `FileHandle`
+
+// Tier-2 inspectable handle: carries the raw OS file descriptor (`fd`) alongside its unique
+// ghost ticket ID (`ticket`) tracked in `MultiDisk.open_tickets` under `Tickets::pcm`.
+struct FileHandle {
+    fd: u64,
+    ticket: ℕ,
+}
+
+struct MultiDisk {
+    raw: LinuxDisk,
+    page: Text,
+    // Monotonic freshness counter for newly minted tickets.
+    next_ticket: ℕ,
+    // Ghost PCM state tracking all currently open file tickets.
+    open_tickets: Tickets,
+}
+
+namespace MultiDisk {
+    fn new(raw: LinuxDisk, page: Text) → MultiDisk {
+        MultiDisk {
+            raw: raw,
+            page: page,
+            next_ticket: 0,
+            open_tickets: Tickets::empty(),
+        }
+    }
+
+    // Well-formedness invariant: no duplicate open tickets, and every open ticket is strictly
+    // below `next_ticket` (so `next_ticket` is guaranteed fresh on the next `open`).
+    fn WellFormed(d: MultiDisk) → Sort {
+        d.open_tickets.Valid() ∧ d.open_tickets.Below(d.next_ticket)
+    }
+
+    theorem new_wf(raw: LinuxDisk, page: Text): WellFormed(new(raw, page)) {
+        ⟨Tickets::valid_empty, Tickets::below_empty(0)⟩
+    }
+
+    fn ask(self: &mut MultiDisk) → Answer<u64> { Answer::of(self.raw.open(self.page)) }
+
+    fn left(disk: MultiDisk) → ℕ { disk.raw.thing.left() }
+
+    theorem less(disk: MultiDisk): Answer::Less(left, disk, ask(disk)) {
+        rw(ask, LinuxDisk::open);
+        match Nat::le_bool(4096, disk.page.len()) {
+            true =>
+                Answer::less_inside(thing = λ (disk: MultiDisk) => disk.raw.thing, from = disk, _, _, Thing::asked_less(disk.raw.thing, _)),
+            false => LinuxDisk::wrong_less(left, disk),
+        }
+    }
+
+    // Unlike `StandardDisk::number_of`, there is no `busy: Bool` gate blocking a second open file.
+    fn number_of(self: &mut MultiDisk, name: Text) → Result<u64, Error> {
+        if has_zero(name) {
+            return Err(Error::no_sense);
+        }
+        if fits: name.len() < self.page.len() && name.len() < 4096 {
+            self.page := with_name(self.page, name, fits.left);
+        } else {
+            return Err(Error::long_name);
+        }
+        let (answer, after) := insist(left, ask, less, self);
+        self := after;
+        answer
+    }
+
+    // Open a file, minting a fresh ghost ticket into `self.open_tickets`.
+    fn open(self: &mut MultiDisk, name: Text) → Result<FileHandle, Error> {
+        let fd := self.number_of(name)?;
+        let ticket := self.next_ticket;
+        self.next_ticket := Succ(ticket);
+        self.open_tickets := Tickets::one(ticket).join(self.open_tickets);
+        Ok(FileHandle { fd: fd, ticket: ticket })
+    }
+
+    // Read one chunk from an open handle into `self.page`.
+    fn read_chunk(self: &mut MultiDisk, h: FileHandle) → Answer<Text> {
+        let word := self.raw.read(h.fd, &mut self.page);
+        StandardInput::given(Answer::of(word), self.page)
+    }
+
+    // Close an open handle, issuing `close(h.fd)` and removing `h.ticket` from `self.open_tickets`.
+    fn close(self: &mut MultiDisk, h: FileHandle) {
+        let _ := self.raw.close(h.fd);
+        self.open_tickets := self.open_tickets.remove(h.ticket);
+    }
+
+    // ### Ticket conservation & well-formedness theorems
+
+    priv fn SameTickets(before: MultiDisk, res: Result<u64, Error> × MultiDisk) → Sort {
+        (res.snd.next_ticket = before.next_ticket) ∧ (res.snd.open_tickets = before.open_tickets)
+    }
+
+    priv theorem ask_preserves_tickets(d: MultiDisk): Insist(SameTickets, d, ask(d)) {
+        have any: ∀ raw: LinuxDisk, ∀ a: Answer<u64>, Insist(SameTickets, d, (a, d with { raw = raw })) :=
+            λ raw a => match a {
+                Answer::did(_) => ⟨Refl(), Refl()⟩,
+                Answer::interrupted => λ _ h => h,
+                Answer::failed(_) => ⟨Refl(), Refl()⟩,
+            };
+        rw(ask, LinuxDisk::open);
+        match Nat::le_bool(4096, d.page.len()) {
+            false => LinuxDisk::wrong_insist(SameTickets, d, ⟨Refl(), Refl()⟩),
+            true => {
+                let got := Thing::ask(d.raw.thing, Linux::Request::open(Linux::name_in(d.page)));
+                any(LinuxDisk::mk(got.snd), Answer::of(got.fst.word))
+            },
+        }
+    }
+
+    theorem number_of_preserves_tickets(d: MultiDisk, name: Text): SameTickets(d, number_of(d, name)) {
+        rw(number_of);
+        match has_zero(name) {
+            true => ⟨Refl(), Refl()⟩,
+            false => if fits: name.len() < d.page.len() && name.len() < 4096 {
+                let d1 := d with { page = with_name(d.page, name, fits.left) };
+                insist_rule(left, ask, less, SameTickets, ask_preserves_tickets, d1)
+            } else {
+                ⟨Refl(), Refl()⟩
+            },
+        }
+    }
+
+    // `open` preserves `WellFormed`, leaves `open_tickets` unchanged on `Err`, and on `Ok(h)`
+    // guarantees `h.ticket` was fresh and `open_tickets' = one(h.ticket) ⋄ open_tickets`.
+    theorem open_spec(d: MultiDisk, name: Text, wf: WellFormed(d)):
+        match open(d, name) {
+            (Err(_), d2) => WellFormed(d2) ∧ (d2.open_tickets = d.open_tickets) ∧ (d2.next_ticket = d.next_ticket),
+            (Ok(h), d2) =>
+                WellFormed(d2)
+                    ∧ (d.open_tickets.has(h.ticket) = false)
+                    ∧ (h.ticket = d.next_ticket)
+                    ∧ (d2.open_tickets = Tickets::one(h.ticket).join(d.open_tickets))
+                    ∧ (d2.next_ticket = Succ(d.next_ticket)),
+        }
+    {
+        rw(open);
+        have st := number_of_preserves_tickets(d, name);
+        match number_of(d, name) {
+            (Err(_), d1) => {
+                have wf1: WellFormed(d1) := { rw(WellFormed, st.left, st.right); wf };
+                ⟨wf1, st.right, st.left⟩
+            },
+            (Ok(_), d1) => {
+                have v1: d1.open_tickets.Valid() := { rw(st.right); wf.left };
+                have b1: d1.open_tickets.Below(d1.next_ticket) := { rw(st.left, st.right); wf.right };
+                have fresh1: d1.open_tickets.has(d1.next_ticket) = false :=
+                    Tickets::below_not_has(d1.open_tickets, d1.next_ticket, b1);
+                have v2: Tickets::one(d1.next_ticket).join(d1.open_tickets).Valid() :=
+                    Tickets::mint_valid(d1.open_tickets, d1.next_ticket, v1, fresh1);
+                have b2: Tickets::one(d1.next_ticket).join(d1.open_tickets).Below(Succ(d1.next_ticket)) :=
+                    Tickets::below_mint(d1.open_tickets, d1.next_ticket, b1);
+                have fresh0: d.open_tickets.has(d1.next_ticket) = false := { rw(-st.right); fresh1 };
+                ⟨⟨v2, b2⟩, fresh0, st.left, cong_fn(λ t => Tickets::one(d1.next_ticket).join(t), st.right), cong_fn(λ n => Succ(n), st.left)⟩
+            },
+        }
+    }
+
+    theorem read_chunk_preserves_tickets(d: MultiDisk, h: FileHandle):
+        (read_chunk(d, h).snd.next_ticket = d.next_ticket) ∧ (read_chunk(d, h).snd.open_tickets = d.open_tickets)
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    theorem close_preserves_wf(d: MultiDisk, h: FileHandle, wf: WellFormed(d)): WellFormed(close(d, h)) {
+        ⟨Tickets::remove_valid(d.open_tickets, h.ticket, wf.left), Tickets::below_remove(d.open_tickets, d.next_ticket, h.ticket, wf.right)⟩
+    }
+
+    // Closing a live handle consumes exactly `Tickets::one(h.ticket)` from `d.open_tickets`.
+    theorem close_consumes_ticket(
+        d: MultiDisk, h: FileHandle,
+        wf: WellFormed(d),
+        live: d.open_tickets.has(h.ticket) = true,
+    ): Tickets::one(h.ticket).join(close(d, h).open_tickets) ≈ d.open_tickets {
+        Tickets::remove_split(d.open_tickets, h.ticket, wf.left, live)
+    }
+
+    // Closing two files in opening order restores the original set of tickets.
+    theorem non_lifo_close_conserves(
+        d0: MultiDisk,
+        wf0: WellFormed(d0),
+        a, b: FileHandle, d1, d2: MultiDisk,
+        h1: open(d0, b"") = (Ok(a), d1),
+        h2: open(d1, b"") = (Ok(b), d2),
+    ): close(close(d2, a), b).open_tickets ≈ d0.open_tickets {
+        have s1 := open_spec(d0, b"", wf0);
+        rw(h1) in s1;
+        have s2 := open_spec(d1, b"", s1.left);
+        rw(h2) in s2;
+        release_pair(d0.open_tickets, d1.open_tickets, d2.open_tickets, a.ticket, b.ticket,
+            wf0.left, s1.left.left, s1.right.left, s2.right.left, s1.right.right.right.left, s2.right.right.right.left)
+    }
+
+    // ### Concrete multi-file program: open 2 files simultaneously, interleave reads, close non-LIFO
+
+    fn interleaved_two_files(disk: &mut MultiDisk, name1, name2: Text) → Result<Answer<Text> × Answer<Text>, Error> {
+        let h1 := disk.open(name1)?;
+        match disk.open(name2) {
+            Err(why) => {
+                disk.close(h1);
+                Err(why)
+            },
+            Ok(h2) => {
+                let c1 := disk.read_chunk(h1);
+                let c2 := disk.read_chunk(h2);
+                // Non-LIFO close: close `h1` before `h2`.
+                disk.close(h1);
+                disk.close(h2);
+                Ok((c1, c2))
+            },
+        }
+    }
+
+    // Universal conservation theorem: on EVERY path (`Ok` or `Err`), zero file tickets leak!
+    theorem interleaved_two_files_conserves(d0: MultiDisk, wf0: WellFormed(d0), name1, name2: Text):
+        interleaved_two_files(d0, name1, name2).snd.open_tickets ≈ d0.open_tickets
+    {
+        rw(interleaved_two_files);
+        have s1 := open_spec(d0, name1, wf0);
+        match open(d0, name1) {
+            (Err(_), d1) => { rw(s1.right.left); Tickets::same_refl(d0.open_tickets) },
+            (Ok(h1), d1) => {
+                have s2 := open_spec(d1, name2, s1.left);
+                match open(d1, name2) {
+                    (Err(_), d2) => {
+                        rw(close, s2.right.left, s1.right.right.right.left);
+                        Tickets::remove_mint(d0.open_tickets, h1.ticket, wf0.left, s1.right.left)
+                    },
+                    (Ok(h2), d2) => {
+                        have rc1 := read_chunk_preserves_tickets(d2, h1);
+                        let d3 := read_chunk(d2, h1).snd;
+                        have rc2 := read_chunk_preserves_tickets(d3, h2);
+                        let d4 := read_chunk(d3, h2).snd;
+                        have eq_d4: d4.open_tickets = d2.open_tickets := rc2.right.trans(rc1.right);
+                        rw(close, eq_d4);
+                        release_pair(d0.open_tickets, d1.open_tickets, d2.open_tickets, h1.ticket, h2.ticket,
+                            wf0.left, s1.left.left, s1.right.left, s2.right.left, s1.right.right.right.left, s2.right.right.right.left)
+                    },
+                }
+            },
+        }
+    }
+}
+
+// ## Pattern B: `SplitDisk` + `SplitFile` (Dynamic Token Splitting compatible with `std::world::copy::copy`)
+
+struct SplitFile {
+    raw: LinuxDisk,
+    number: u64,
+    page: Text,
+    ticket: ℕ,
+}
+
+namespace SplitFile {
+    fn receive(self: &mut SplitFile) → Answer<Text> {
+        let word := self.raw.read(self.number, &mut self.page);
+        StandardInput::given(Answer::of(word), self.page)
+    }
+
+    fn left(file: SplitFile) → ℕ { file.raw.thing.left() }
+
+    theorem end(from: SplitFile, page: Text, after: SplitFile):
+        Received::Less(left, from, (StandardInput::given(Answer::did(0), page), after))
+    {
+        StandardInput::no_bytes(left, from, page, after)
+    }
+
+    theorem less(file: SplitFile): Received::Less(left, file, receive(file)) {
+        rw(receive, LinuxDisk::read, LinuxDisk::read_into);
+        match Nat::le_bool(3, file.number.to_nat()) {
+            false => LinuxDisk::wrong_receive(left, file, file.page),
+            true => match file {
+                SplitFile::mk(LinuxDisk::mk(Thing::mk(answers, asked)), number, page, ticket) => match answers {
+                    [] => LinuxDisk::zero_read(left, _, _, _, end(_, _, _)),
+                    [a, ..rest] => {
+                        let from := SplitFile {
+                            raw: LinuxDisk { thing: Thing { answers: [a, ..rest], asked: asked } },
+                            number: number,
+                            page: page,
+                            ticket: ticket,
+                        };
+                        let most: u64 := BitVec::of_nat(page.len());
+                        let after := SplitFile {
+                            raw: LinuxDisk { thing: Thing { answers: rest, asked: asked ++ [Linux::Request::read(number, most.to_nat())] } },
+                            number: number,
+                            page: Linux::in_part(page, (0: u64).to_nat(), most.to_nat(), a.bytes),
+                            ticket: ticket,
+                        };
+                        have any: ∀ answer: Answer<Text>, Received::Less(left, from, (answer, after)) := λ answer => match answer {
+                            Answer::did([]) => (),
+                            Answer::did([_, .._]) => le_refl(Succ(rest.len())),
+                            Answer::interrupted => le_refl(Succ(rest.len())),
+                            Answer::failed(_) => (),
+                        };
+                        any(StandardInput::given(Answer::of(a.word), after.page))
+                    },
+                },
+            },
+        }
+    }
+}
+
+instance Receive<SplitFile> {
+    receive := SplitFile::receive,
+    left := SplitFile::left,
+    less := SplitFile::less,
+}
+
+// A disk that dynamically splits independent `SplitFile` tokens (`Input<File<SplitFile>>`)
+// whose per-file reply streams are disjoint (`file_answers(ticket)`), matching `Proceeds`'s
+// `About::apart` decomposition.
+struct SplitDisk {
+    raw: LinuxDisk,
+    page: Text,
+    next_ticket: ℕ,
+    open_tickets: Tickets,
+    // Independent reply stream handed to each split child file indexed by its unique ticket.
+    file_answers: ℕ → List<Linux::Reply>,
+}
+
+namespace SplitDisk {
+    fn new(raw: LinuxDisk, page: Text, file_answers: ℕ → List<Linux::Reply>) → SplitDisk {
+        SplitDisk {
+            raw: raw,
+            page: page,
+            next_ticket: 0,
+            open_tickets: Tickets::empty(),
+            file_answers: file_answers,
+        }
+    }
+
+    fn WellFormed(d: SplitDisk) → Sort {
+        d.open_tickets.Valid() ∧ d.open_tickets.Below(d.next_ticket)
+    }
+
+    theorem new_wf(
+        raw: LinuxDisk, page: Text, file_answers: ℕ → List<Linux::Reply>,
+    ): WellFormed(new(raw, page, file_answers)) {
+        ⟨Tickets::valid_empty, Tickets::below_empty(0)⟩
+    }
+
+    fn ask(self: &mut SplitDisk) → Answer<u64> { Answer::of(self.raw.open(self.page)) }
+
+    fn left(disk: SplitDisk) → ℕ { disk.raw.thing.left() }
+
+    theorem less(disk: SplitDisk): Answer::Less(left, disk, ask(disk)) {
+        rw(ask, LinuxDisk::open);
+        match Nat::le_bool(4096, disk.page.len()) {
+            true =>
+                Answer::less_inside(thing = λ (disk: SplitDisk) => disk.raw.thing, from = disk, _, _, Thing::asked_less(disk.raw.thing, _)),
+            false => LinuxDisk::wrong_less(left, disk),
+        }
+    }
+
+    fn number_of(self: &mut SplitDisk, name: Text) → Result<u64, Error> {
+        if has_zero(name) {
+            return Err(Error::no_sense);
+        }
+        if fits: name.len() < self.page.len() && name.len() < 4096 {
+            self.page := with_name(self.page, name, fits.left);
+        } else {
+            return Err(Error::long_name);
+        }
+        let (answer, after) := insist(left, ask, less, self);
+        self := after;
+        answer
+    }
+
+    // Dynamically split an independent `Input<File<SplitFile>>` out of `self` with its own buffer page.
+    fn split_open(self: &mut SplitDisk, name: Text, file_page: Text) → Result<Input<File<SplitFile>>, Error> {
+        let fd := self.number_of(name)?;
+        let ticket := self.next_ticket;
+        self.next_ticket := Succ(ticket);
+        self.open_tickets := Tickets::one(ticket).join(self.open_tickets);
+        let child_disk := LinuxDisk { thing: Thing { answers: self.file_answers(ticket), asked: [] } };
+        Ok(Input::new(File { raw: SplitFile { raw: child_disk, number: fd, page: file_page, ticket: ticket } }))
+    }
+
+    // Default-page opener implementing the `Files` typeclass directly.
+    fn open(self: &mut SplitDisk, name: Text) → Result<Input<File<SplitFile>>, Error> {
+        let page := self.page;
+        self.split_open(name, page)
+    }
+
+    // Merge a split child file back into `self`, closing its fd and retiring its ghost ticket.
+    fn merge_close(self: &mut SplitDisk, file: Input<File<SplitFile>>) {
+        let sf := file.inner.raw;
+        let _ := self.raw.close(sf.number);
+        self.open_tickets := self.open_tickets.remove(sf.ticket);
+    }
+
+    priv fn SameTickets(before: SplitDisk, res: Result<u64, Error> × SplitDisk) → Sort {
+        (res.snd.next_ticket = before.next_ticket) ∧ (res.snd.open_tickets = before.open_tickets)
+    }
+
+    priv theorem ask_preserves_tickets(d: SplitDisk): Insist(SameTickets, d, ask(d)) {
+        have any: ∀ raw: LinuxDisk, ∀ a: Answer<u64>, Insist(SameTickets, d, (a, d with { raw = raw })) :=
+            λ raw a => match a {
+                Answer::did(_) => ⟨Refl(), Refl()⟩,
+                Answer::interrupted => λ _ h => h,
+                Answer::failed(_) => ⟨Refl(), Refl()⟩,
+            };
+        rw(ask, LinuxDisk::open);
+        match Nat::le_bool(4096, d.page.len()) {
+            false => LinuxDisk::wrong_insist(SameTickets, d, ⟨Refl(), Refl()⟩),
+            true => {
+                let got := Thing::ask(d.raw.thing, Linux::Request::open(Linux::name_in(d.page)));
+                any(LinuxDisk::mk(got.snd), Answer::of(got.fst.word))
+            },
+        }
+    }
+
+    theorem number_of_preserves_tickets(d: SplitDisk, name: Text): SameTickets(d, number_of(d, name)) {
+        rw(number_of);
+        match has_zero(name) {
+            true => ⟨Refl(), Refl()⟩,
+            false => if fits: name.len() < d.page.len() && name.len() < 4096 {
+                let d1 := d with { page = with_name(d.page, name, fits.left) };
+                insist_rule(left, ask, less, SameTickets, ask_preserves_tickets, d1)
+            } else {
+                ⟨Refl(), Refl()⟩
+            },
+        }
+    }
+
+    theorem split_open_spec(d: SplitDisk, name, file_page: Text, wf: WellFormed(d)):
+        match split_open(d, name, file_page) {
+            (Err(_), d2) => WellFormed(d2) ∧ (d2.open_tickets = d.open_tickets) ∧ (d2.next_ticket = d.next_ticket),
+            (Ok(f), d2) =>
+                WellFormed(d2)
+                    ∧ (d.open_tickets.has(f.inner.raw.ticket) = false)
+                    ∧ (f.inner.raw.ticket = d.next_ticket)
+                    ∧ (d2.open_tickets = Tickets::one(f.inner.raw.ticket).join(d.open_tickets))
+                    ∧ (d2.next_ticket = Succ(d.next_ticket)),
+        }
+    {
+        rw(split_open);
+        have st := number_of_preserves_tickets(d, name);
+        match number_of(d, name) {
+            (Err(_), d1) => {
+                have wf1: WellFormed(d1) := { rw(WellFormed, st.left, st.right); wf };
+                ⟨wf1, st.right, st.left⟩
+            },
+            (Ok(_), d1) => {
+                have v1: d1.open_tickets.Valid() := { rw(st.right); wf.left };
+                have b1: d1.open_tickets.Below(d1.next_ticket) := { rw(st.left, st.right); wf.right };
+                have fresh1: d1.open_tickets.has(d1.next_ticket) = false :=
+                    Tickets::below_not_has(d1.open_tickets, d1.next_ticket, b1);
+                have v2: Tickets::one(d1.next_ticket).join(d1.open_tickets).Valid() :=
+                    Tickets::mint_valid(d1.open_tickets, d1.next_ticket, v1, fresh1);
+                have b2: Tickets::one(d1.next_ticket).join(d1.open_tickets).Below(Succ(d1.next_ticket)) :=
+                    Tickets::below_mint(d1.open_tickets, d1.next_ticket, b1);
+                have fresh0: d.open_tickets.has(d1.next_ticket) = false := { rw(-st.right); fresh1 };
+                ⟨⟨v2, b2⟩, fresh0, st.left, cong_fn(λ t => Tickets::one(d1.next_ticket).join(t), st.right), cong_fn(λ n => Succ(n), st.left)⟩
+            },
+        }
+    }
+
+    theorem merge_close_preserves_wf(
+        d: SplitDisk, f: Input<File<SplitFile>>,
+        wf: WellFormed(d),
+    ): WellFormed(merge_close(d, f)) {
+        ⟨Tickets::remove_valid(d.open_tickets, f.inner.raw.ticket, wf.left), Tickets::below_remove(d.open_tickets, d.next_ticket, f.inner.raw.ticket, wf.right)⟩
+    }
+
+    // ### Copy two files while both are open
+
+    // Both handles must be returned, even if the first copy failed.
+    // Close the first file before the second to exercise non-LIFO use.
+    // Close both in opening order even if a copy stopped at an error.
+    priv fn copy_both<W: Write>(
+        disk: &mut SplitDisk,
+        first, second: Input<File<SplitFile>>,
+        out: &mut W,
+    ) → Result<Unit, CopyError> {
+        let mut f1 := first;
+        let mut f2 := second;
+        let answer := copy(&mut f1, &mut out);
+        let result: Result<Unit, CopyError> := match answer {
+            Err(why) => Err(why),
+            Ok(_) => copy(&mut f2, &mut out),
+        };
+        disk.merge_close(f1);
+        disk.merge_close(f2);
+        result
+    }
+
+    priv fn copy_with_second<W: Write>(
+        disk: &mut SplitDisk,
+        f1: Input<File<SplitFile>>,
+        name2, page2: Text,
+        out: &mut W,
+    ) → Result<Unit, CopyError> {
+        match disk.split_open(name2, page2) {
+            Err(why) => {
+                disk.merge_close(f1);
+                Err(CopyError::reading(why))
+            },
+            Ok(f2) => copy_both(&mut disk, f1, f2, &mut out),
+        }
+    }
+
+    priv fn copy_started<W: Write>(
+        disk: &mut SplitDisk,
+        first: Result<Input<File<SplitFile>>, Error>,
+        name, page: Text,
+        out: &mut W,
+    ) → Result<Unit, CopyError> {
+        match first {
+            Err(why) => Err(CopyError::reading(why)),
+            Ok(f1) => copy_with_second(&mut disk, f1, name, page, &mut out),
+        }
+    }
+
+    fn copy_two_open_files<W: Write>(
+        disk: &mut SplitDisk,
+        name1, name2: Text,
+        page1, page2: Text,
+        out: &mut W,
+    ) → Result<Unit, CopyError> {
+        let first := disk.split_open(name1, page1);
+        copy_started(&mut disk, first, name2, page2, &mut out)
+    }
+
+    priv theorem first_opened<W: Write>(
+        { d0, d1: SplitDisk }, { f1: Input<File<SplitFile>> }, { name1, page1: Text },
+        first: split_open(d0, name1, page1) = (Ok(f1), d1),
+        name2, page2: Text, out: W,
+    ): copy_two_open_files(d0, name1, name2, page1, page2, out) = copy_with_second(d1, f1, name2, page2, out) {
+        rw(copy_two_open_files, first);
+        Refl()
+    }
+
+    priv theorem second_opened<W: Write>(
+        { d1, d2: SplitDisk }, { f2: Input<File<SplitFile>> }, { name2, page2: Text },
+        second: split_open(d1, name2, page2) = (Ok(f2), d2),
+        f1: Input<File<SplitFile>>, out: W,
+    ): copy_with_second(d1, f1, name2, page2, out) = copy_both(d2, f1, f2, out) {
+        rw(copy_with_second, second);
+        Refl()
+    }
+
+    // Receiving a page preserves the file ticket, so copying the file does too.
+    priv theorem split_receive_ticket(sf: SplitFile): SplitFile::receive(sf).snd.ticket = sf.ticket { Refl() }
+
+    priv theorem receive_some_ticket(sf: SplitFile): receive_some(sf).snd.ticket = sf.ticket {
+        rw(receive_some, got_after(_));
+        insist_rule(
+            SplitFile::left,
+            SplitFile::receive,
+            _,
+            λ from res => res.snd.ticket = from.ticket,
+            λ from => {
+                have eq_t: SplitFile::receive(from).snd.ticket = from.ticket := split_receive_ticket(from);
+                match SplitFile::receive(from) {
+                    (Answer::did(_), after) => eq_t,
+                    (Answer::interrupted, after) => λ _ h => h.trans(eq_t),
+                    (Answer::failed(_), after) => eq_t,
+                }
+            },
+            sf,
+        )
+    }
+
+    priv theorem input_next_ticket(inp: Input<File<SplitFile>>):
+        Input::next(inp).snd.inner.raw.ticket = inp.inner.raw.ticket
+    {
+        match st: inp.stopped {
+            true => Refl(),
+            false => {
+                have rt := receive_some_ticket(inp.inner.raw);
+                match receive_some(inp.inner.raw) {
+                    (Got::some(_), after) => rt,
+                    (Got::end, after) => rt,
+                    (Got::failed(_), after) => rt,
+                }
+            },
+        }
+    }
+
+    // A copy may fail on either side. Its reader still owns the same ticket.
+    priv theorem copy_preserves_ticket<W: Write>(f: Input<File<SplitFile>>, out: W):
+        copy(f, out).snd.fst.inner.raw.ticket = f.inner.raw.ticket
+    {
+        copy_preserves(λ (x: Input<File<SplitFile>>) => x.inner.raw.ticket, input_next_ticket, f, out)
+    }
+
+    priv theorem copy_both_closes<W: Write>(d: SplitDisk, f1, f2: Input<File<SplitFile>>, out: W):
+        copy_both(d, f1, f2, out).snd.fst.open_tickets = d.open_tickets.remove(f1.inner.raw.ticket).remove(f2.inner.raw.ticket)
+    {
+        rw(copy_both);
+        have first := copy_preserves_ticket(f1, out);
+        have second := copy_preserves_ticket(f2, copy(f1, out).snd.snd);
+        match copy(f1, out).fst {
+            Err(_) => cong_fn(λ n => d.open_tickets.remove(n).remove(f2.inner.raw.ticket), first),
+            Ok(_) => cong_args(λ (m, n: ℕ) => d.open_tickets.remove(m).remove(n), first, second),
+        }
+    }
+
+    priv theorem remove_same(a, b: Tickets, id: ℕ, h: a ≈ b): a.remove(id) ≈ b.remove(id) {
+        ⟨h.left, λ n => { rw(Tickets::remove_has(a, id, n), Tickets::remove_has(b, id, n), h.right(n)); Refl() }⟩
+    }
+
+    // Whether the second open succeeds or fails, only the first ticket
+    // disappears from the set held before the second open.
+    priv theorem closes_first<W: Write>(
+        d: SplitDisk, f1: Input<File<SplitFile>>, name, page: Text, out: W,
+        wf: WellFormed(d),
+    ): copy_with_second(d, f1, name, page, out).snd.fst.open_tickets ≈ d.open_tickets.remove(f1.inner.raw.ticket) {
+        rw(copy_with_second);
+        have spec := split_open_spec(d, name, page, wf);
+        match split_open(d, name, page) {
+            (Err(_), d2) => { rw(merge_close, spec.right.left); Tickets::same_refl(_) },
+            (Ok(f2), d2) => {
+                have back: d2.open_tickets.remove(f2.inner.raw.ticket) ≈ d.open_tickets := {
+                    rw(spec.right.right.right.left);
+                    Tickets::remove_mint(d.open_tickets, f2.inner.raw.ticket, wf.left, spec.right.left)
+                };
+                have closed: copy_both(d2, f1, f2, out).snd.fst.open_tickets ≈ d.open_tickets.remove(f1.inner.raw.ticket) := {
+                    rw(copy_both_closes(d2, f1, f2, out));
+                    Tickets::same_trans(_, _, _, Tickets::remove_comm(d2.open_tickets, f1.inner.raw.ticket, f2.inner.raw.ticket),
+                        remove_same(_, _, f1.inner.raw.ticket, back))
+                };
+                closed
+            },
+        }
+    }
+
+    // Copying both files returns every ticket even if either open, read or write fails.
+    theorem copy_two_open_files_conserves<W: Write>(
+        d0: SplitDisk,
+        wf0: WellFormed(d0),
+        name1, name2, page1, page2: Text, out: W,
+    ): copy_two_open_files(d0, name1, name2, page1, page2, out).snd.fst.open_tickets ≈ d0.open_tickets {
+        rw(copy_two_open_files, copy_started);
+        have s1 := split_open_spec(d0, name1, page1, wf0);
+        match split_open(d0, name1, page1) {
+            (Err(_), d1) => { rw(s1.right.left); Tickets::same_refl(d0.open_tickets) },
+            (Ok(f1), d1) => {
+                have back: d1.open_tickets.remove(f1.inner.raw.ticket) ≈ d0.open_tickets := {
+                    rw(s1.right.right.right.left);
+                    Tickets::remove_mint(d0.open_tickets, f1.inner.raw.ticket, wf0.left, s1.right.left)
+                };
+                Tickets::same_trans(_, _, _, closes_first(d1, f1, name2, page2, out, s1.left), back)
+            },
+        }
+    }
+}
+
+instance Files<SplitDisk, Input<File<SplitFile>>> {
+    open := SplitDisk::open,
+    close := SplitDisk::merge_close,
+}
+
+// ## Verified execution example: two simultaneously open `SplitFile`s copied through `std::world::copy::copy`
+
+//
+// Keep the path buffer symbolic. For each file, prove the two reads separately, then use
+// the loop equation to show what `copy` writes.
+
+namespace SplitDisk::Example {
+    fn small_page → Text { List::replicate(16, BitVec::of_nat(0)) }
+
+    // Simulated Linux replies for disk control stream: open(fd=3), open(fd=4), close(3), close(4).
+    fn disk_replies → List<Linux::Reply> {
+        [
+            Linux::Reply { word: BitVec::of_nat(3), bytes: [] },
+            Linux::Reply { word: BitVec::of_nat(4), bytes: [] },
+            Linux::Reply { word: BitVec::of_nat(0), bytes: [] },
+            Linux::Reply { word: BitVec::of_nat(0), bytes: [] },
+        ]
+    }
+
+    // Per-file split reply streams: ticket 0 yields "Hello, ", ticket 1 yields "world!".
+    fn file_streams(ticket: ℕ) → List<Linux::Reply> {
+        match ticket {
+            0 => [
+                Linux::Reply { word: BitVec::of_nat(7), bytes: b"Hello, " },
+                Linux::Reply { word: BitVec::of_nat(0), bytes: [] },
+            ],
+            _ => [
+                Linux::Reply { word: BitVec::of_nat(6), bytes: b"world!" },
+                Linux::Reply { word: BitVec::of_nat(0), bytes: [] },
+            ],
+        }
+    }
+
+    theorem with_name_len(
+        page, name: Text, fits: name.len() < page.len(),
+    ): with_name(page, name, fits).len() = page.len() {
+        rw(with_name, copy_over, length_replace, copied_length(page, name));
+        Refl()
+    }
+
+    priv theorem open_answered(
+        d: SplitDisk, fd: u64, after: LinuxDisk,
+        read: LinuxDisk::open(d.raw, d.page) = (fd, after),
+        ok: Answer::of(fd) = Answer::did(fd),
+    ): insist(SplitDisk::left, SplitDisk::ask, SplitDisk::less, d) = (Ok(fd), d with { raw = after }) {
+        rw(insist_is(SplitDisk::left, SplitDisk::ask, SplitDisk::less, d), SplitDisk::ask, read, ok);
+        Refl()
+    }
+
+    priv theorem open_step_ok(
+        raw_asked: List<Linux::Request>, fd: u64, rest: List<Linux::Reply>, page: Text, next_t: ℕ, open_t: Tickets,
+        streams: ℕ → List<Linux::Reply>, name, file_page: Text,
+        ok_fd: Answer::of(fd) = Answer::did(fd), clean: has_zero(name) = false, short: name.len() < 4096,
+        big: 4096 <= page.len(),
+    ): ∃ p2: Text, ∃ asked2: List<Linux::Request>,
+        (p2.len() = page.len())
+            ∧ (SplitDisk::split_open(
+                SplitDisk {
+                    raw: LinuxDisk { thing: Thing { answers: [Linux::Reply { word: fd, bytes: [] }, ..rest], asked: raw_asked } },
+                    page: page,
+                    next_ticket: next_t,
+                    open_tickets: open_t,
+                    file_answers: streams,
+                },
+                name,
+                file_page,
+            ) = (
+                Ok(Input::new(File {
+                    raw: SplitFile {
+                        raw: LinuxDisk { thing: Thing { answers: streams(next_t), asked: [] } },
+                        number: fd,
+                        page: file_page,
+                        ticket: next_t,
+                    },
+                })),
+                SplitDisk {
+                    raw: LinuxDisk { thing: Thing { answers: rest, asked: asked2 } },
+                    page: p2,
+                    next_ticket: Succ(next_t),
+                    open_tickets: Tickets::one(next_t).join(open_t),
+                    file_answers: streams,
+                },
+            ))
+    {
+        if fits: name.len() < page.len() && name.len() < 4096 {
+            let p2 := with_name(page, name, fits.left);
+            have p2_len: p2.len() = page.len() := with_name_len(page, name, fits.left);
+            have p2_big: 4096 <= p2.len() := { rw(p2_len); big };
+            let d0 := SplitDisk {
+                raw: LinuxDisk { thing: Thing { answers: [Linux::Reply { word: fd, bytes: [] }, ..rest], asked: raw_asked } },
+                page: page,
+                next_ticket: next_t,
+                open_tickets: open_t,
+                file_answers: streams,
+            };
+            let d1 := d0 with { page = p2 };
+            let d2 :=
+                d1 with { raw = LinuxDisk { thing: Thing { answers: rest, asked: raw_asked ++ [Linux::Request::open(Linux::name_in(p2))] } } };
+            have step_insist: insist(SplitDisk::left, SplitDisk::ask, SplitDisk::less, d1) = (Ok(fd), d2) := {
+                open_answered(
+                    d1,
+                    fd,
+                    d2.raw,
+                    { rw(LinuxDisk::open, Condition::taken(p2_big), Thing::ask); Refl() },
+                    ok_fd,
+                )
+            };
+            have eq_num: SplitDisk::number_of(d0, name) = (Ok(fd), d2) := {
+                rw(SplitDisk::number_of, clean);
+                if fits2: name.len() < page.len() && name.len() < 4096 {
+                    rw(step_insist);
+                    Refl()
+                } else {
+                    false_elim(fits2(fits))
+                }
+            };
+            ⟨p2, raw_asked ++ [Linux::Request::open(Linux::name_in(p2))], p2_len, {
+                rw(SplitDisk::split_open, eq_num);
+                Refl()
+            }⟩
+        } else {
+            false_elim(fits(⟨by omega, short⟩))
+        }
+    }
+
+    fn run_demo(page: Text) → Result<Unit, CopyError> × (SplitDisk × Text) {
+        let disk := SplitDisk::new(LinuxDisk { thing: Thing { answers: disk_replies, asked: [] } }, page, file_streams);
+        SplitDisk::copy_two_open_files(disk, b"a.txt", b"b.txt", small_page, small_page, b"")
+    }
+
+    // The simulated file descriptors and byte counts are small. Check
+    // the bounds as numbers once instead of reducing 64-bit negation
+    // and the error test for each reply.
+    priv theorem plenty: 8192 <= 2 ^ 64 { pow_le_pow_r(2, 13, 64, by omega, by omega) }
+
+    priv theorem small(n: ℕ, h: n < 4096): (BitVec::of_nat(n): u64).to_nat() = n {
+        BitVec::to_nat_of_nat(64, n, lt_of_lt_of_le(lt_trans(h, by omega), plenty))
+    }
+
+    priv theorem no_error(k: ℕ, h: (k = 0) ∨ (4095 < k)):
+        Nat::le_bool((1: u64).to_nat(), k).and(Nat::le_bool(k, (4095: u64).to_nat())) = false
+    {
+        rw(small(1, by omega), small(4095, by omega));
+        by ground(h)
+    }
+
+    priv theorem above(a, b, limit: ℕ, small: a < 4096, sum: b + a = limit, large: 8192 <= limit): 4095 < b { by omega }
+
+    priv theorem small_reply(n: ℕ, short: n < 4096): Answer::of(BitVec::of_nat(n)) = Answer::did(BitVec::of_nat(n)) {
+        let x: u64 := BitVec::of_nat(n);
+        have bound: x.to_nat() < 4096 := { rw(small(n, short)); short };
+        have far: (x.neg().to_nat() = 0) ∨ (4095 < x.neg().to_nat()) := match BitVec::to_nat_neg_cases(x) {
+            Inl(zero) => Inl(zero.left),
+            Inr(other) => Inr(above(_, _, _, bound, other.left, plenty)),
+        };
+        rw(Answer::of, no_error(_, far));
+        Refl()
+    }
+
+    // A data reply followed by end of file is exactly one write.
+    priv fn reader(sf: SplitFile) → Input<File<SplitFile>> { Input::new(File { raw: sf }) }
+
+    priv theorem got(
+        s, after: SplitFile, t: Text,
+        h: SplitFile::receive(s) = (Answer::did(t), after),
+    ): receive_some(s) = Got::of((Ok(t), after)) {
+        rw(receive_some, insist_is(SplitFile::left, SplitFile::receive, _, s), h);
+        Refl()
+    }
+
+    priv theorem got_text(
+        s, after: SplitFile, t: Text,
+        h: receive_some(s) = (Got::some(t), after),
+    ): Input::next(reader(s)) = (Some(Ok(t)), reader(after)) {
+        rw(reader, Input::new, Input::next, h);
+        Refl()
+    }
+
+    priv theorem got_end(s, after: SplitFile, h: receive_some(s) = (Got::end, after)):
+        Input::next(reader(s)) = (None, reader(after) with { stopped = true })
+    {
+        rw(reader, Input::new, Input::next, h);
+        Refl()
+    }
+
+    priv theorem copy_piece<R: Read>(
+        a, b, c: R, out, t: Text,
+        first: R.next(a) = (Some(Ok(t)), b),
+        end: R.next(b) = (None, c),
+    ): copy(a, out) = (Ok(()), (c, out ++ t)) {
+        rw(copy_next(a, out), first, copy_next(b, out ++ t), end);
+        Refl()
+    }
+
+    // Keep the request history and the rest of the replies symbolic.
+    priv fn source(
+        fd: u64,
+        ticket: ℕ,
+        page: Text,
+        answers: List<Linux::Reply>,
+        asked: List<Linux::Request>,
+    ) → SplitFile {
+        SplitFile { raw: LinuxDisk { thing: Thing { answers: answers, asked: asked } }, number: fd, page: page, ticket: ticket }
+    }
+
+    priv fn filled(page, t: Text) → Text {
+        Linux::in_part(page, (0: u64).to_nat(), (BitVec::of_nat(page.len()): u64).to_nat(), t)
+    }
+
+    priv theorem read_ok(
+        fd: u64, ticket: ℕ, page: Text, rest: List<Linux::Reply>, asked: List<Linux::Request>, word: u64, t: Text,
+        valid: Nat::le_bool(3, fd.to_nat()) = true, ok: Answer::of(word) = Answer::did(word),
+    ):
+        SplitFile::receive(source(fd, ticket, page, [Linux::Reply { word: word, bytes: t }, ..rest], asked))
+        = (StandardInput::given(Answer::did(word), filled(page, t)), source(fd, ticket, filled(page, t), rest,
+            asked ++ [Linux::Request::read(fd, (BitVec::of_nat(page.len()): u64).to_nat())]))
+    {
+        rw(source, SplitFile::receive, LinuxDisk::read, LinuxDisk::read_into, valid, ok);
+        Refl()
+    }
+
+    priv theorem given_text(
+        page, t: Text, n: ℕ,
+        fits: n <= page.len(),
+        short: n < 4096,
+        takes: page.take(n) = t,
+    ): StandardInput::given(Answer::did(BitVec::of_nat(n)), page) = Answer::did(t) {
+        rw(StandardInput::given, small(n, short), leb_true(fits), takes);
+        Refl()
+    }
+
+    priv fn asked_for(fd: u64, page: Text) → Linux::Request {
+        Linux::Request::read(fd, (BitVec::of_nat(page.len()): u64).to_nat())
+    }
+
+    priv fn reply(n: ℕ, t: Text) → Linux::Reply { Linux::Reply { word: BitVec::of_nat(n), bytes: t } }
+
+    priv theorem received(
+        fd: u64, i: ℕ, page: Text, rest: List<Linux::Reply>, asked: List<Linux::Request>, n: ℕ, t: Text,
+        valid: Nat::le_bool(3, fd.to_nat()) = true, short: n < 4096,
+        fits: n <= page.len(),
+        read: filled(page, t).take(n) = t,
+    ):
+        receive_some(source(fd, i, page, [reply(n, t), ..rest], asked))
+        = Got::of((Ok(t), source(fd, i, filled(page, t), rest, asked ++ [asked_for(fd, page)])))
+    {
+        have received := read_ok(fd, i, page, rest, asked, BitVec::of_nat(n), t, valid, small_reply(n, short));
+        have data :=
+            given_text(filled(page, t), t, n, { rw(filled, Linux::in_part_length(page, _, _, t, LinuxDisk::whole_page(page))); fits }, short, read);
+        got(_, _, t, { rw(received, data); Refl() })
+    }
+
+    // The stream has a nonempty first piece and an empty final piece.
+    priv theorem one_file(
+        fd: u64, i, n: ℕ, b: u8, tail, out: Text,
+        valid: Nat::le_bool(3, fd.to_nat()) = true, fits: n <= 16,
+        read: filled(small_page, [b, ..tail]).take(n) = [b, ..tail],
+    ):
+        ∃ final: Input<File<SplitFile>>,
+        copy(reader(source(fd, i, small_page, [reply(n, [b, ..tail]), reply(0, [])], [])), out) = (Ok(()), (final, out ++ [b, ..tail]))
+    {
+        let t := [b, ..tail];
+        let page := filled(small_page, t);
+        have data := received(fd, i, small_page, [reply(0, [])], [], n, t, valid, by omega, fits, read);
+        have last :=
+            received(fd, i, page, [], [asked_for(fd, small_page)], 0, [], valid, by omega, by omega, take_zero(_));
+        ⟨_, copy_piece(_, _, _, out, t, got_text(_, _, t, data), got_end(_, _, last))⟩
+    }
+
+    priv theorem both_files(
+        d: SplitDisk, a, b: Input<File<SplitFile>>, t, u: Text,
+        copied: ∃ f: Input<File<SplitFile>>, copy(a, b"") = (Ok(()), (f, t)),
+        more: ∃ f: Input<File<SplitFile>>, copy(b, t) = (Ok(()), (f, u)),
+    ):
+        (SplitDisk::copy_both(d, a, b, b"").fst = Ok(()))
+            ∧ (SplitDisk::copy_both(d, a, b, b"").snd.snd = u)
+            ∧ (SplitDisk::copy_both(d, a, b, b"").snd.fst.open_tickets = d.open_tickets.remove(a.inner.raw.ticket).remove(b.inner.raw.ticket))
+    {
+        let ⟨f, first⟩ := copied;
+        let ⟨g, second⟩ := more;
+        have closed := SplitDisk::copy_both_closes(d, a, b, b"");
+        rw(closed, SplitDisk::copy_both, first, second);
+        ⟨Refl(), Refl(), Refl()⟩
+    }
+
+    // Proves for EVERY valid 4096+ byte buffer `page` that two files are opened simultaneously,
+    // copied via `std::world::copy::copy`, closed non-LIFO, and produce `"Hello, world!"` with
+    // zero open tickets remaining.
+    theorem demo_spec(page: Text, big: 4096 <= page.len()):
+        (run_demo(page).fst = Ok(()))
+            ∧ (run_demo(page).snd.snd = b"Hello, world!")
+            ∧ (run_demo(page).snd.fst.open_tickets = Tickets::empty())
+    {
+        have s1 := open_step_ok(
+            [],
+            BitVec::of_nat(3),
+            [
+                Linux::Reply { word: BitVec::of_nat(4), bytes: [] },
+                Linux::Reply { word: BitVec::of_nat(0), bytes: [] },
+                Linux::Reply { word: BitVec::of_nat(0), bytes: [] },
+            ],
+            page,
+            0,
+            Tickets::empty(),
+            file_streams,
+            b"a.txt",
+            small_page,
+            small_reply(3, by omega),
+            Refl(),
+            by omega,
+            big,
+        );
+        let ⟨p1, asked1, p1_len, eq1⟩ := s1;
+        have p1_big: 4096 <= p1.len() := { rw(p1_len); big };
+        have s2 := open_step_ok(
+            asked1,
+            BitVec::of_nat(4),
+            [
+                Linux::Reply { word: BitVec::of_nat(0), bytes: [] },
+                Linux::Reply { word: BitVec::of_nat(0), bytes: [] },
+            ],
+            p1,
+            1,
+            Tickets::one(0).join(Tickets::empty()),
+            file_streams,
+            b"b.txt",
+            small_page,
+            small_reply(4, by omega),
+            Refl(),
+            by omega,
+            p1_big,
+        );
+        let ⟨p2, asked2, _, eq2⟩ := s2;
+        rw(run_demo, SplitDisk::new, disk_replies, SplitDisk::first_opened(eq1, b"b.txt", small_page, b""), SplitDisk::second_opened(eq2, _, b""));
+        have first := one_file(BitVec::of_nat(3), 0, 7, 72, b"ello, ", b"", Refl(), by omega, Refl());
+        have second := one_file(BitVec::of_nat(4), 1, 6, 119, b"orld!", b"Hello, ", Refl(), by omega, Refl());
+        let disk := SplitDisk {
+            raw: LinuxDisk { thing: Thing { answers: [reply(0, []), reply(0, [])], asked: asked2 } },
+            page: p2, next_ticket: 2, open_tickets: Tickets::one(1).join(Tickets::one(0).join(Tickets::empty())),
+            file_answers: file_streams,
+        };
+        let a := reader(source(3, 0, small_page, file_streams(0), []));
+        let b := reader(source(4, 1, small_page, file_streams(1), []));
+        both_files(disk, a, b, b"Hello, ", b"Hello, world!", first, second)
+    }
+}

@@ -20,6 +20,56 @@ pub(super) struct Rule {
 /// Rewriting stops after this many steps.
 const STEPS: usize = 2000;
 
+/// Only rigid heads can rule out a match. Universe arguments are matched
+/// later, and a variable of a rule may stand for a function.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Head { Global(u32), Rec(u32), Local(crate::solve::MetaId) }
+
+fn rigid(head: N) -> Option<Head> {
+    match head {
+        N::Global(id, _) => Some(Head::Global(id)),
+        N::Rec(id, _) => Some(Head::Rec(id)),
+        N::Meta(m) => Some(Head::Local(m)),
+        _ => None,
+    }
+}
+
+/// Merge the matching and wildcard rules in source order with a single
+/// bit mask. Extra rules (including temporary offers) are tried as usual.
+#[derive(Default)]
+pub(super) struct ByHead {
+    heads: HashMap<Head, u64>,
+    indexed: u64,
+}
+
+impl ByHead {
+    fn candidates(&self, head: N, count: usize) -> impl Iterator<Item = usize> + use<> {
+        let hits = rigid(head).and_then(|key| self.heads.get(&key)).copied().unwrap_or(0);
+        let mut bits = hits | !self.indexed;
+        if count < 64 { bits &= (1 << count) - 1; }
+        std::iter::from_fn(move || {
+            if bits == 0 { return None }
+            let i = bits.trailing_zeros();
+            bits &= bits - 1;
+            Some(i as usize)
+        }).chain(64..count)
+    }
+}
+
+#[test]
+fn rule_order_includes_wildcards_and_unindexed_rules() {
+    let mut index = ByHead::default();
+    index.heads.insert(Head::Global(7), 0b1010);
+    index.heads.insert(Head::Global(8), 0b0001);
+    index.indexed = 0b1011;
+    assert!(index.candidates(N::Global(7, 1), 4).eq([1, 2, 3]));
+    assert!(index.candidates(N::Global(8, 0), 5).eq([0, 2, 4]));
+    assert!(index.candidates(N::Rec(7, 0), 4).eq([2]));
+    assert!(index.candidates(N::Global(7, 0), 0).next().is_none());
+    index.indexed = u64::MAX;
+    assert!(index.candidates(N::Global(7, 0), 66).eq([1, 3, 64, 65]));
+}
+
 impl Rule {
     fn none(x: Local) -> Rule { Rule { vars: vec![], conditions: vec![], ty: x, left: x, right: x, proof: x, loose: vec![], finds: false } }
     pub(super) fn is_conditional(&self) -> bool { self.finds || !self.conditions.is_empty() }
@@ -277,6 +327,14 @@ impl Ground<'_, '_, '_> {
 
     /// Leave the functions that rules look for as they are.
     pub(super) fn keep_rules(&mut self) -> Result<()> {
+        // refresh_rules may change an operand, but preserves the head.
+        for (i, r) in self.rules.iter().take(64).enumerate() {
+            let head = self.el.a.head_of(r.left);
+            let Some(key) = rigid(head) else { continue };
+            if matches!(head, N::Meta(_)) && r.vars.iter().any(|&v| self.el.a.get(v) == head) { continue }
+            *self.by_head.heads.entry(key).or_default() |= 1 << i;
+            self.by_head.indexed |= 1 << i;
+        }
         // Of a claim, only what it is about stays.
         for i in 0..self.sides.len() {
             let left = self.sides[i].0.left;
@@ -296,7 +354,7 @@ impl Ground<'_, '_, '_> {
         // What was worked out before can have looked inside.
         self.values.clear();
         self.blocked.clear();
-        self.masks.clear();
+        self.forget_masks();
         Ok(())
     }
 
@@ -330,7 +388,7 @@ impl Ground<'_, '_, '_> {
 
     /// The equation that some rule gives for `x`, a term in normal form.
     pub(super) fn rule_at(&mut self, s: &State, x: Local) -> Result<Option<Equation>> {
-        for i in 0..self.rules.len() {
+        for i in self.by_head.candidates(self.el.a.head_of(x), self.rules.len()) {
             let mut fit = HashMap::default();
             let right = self.rules[i].right;
             let Some(levels) = self.fits_rule(i, x, &mut fit)? else { continue };
@@ -440,7 +498,7 @@ impl Ground<'_, '_, '_> {
 
     /// Whether a rule fits `x` once its conditions are known.
     pub(super) fn may_fit(&mut self, x: Local) -> Result<bool> {
-        for i in 0..self.rules.len() {
+        for i in self.by_head.candidates(self.el.a.head_of(x), self.rules.len()) {
             let fits = self.rules[i].is_conditional() && self.fits_left(i, x, &mut HashMap::default())?;
             self.unequal.clear();
             if fits { return Ok(true) }
@@ -503,14 +561,13 @@ impl Ground<'_, '_, '_> {
             _ => {}
         }
         if std::mem::discriminant(&p) != std::mem::discriminant(&t) { return Ok(false) }
-        let (a, b): (Vec<_>, Vec<_>) = (p.children().collect(), t.children().collect());
-        if a.is_empty() { return Ok(false) }
+        if p.children().len() == 0 { return Ok(false) }
         // Any proof fits. If it is a variable, the rule can use this one.
-        if let N::App(f, proof) = p && self.el.a.call_takes_bars(self.el.module, f) {
-            if vars.contains(&proof) && self.el.a.is_closed(b[1]) { fit.entry(proof).or_insert(b[1]); }
-            return self.fits(vars, f, b[0], fit)
+        if let (N::App(f, proof), N::App(g, arg)) = (p, t) && self.el.a.call_takes_bars(self.el.module, f) {
+            if vars.contains(&proof) && self.el.a.is_closed(arg) { fit.entry(proof).or_insert(arg); }
+            return self.fits(vars, f, g, fit)
         }
-        for (a, b) in a.into_iter().zip(b) { if !self.fits(vars, a, b, fit)? { return Ok(false) } }
+        for (a, b) in p.children().zip(t.children()) { if !self.fits(vars, a, b, fit)? { return Ok(false) } }
         Ok(true)
     }
 

@@ -28,8 +28,10 @@ int main(int argc, char **argv) {
         return 1;
     }
     if (count_symbols_u64(NULL, 0) != 0 || count_relas_u64(NULL, 0) != 0 || count_dynamic_u64(NULL, 0) != 0
-        || count_notes_u64(NULL, 0) != 0 || count_groups_u64(NULL, 0) != 0) {
-        fprintf(stderr, "NULL/0 buffer: Layer 2 counters did not return 0\n");
+        || count_notes_u64(NULL, 0) != 0 || count_groups_u64(NULL, 0) != 0
+        || wx_clean_u64(NULL, 0) != 0 || has_nx_stack_u64(NULL, 0) != 0 || has_interp_u64(NULL, 0) != 0
+        || is_static_pie_u64(NULL, 0) != 0 || has_heather_note_u64(NULL, 0) != 0) {
+        fprintf(stderr, "NULL/0 buffer: Layer 2 counters or security queries did not return 0\n");
         return 1;
     }
     for (int i = 1; i < argc; i++) {
@@ -74,7 +76,12 @@ int main(int argc, char **argv) {
         uint64_t dyn = count_dynamic_u64(buf, (uint64_t)sz);
         uint64_t notes = count_notes_u64(buf, (uint64_t)sz);
         uint64_t groups = count_groups_u64(buf, (uint64_t)sz);
-        printf("%llu\t%llu\t%llu\t%llu\t%llu\t%llu\t%llu\t%s\n",
+        uint64_t wx = wx_clean_u64(buf, (uint64_t)sz);
+        uint64_t nx = has_nx_stack_u64(buf, (uint64_t)sz);
+        uint64_t interp = has_interp_u64(buf, (uint64_t)sz);
+        uint64_t spie = is_static_pie_u64(buf, (uint64_t)sz);
+        uint64_t hnote = has_heather_note_u64(buf, (uint64_t)sz);
+        printf("%llu\t%llu\t%llu\t%llu\t%llu\t%llu\t%llu\t%llu\t%llu\t%llu\t%llu\t%llu\t%s\n",
             (unsigned long long)base,
             (unsigned long long)deep,
             (unsigned long long)syms,
@@ -82,6 +89,11 @@ int main(int argc, char **argv) {
             (unsigned long long)dyn,
             (unsigned long long)notes,
             (unsigned long long)groups,
+            (unsigned long long)wx,
+            (unsigned long long)nx,
+            (unsigned long long)interp,
+            (unsigned long long)spie,
+            (unsigned long long)hnote,
             argv[i]);
         free(buf);
     }
@@ -347,6 +359,11 @@ fn proved_native_elf64_validator_hillclimbs_corpus_and_live_toolchains() {
         "--export", "Elf::Raw::count_dynamic_u64",
         "--export", "Elf::Raw::count_notes_u64",
         "--export", "Elf::Raw::count_groups_u64",
+        "--export", "Elf::Raw::wx_clean_u64",
+        "--export", "Elf::Raw::has_nx_stack_u64",
+        "--export", "Elf::Raw::has_interp_u64",
+        "--export", "Elf::Raw::is_static_pie_u64",
+        "--export", "Elf::Raw::has_heather_note_u64",
         "--obj", "elf_val.o",
         "--header", "elf_val.h",
     ]);
@@ -364,12 +381,25 @@ fn proved_native_elf64_validator_hillclimbs_corpus_and_live_toolchains() {
         "uint64_t count_dynamic_u64(const uint8_t *file, uint64_t file_length);",
         "uint64_t count_notes_u64(const uint8_t *file, uint64_t file_length);",
         "uint64_t count_groups_u64(const uint8_t *file, uint64_t file_length);",
+        "uint64_t wx_clean_u64(const uint8_t *file, uint64_t file_length);",
+        "uint64_t has_nx_stack_u64(const uint8_t *file, uint64_t file_length);",
+        "uint64_t has_interp_u64(const uint8_t *file, uint64_t file_length);",
+        "uint64_t is_static_pie_u64(const uint8_t *file, uint64_t file_length);",
+        "uint64_t has_heather_note_u64(const uint8_t *file, uint64_t file_length);",
     ] {
         assert!(header.contains(sig), "missing `{sig}` in header:\n{header}");
     }
 
     at.write("driver.c", C_HARNESS);
     at.run("cc", &["-std=c99", "-O2", "-Wall", "-Wextra", "-Werror", "driver.c", "elf_val.o", "-o", "elf_val_run"]);
+
+    // Also build a Heather static PIE executable carrying `.note.heather` so `is_static_pie_u64`
+    // and `has_heather_note_u64` are both exercised positively against the corpus harness.
+    at.write(
+        "pie_hi.hthr",
+        "import std::std;\nimport std::world::output;\nfn main(out: &mut Output) → u8 { match out.write(b\"hi\\n\") { Ok(_) => 0, Err(_) => 1 } }\n",
+    );
+    at.ok(&["build", "pie_hi.hthr", "--pie", "--note", "--out", "pie_hi"]);
 
     // Compile live C binaries across available local compilers and layouts.
     at.write("sample.c", SAMPLE_C);
@@ -406,9 +436,10 @@ fn proved_native_elf64_validator_hillclimbs_corpus_and_live_toolchains() {
         }
     }
 
-    // Also self-validate Heather's own proved `.o`, the linked C harness, and `heather` itself.
+    // Also self-validate Heather's own proved `.o`, static PIE, the linked C harness, and `heather` itself.
     let self_bins = [
         at.0.join("elf_val.o"),
+        at.0.join("pie_hi"),
         at.0.join("elf_val_run"),
         PathBuf::from(env!("CARGO_BIN_EXE_heather")),
     ];
@@ -455,9 +486,13 @@ fn proved_native_elf64_validator_hillclimbs_corpus_and_live_toolchains() {
     let lines: Vec<&str> = stdout.lines().collect();
     assert_eq!(lines.len(), targets.len(), "unexpected line count from elf_val_run:\n{stdout}");
 
+    let mut saw_static_pie = false;
+    let mut saw_heather_note = false;
+    let mut saw_interp = false;
+
     for (target, line) in targets.iter().zip(lines) {
         let cols: Vec<&str> = line.split('\t').collect();
-        assert_eq!(cols.len(), 8, "malformed output line `{line}`");
+        assert_eq!(cols.len(), 13, "malformed output line `{line}`");
         let got_base: u64 = cols[0].parse().unwrap_or_else(|e| panic!("bad base code `{}`: {e}", cols[0]));
         let got_deep: u64 = cols[1].parse().unwrap_or_else(|e| panic!("bad deep code `{}`: {e}", cols[1]));
         let got_syms: u64 = cols[2].parse().unwrap_or_else(|e| panic!("bad sym count `{}`: {e}", cols[2]));
@@ -465,6 +500,11 @@ fn proved_native_elf64_validator_hillclimbs_corpus_and_live_toolchains() {
         let got_dyn: u64 = cols[4].parse().unwrap_or_else(|e| panic!("bad dyn count `{}`: {e}", cols[4]));
         let got_notes: u64 = cols[5].parse().unwrap_or_else(|e| panic!("bad note count `{}`: {e}", cols[5]));
         let got_groups: u64 = cols[6].parse().unwrap_or_else(|e| panic!("bad group count `{}`: {e}", cols[6]));
+        let got_wx: u64 = cols[7].parse().unwrap_or_else(|e| panic!("bad wx_clean `{}`: {e}", cols[7]));
+        let got_nx: u64 = cols[8].parse().unwrap_or_else(|e| panic!("bad has_nx_stack `{}`: {e}", cols[8]));
+        let got_interp: u64 = cols[9].parse().unwrap_or_else(|e| panic!("bad has_interp `{}`: {e}", cols[9]));
+        let got_spie: u64 = cols[10].parse().unwrap_or_else(|e| panic!("bad is_static_pie `{}`: {e}", cols[10]));
+        let got_hnote: u64 = cols[11].parse().unwrap_or_else(|e| panic!("bad has_heather_note `{}`: {e}", cols[11]));
 
         assert_eq!(
             got_base, target.expected_base,
@@ -476,12 +516,17 @@ fn proved_native_elf64_validator_hillclimbs_corpus_and_live_toolchains() {
             "{}: proved validate_elf64_deep_u64 returned {got_deep}, expected {}",
             target.label, target.expected_deep,
         );
+        if got_spie == 1 { saw_static_pie = true; }
+        if got_hnote == 1 { saw_heather_note = true; }
+        if got_interp == 1 { saw_interp = true; }
         if target.expected_deep != 0 {
             assert_eq!(got_syms, 0, "{}: invalid binary must report 0 symbols", target.label);
             assert_eq!(got_relas, 0, "{}: invalid binary must report 0 relas", target.label);
             assert_eq!(got_dyn, 0, "{}: invalid binary must report 0 dynamic entries", target.label);
             assert_eq!(got_notes, 0, "{}: invalid binary must report 0 notes", target.label);
             assert_eq!(got_groups, 0, "{}: invalid binary must report 0 groups", target.label);
+            assert_eq!(got_spie, 0, "{}: deep-invalid binary must report is_static_pie=0", target.label);
+            assert_eq!(got_hnote, 0, "{}: deep-invalid binary must report has_heather_note=0", target.label);
         } else if use_readelf && target.check_readelf_counts {
             let (exp_syms, exp_relas, exp_dyn, exp_notes, exp_groups) = readelf_layer2_counts(&target.path);
             assert_eq!(
@@ -491,5 +536,39 @@ fn proved_native_elf64_validator_hillclimbs_corpus_and_live_toolchains() {
                 target.label,
             );
         }
+
+        // Differential cross-check: Rust `heather inspect --json` must agree 100% with
+        // Heather's proved native `elf_val.o` on every error code, table count, and security query.
+        let insp_out = Command::new(env!("CARGO_BIN_EXE_heather"))
+            .args(["inspect", "--json"])
+            .arg(&target.path)
+            .output()
+            .unwrap();
+        assert_eq!(
+            insp_out.status.success(),
+            got_deep == 0,
+            "heather inspect --json exit status disagreed with deep_error={got_deep} on {}: {}",
+            target.label,
+            String::from_utf8_lossy(&insp_out.stderr),
+        );
+        let insp_json: serde_json::Value = serde_json::from_slice(&insp_out.stdout).unwrap_or_else(|e| {
+            panic!("invalid JSON from heather inspect on {}: {e}\n{}", target.label, String::from_utf8_lossy(&insp_out.stdout))
+        });
+        assert_eq!(insp_json["base_error"].as_u64(), Some(got_base), "{}: inspect base_error mismatch", target.label);
+        assert_eq!(insp_json["deep_error"].as_u64(), Some(got_deep), "{}: inspect deep_error mismatch", target.label);
+        assert_eq!(insp_json["counts"]["symbols"].as_u64(), Some(got_syms), "{}: inspect symbols mismatch", target.label);
+        assert_eq!(insp_json["counts"]["relas"].as_u64(), Some(got_relas), "{}: inspect relas mismatch", target.label);
+        assert_eq!(insp_json["counts"]["dynamic"].as_u64(), Some(got_dyn), "{}: inspect dynamic mismatch", target.label);
+        assert_eq!(insp_json["counts"]["notes"].as_u64(), Some(got_notes), "{}: inspect notes mismatch", target.label);
+        assert_eq!(insp_json["counts"]["groups"].as_u64(), Some(got_groups), "{}: inspect groups mismatch", target.label);
+        assert_eq!(insp_json["security"]["wx_clean"].as_bool(), Some(got_wx == 1), "{}: inspect wx_clean mismatch", target.label);
+        assert_eq!(insp_json["security"]["has_nx_stack"].as_bool(), Some(got_nx == 1), "{}: inspect has_nx_stack mismatch", target.label);
+        assert_eq!(insp_json["security"]["has_interp"].as_bool(), Some(got_interp == 1), "{}: inspect has_interp mismatch", target.label);
+        assert_eq!(insp_json["security"]["is_static_pie"].as_bool(), Some(got_spie == 1), "{}: inspect is_static_pie mismatch", target.label);
+        assert_eq!(insp_json["has_heather_note"].as_bool(), Some(got_hnote == 1), "{}: inspect has_heather_note mismatch", target.label);
     }
+
+    assert!(saw_static_pie, "expected at least one static PIE binary (pie_hi) in corpus");
+    assert!(saw_heather_note, "expected at least one binary carrying .note.heather (pie_hi) in corpus");
+    assert!(saw_interp, "expected at least one dynamically linked binary with PT_INTERP in corpus");
 }

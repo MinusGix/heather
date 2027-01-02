@@ -35,20 +35,8 @@ fn Thing::write(self: &mut Thing, file: u64, t: Text) → u64 {
 theorem Thing::fewer(thing: Thing, file: u64, t: Text):
     Answer::Less(Thing::left, thing, (Answer::of(Thing::write(thing, file, t).fst), Thing::write(thing, file, t).snd))
 {
-    match thing {
-        Thing::mk(answers, asked) => match answers {
-            [] => (),
-            [answer, ..rest] => {
-                let before := Thing { answers: [answer, ..rest], asked: asked };
-                let after := Thing::write(before, file, t).snd;
-                have any: ∀ a: Answer<u64>, Answer::Less(Thing::left, before, (a, after)) := λ a => match a {
-                    Answer::interrupted => le_refl(Succ(rest.len())),
-                    _ => (),
-                };
-                any(Answer::of(answer.word))
-            },
-        },
-    }
+    let got := Thing::write(thing, file, t);
+    Answer::progress(Thing::left, thing, got.snd, got.fst, Thing::progress(thing, Linux::Request::write(file, t)))
 }
 
 namespace Output {

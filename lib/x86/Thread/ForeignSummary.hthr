@@ -1,0 +1,456 @@
+// Compact binary summary of `Foreign::decode_stream` for untrusted CLI foreign-code analysis.
+// Nothing in any proof depends on this module; the kernel independently certifies every generated
+// proof against `Code::decoded_with`, `Program::run`, `Progress::program_run`, and `Safe::induct`.
+import std::num;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Config::Feature;
+import x86::Init::Basic;
+import x86::State::Regs;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Syntax::System;
+import x86::Thread::Foreign;
+import x86::Thread::Touches;
+
+namespace Foreign::Summary {
+    fn byte(n: ℕ) → u8 { BitVec::of_nat(n % 256) }
+
+    fn u16_le(n: ℕ) → List<u8> { [byte(n), byte(n / 256)] }
+
+    fn u32_le(n: ℕ) → List<u8> { [byte(n), byte(n / 256), byte(n / 65536), byte(n / 16777216)] }
+
+    fn u64_le(x: Bits(64)) → List<u8> {
+        let n := x.to_nat();
+        [
+            byte(n),
+            byte(n / 256),
+            byte(n / 65536),
+            byte(n / 16777216),
+            byte(n / 4294967296),
+            byte(n / 1099511627776),
+            byte(n / 281474976710656),
+            byte(n / 72057594037927936),
+        ]
+    }
+
+    fn bool_b(b: Bool) → u8 { if b { 1 } else { 0 } }
+
+    fn opt_gpr(g: Option<Gpr>) → u8 {
+        match g {
+            None => 255,
+            Some(r) => byte(r.number()),
+        }
+    }
+
+    fn reg_num<sz: Size>(r: Reg(sz)) → u8 {
+        match r {
+            low(_, g) => byte(g.number()),
+            high(h) => match h {
+                ah => 0,
+                ch => 1,
+                dh => 2,
+                bh => 3,
+            },
+        }
+    }
+
+    fn scale_bytes(s: Scale) → u8 {
+        match s {
+            x1 => 1,
+            x2 => 2,
+            x4 => 4,
+            x8 => 8,
+        }
+    }
+
+    fn cond_code(c: Cond) → u8 {
+        match c {
+            overflow => 0,
+            noOverflow => 1,
+            below => 2,
+            aboveOrEqual => 3,
+            equal => 4,
+            notEqual => 5,
+            belowOrEqual => 6,
+            above => 7,
+            negative => 8,
+            nonNegative => 9,
+            parityEven => 10,
+            parityOdd => 11,
+            less => 12,
+            greaterOrEqual => 13,
+            lessOrEqual => 14,
+            greater => 15,
+        }
+    }
+
+    fn alu_code(op: AluOp) → u8 {
+        match op {
+            add => 0,
+            sub => 1,
+            and => 2,
+            or => 3,
+            xor => 4,
+        }
+    }
+
+    // Encode `Address` as 13 bytes: `[seg, addr_sz, rip_rel, base, idx, scale, disp(8B)]`.
+    fn enc_addr(a: Address) → List<u8> {
+        let seg := byte(a.seg.position());
+        let asz := byte(a.addressSize.size().bytes());
+        match a.origin {
+            rip => [seg, asz, 1, 255, 255, 1, ..u64_le(a.disp)],
+            regs(b, ix) => match ix {
+                None => [seg, asz, 0, opt_gpr(b), 255, 1, ..u64_le(a.disp)],
+                Some(i) => [seg, asz, 0, opt_gpr(b), byte(i.reg.number()), scale_bytes(i.scale), ..u64_le(a.disp)],
+            },
+        }
+    }
+
+    fn gpr_bit(g: Gpr) → ℕ {
+        let n := g.number();
+        if n < 16 { 2 ^ n } else { 0 }
+    }
+
+    fn gprs_mask(gs: List<Gpr>) → ℕ {
+        match gs {
+            [] => 0,
+            [g, ..rest] => {
+                let m := gprs_mask(rest);
+                let b := gpr_bit(g);
+                if b == 0 { m } else if (m / b) % 2 == 1 { m } else { m + b }
+            },
+        }
+    }
+
+    fn imm_to_64<sz: Size>(v: Bits(sz.bits())) → Bits(64) {
+        match sz generalizing (v) {
+            b8 => Bits::sext(64, v),
+            b16 => Bits::sext(64, v),
+            b32 => Bits::sext(64, v),
+            b64 => v,
+        }
+    }
+
+    fn pure_reg(i: Instr, sets_df, has_div: Bool, div_reg: u8) → List<u8> {
+        let t := i.touches();
+        let mask := gprs_mask(t.regs);
+        [16, ..u16_le(mask) ++ [bool_b(sets_df), 0, bool_b(has_div), div_reg]]
+    }
+
+    // Encode a single decoded `Instr` into a tagged opcode summary:
+    //   0  = Nop
+    //   1  = Ret(popBytes: u16)
+    //   2  = JmpRel(offset: u64)
+    //   3  = JccRel(cond: u8, offset: u64)
+    //   4  = CallRel(offset: u64)
+    //   5  = IndirectFlow
+    //   6  = PushReg(reg: u8, bytes: u8)
+    //   7  = PopReg(reg: u8, bytes: u8)
+    //   8  = Leave(bytes: u8)
+    //   9  = MovRegReg(dst: u8, src: u8, bytes: u8)
+    //   10 = MovRegImm(dst: u8, bytes: u8, imm: u64)
+    //   11 = AluRegImm(op: u8, dst: u8, bytes: u8, imm: u64)
+    //   12 = AluRegReg(op: u8, dst: u8, src: u8, bytes: u8)
+    //   13 = Lea(dst: u8, bytes: u8, addr: 13B)
+    //   14 = MemRead(dst_reg: u8 [255=none], bytes: u8, addr: 13B)
+    //   15 = MemWrite(src_reg: u8 [255=imm/rmw], bytes: u8, also_reads: u8, addr: 13B)
+    //   16 = PureReg(dst_mask: u16, sets_df: u8, writes_kept: u8, has_div: u8, div_reg: u8)
+    //   17 = RepStos(bytes: u8, counted: u8)
+    //   18 = RepMovs(bytes: u8, counted: u8)
+    //   19 = Other
+    fn enc_instr(i: Instr) → List<u8> {
+        match i {
+            cet(CetInstr::endbr64) => [0],
+            cache(CacheInstr::pause) => [0],
+            move(m) => match m {
+                nop => [0],
+                lea(sz, dst, a) => [13, byte(dst.number()), byte(sz.size().bytes()), ..enc_addr(a)],
+                mov(sz, ops) => match ops {
+                    reg(dst, src) => match src {
+                        reg(sr) => [9, reg_num(dst), reg_num(sr), byte(sz.bytes())],
+                        imm(v) => [10, reg_num(dst), byte(sz.bytes()), ..u64_le(imm_to_64(v))],
+                        mem(a) => [14, reg_num(dst), byte(sz.bytes()), ..enc_addr(a)],
+                    },
+                    mem(a, src) => match src {
+                        reg(sr) => [15, reg_num(sr), byte(sz.bytes()), 0, ..enc_addr(a)],
+                        imm(_) => [15, 255, byte(sz.bytes()), 0, ..enc_addr(a)],
+                    },
+                },
+                extend(_, _, dst, ssz, src) => match src {
+                    reg(_) => pure_reg(i, false, false, 255),
+                    mem(a) => [14, byte(dst.number()), byte(ssz.size().bytes()), ..enc_addr(a)],
+                },
+                movbeLoad(sz, dst, src) => match src {
+                    reg(_) => pure_reg(i, false, false, 255),
+                    mem(a) => [14, byte(dst.number()), byte(sz.size().bytes()), ..enc_addr(a)],
+                },
+                movbeStore(sz, a, sr) => [15, byte(sr.number()), byte(sz.size().bytes()), 0, ..enc_addr(a)],
+                cmovcc(_, sz, dst, src) => match dst {
+                    inPlace(d) => match src {
+                        reg(_) => pure_reg(i, false, false, 255),
+                        mem(a) => [14, byte(d.number()), byte(sz.size().bytes()), ..enc_addr(a)],
+                    },
+                    into(_, _) => [19],
+                },
+                cwd(_) => pure_reg(i, false, false, 255),
+                bswap(_, _) => pure_reg(i, false, false, 255),
+                _ => [19],
+            },
+            stack(s) => match s {
+                push(sz, src) => match src {
+                    reg(r) => [6, reg_num(r), byte(sz.size().bytes())],
+                    imm(_) => [6, 255, byte(sz.size().bytes())],
+                    mem(_) => [19],
+                },
+                pop(sz, dst) => match dst {
+                    reg(r) => [7, reg_num(r), byte(sz.size().bytes())],
+                    mem(_) => [19],
+                },
+                leave(sz) => [8, byte(sz.size().bytes())],
+                _ => [19],
+            },
+            branch(b) => match b {
+                ret(b64, pop) => [1, ..u16_le(pop.to_nat())],
+                jmp(b64, off) => [2, ..u64_le(off)],
+                jcc(c, b64, off) => [3, cond_code(c), ..u64_le(off)],
+                call(b64, off) => [4, ..u64_le(off)],
+                jmpIndirect(_, _, _) => [5],
+                callIndirect(_, _, _) => [5],
+                _ => [19],
+            },
+            arithmetic(a) => match a {
+                alu(op, sz, ndd, _) => match ndd {
+                    inPlace(ops) => match ops {
+                        reg(dst, src) => match src {
+                            reg(sr) => [12, alu_code(op), reg_num(dst), reg_num(sr), byte(sz.bytes())],
+                            imm(v) => [11, alu_code(op), reg_num(dst), byte(sz.bytes()), ..u64_le(imm_to_64(v))],
+                            mem(addr) => [14, reg_num(dst), byte(sz.bytes()), ..enc_addr(addr)],
+                        },
+                        mem(unlocked, addr, _) => [15, 255, byte(sz.bytes()), 1, ..enc_addr(addr)],
+                        mem(locked, _, _) => [19],
+                    },
+                    into(_, _) => [19],
+                },
+                withCarry(_, sz, ndd) => match ndd {
+                    inPlace(ops) => match ops {
+                        reg(dst, src) => match src {
+                            reg(_) => pure_reg(i, false, false, 255),
+                            imm(_) => pure_reg(i, false, false, 255),
+                            mem(addr) => [14, reg_num(dst), byte(sz.bytes()), ..enc_addr(addr)],
+                        },
+                        mem(unlocked, addr, _) => [15, 255, byte(sz.bytes()), 1, ..enc_addr(addr)],
+                        mem(locked, _, _) => [19],
+                    },
+                    into(_, _) => [19],
+                },
+                unary(_, sz, ndd, _) => match ndd {
+                    inPlace(d) => match d {
+                        reg(_) => pure_reg(i, false, false, 255),
+                        mem(unlocked, addr) => [15, 255, byte(sz.bytes()), 1, ..enc_addr(addr)],
+                        mem(locked, _) => [19],
+                    },
+                    into(_, _) => [19],
+                },
+                not(sz, ndd) => match ndd {
+                    inPlace(d) => match d {
+                        reg(_) => pure_reg(i, false, false, 255),
+                        mem(unlocked, addr) => [15, 255, byte(sz.bytes()), 1, ..enc_addr(addr)],
+                        mem(locked, _) => [19],
+                    },
+                    into(_, _) => [19],
+                },
+                cmp(sz, ops) => match ops {
+                    reg(dst, src) => match src {
+                        reg(sr) => [12, 5, reg_num(dst), reg_num(sr), byte(sz.bytes())],
+                        imm(v) => [11, 5, reg_num(dst), byte(sz.bytes()), ..u64_le(imm_to_64(v))],
+                        mem(addr) => [14, 255, byte(sz.bytes()), ..enc_addr(addr)],
+                    },
+                    mem(addr, _) => [14, 255, byte(sz.bytes()), ..enc_addr(addr)],
+                },
+                test(sz, left, right) => match left {
+                    reg(dst) => match right {
+                        reg(sr) => [12, 6, reg_num(dst), reg_num(sr), byte(sz.bytes())],
+                        imm(v) => [11, 6, reg_num(dst), byte(sz.bytes()), ..u64_le(imm_to_64(v))],
+                    },
+                    mem(addr) => [14, 255, byte(sz.bytes()), ..enc_addr(addr)],
+                },
+                mul(_, sz, src, _) => match src {
+                    reg(_) => pure_reg(i, false, false, 255),
+                    mem(addr) => [14, 0, byte(sz.bytes()), ..enc_addr(addr)],
+                },
+                imul(sz, ndd, src, _) => match ndd {
+                    inPlace(d) => match src {
+                        reg(_) => pure_reg(i, false, false, 255),
+                        mem(addr) => [14, byte(d.number()), byte(sz.size().bytes()), ..enc_addr(addr)],
+                    },
+                    into(_, _) => [19],
+                },
+                imulImm(sz, d, src, _, _) => match src {
+                    reg(_) => pure_reg(i, false, false, 255),
+                    mem(addr) => [14, byte(d.number()), byte(sz.size().bytes()), ..enc_addr(addr)],
+                },
+                mulx(sz, _, _, src) => match src {
+                    reg(_) => pure_reg(i, false, false, 255),
+                    mem(addr) => [14, 255, byte(sz.size().bytes()), ..enc_addr(addr)],
+                },
+                div(_, sz, src, _) => match src {
+                    reg(r) => pure_reg(i, false, true, reg_num(r)),
+                    mem(addr) => [14, 0, byte(sz.bytes()), ..enc_addr(addr)],
+                },
+                adx(_, sz, ndd, src) => match ndd {
+                    inPlace(d) => match src {
+                        reg(_) => pure_reg(i, false, false, 255),
+                        mem(addr) => [14, byte(d.number()), byte(sz.size().bytes()), ..enc_addr(addr)],
+                    },
+                    into(_, _) => [19],
+                },
+                _ => [19],
+            },
+            shift(sh) => match sh {
+                shift(_, sz, ndd, _, _) => match ndd {
+                    inPlace(d) => match d {
+                        reg(_) => pure_reg(i, false, false, 255),
+                        mem(addr) => [15, 255, byte(sz.bytes()), 1, ..enc_addr(addr)],
+                    },
+                    into(_, _) => [19],
+                },
+                doubleShift(_, sz, ndd, _, _, _) => match ndd {
+                    inPlace(d) => match d {
+                        reg(_) => pure_reg(i, false, false, 255),
+                        mem(addr) => [15, 255, byte(sz.size().bytes()), 1, ..enc_addr(addr)],
+                    },
+                    into(_, _) => [19],
+                },
+                shiftx(_, sz, d, src, _) => match src {
+                    reg(_) => pure_reg(i, false, false, 255),
+                    mem(addr) => [14, byte(d.number()), byte(sz.size().bytes()), ..enc_addr(addr)],
+                },
+                rorx(sz, d, src, _) => match src {
+                    reg(_) => pure_reg(i, false, false, 255),
+                    mem(addr) => [14, byte(d.number()), byte(sz.size().bytes()), ..enc_addr(addr)],
+                },
+                _ => [19],
+            },
+            bitOps(bo) => match bo {
+                bt(sz, base, _) => match base {
+                    reg(_) => pure_reg(i, false, false, 255),
+                    mem(addr) => [14, 255, byte(sz.size().bytes()), ..enc_addr(addr)],
+                },
+                bitModify(_, sz, base, _) => match base {
+                    reg(_) => pure_reg(i, false, false, 255),
+                    mem(unlocked, addr) => [15, 255, byte(sz.size().bytes()), 1, ..enc_addr(addr)],
+                    mem(locked, _) => [19],
+                },
+                scan(_, sz, d, src) => match src {
+                    reg(_) => pure_reg(i, false, false, 255),
+                    mem(addr) => [14, byte(d.number()), byte(sz.size().bytes()), ..enc_addr(addr)],
+                },
+                countZeros(_, sz, d, src, _) => match src {
+                    reg(_) => pure_reg(i, false, false, 255),
+                    mem(addr) => [14, byte(d.number()), byte(sz.size().bytes()), ..enc_addr(addr)],
+                },
+                popcnt(sz, d, src, _) => match src {
+                    reg(_) => pure_reg(i, false, false, 255),
+                    mem(addr) => [14, byte(d.number()), byte(sz.size().bytes()), ..enc_addr(addr)],
+                },
+                bls(_, sz, d, src, _) => match src {
+                    reg(_) => pure_reg(i, false, false, 255),
+                    mem(addr) => [14, byte(d.number()), byte(sz.size().bytes()), ..enc_addr(addr)],
+                },
+                andn(sz, d, _, src, _) => match src {
+                    reg(_) => pure_reg(i, false, false, 255),
+                    mem(addr) => [14, byte(d.number()), byte(sz.size().bytes()), ..enc_addr(addr)],
+                },
+                bextr(sz, d, src, _, _) => match src {
+                    reg(_) => pure_reg(i, false, false, 255),
+                    mem(addr) => [14, byte(d.number()), byte(sz.size().bytes()), ..enc_addr(addr)],
+                },
+                bzhi(sz, d, src, _, _) => match src {
+                    reg(_) => pure_reg(i, false, false, 255),
+                    mem(addr) => [14, byte(d.number()), byte(sz.size().bytes()), ..enc_addr(addr)],
+                },
+                pdep(sz, d, _, src) => match src {
+                    reg(_) => pure_reg(i, false, false, 255),
+                    mem(addr) => [14, byte(d.number()), byte(sz.size().bytes()), ..enc_addr(addr)],
+                },
+                pext(sz, d, _, src) => match src {
+                    reg(_) => pure_reg(i, false, false, 255),
+                    mem(addr) => [14, byte(d.number()), byte(sz.size().bytes()), ..enc_addr(addr)],
+                },
+                setcc(_, dst) => match dst {
+                    reg(_) => pure_reg(i, false, false, 255),
+                    mem(addr) => [15, 255, 1, 0, ..enc_addr(addr)],
+                },
+                crc32(sz, d, src) => match src {
+                    reg(_) => pure_reg(i, false, false, 255),
+                    mem(addr) => [14, byte(d.number()), byte(sz.bytes()), ..enc_addr(addr)],
+                },
+                _ => [19],
+            },
+            exchange(ex) => match ex {
+                xchg(_, reg(_), _) => pure_reg(i, false, false, 255),
+                xadd(_, reg(_), _) => pure_reg(i, false, false, 255),
+                _ => [19],
+            },
+            flag(fl) => match fl {
+                clc => [0],
+                stc => [0],
+                cmc => [0],
+                cld => [0],
+                sahf => [0],
+                std => pure_reg(i, true, false, 255),
+                _ => [19],
+            },
+            string(st) => match st.addressSize {
+                b64 => match st.op {
+                    stos(once) => [17, byte(st.size.bytes()), 0],
+                    stos(counted) => [17, byte(st.size.bytes()), 1],
+                    movs(seg, once) => if Act::flat(seg) { [18, byte(st.size.bytes()), 0] } else { [19] },
+                    movs(seg, counted) => if Act::flat(seg) { [18, byte(st.size.bytes()), 1] } else { [19] },
+                    _ => [19],
+                },
+                _ => [19],
+            },
+            _ => [19],
+        }
+    }
+
+    fn enc_feature(f: Feature) → List<u8> {
+        u32_le(f.leaf) ++ u32_le(f.subleaf) ++ [byte(f.reg.position()), byte(f.bit)]
+    }
+
+    fn enc_features(fs: List<Feature>) → List<u8> {
+        match fs {
+            [] => [],
+            [f, ..rest] => enc_feature(f) ++ enc_features(rest),
+        }
+    }
+
+    fn enc_line(l: Foreign::DecodedLine) → List<u8> {
+        let payload := enc_instr(l.instr);
+        u32_le(l.offset) ++ [byte(l.bytes.length()), bool_b(l.act_ok), byte(l.act_features.length())] ++ enc_features(l.act_features) ++ [byte(payload.length())] ++ payload
+    }
+
+    fn enc_lines(ls: List<Foreign::DecodedLine>) → List<u8> {
+        match ls {
+            [] => [],
+            [l, ..rest] => enc_line(l) ++ enc_lines(rest),
+        }
+    }
+
+    // Serialize `Foreign::decode_stream(bytes)` into a compact byte buffer suitable for `Native::answer`.
+    fn summarize_stream(bytes: List<Byte>) → List<u8> {
+        let out := Foreign::decode_stream(bytes);
+        let hdr: List<u8> := match out.status {
+            ok => [0, 0, 0, 0, 0],
+            err(off, r) => [byte(1 + r.position()), ..u32_le(off)],
+        };
+        hdr ++ [bool_b(out.all_act_ok)] ++ u16_le(out.required_features.length()) ++ enc_features(out.required_features) ++ u16_le(out.lines.length()) ++ enc_lines(out.lines)
+    }
+}

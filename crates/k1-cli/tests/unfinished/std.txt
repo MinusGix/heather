@@ -48,8 +48,6 @@ std::data::bitvec::width::WordMode::sample_ops
 std::data::map::route::path_of_a_million
 std::data::tree::balanced::Tree::joined_turn_left
 std::data::tree::balanced::Tree::joined_turn_right
-std::data::tree::bit_levels::BitLevels::sums_insert
-std::data::tree::bit_levels::BitLevels::sums_remove
 std::data::tree::fenwick::FenwickTree::some_prefix
 std::data::tree::fenwick::FenwickTree::some_slots
 std::data::uf::cc::closure::IncrementalCC::rounds_done
@@ -301,7 +299,6 @@ std::tactic::bv::tests::BvTests::bit_by_word
 std::tactic::bv::tests::BvTests::carry_64
 std::tactic::bv::tests::BvTests::carry_8
 std::tactic::bv::tests::BvTests::choose_by_mask
-std::tactic::bv::tests::BvTests::far_signed_shift
 std::tactic::bv::tests::BvTests::given
 std::tactic::bv::tests::BvTests::high_half
 std::tactic::bv::tests::BvTests::impossible
@@ -309,7 +306,6 @@ std::tactic::bv::tests::BvTests::less_is_different
 std::tactic::bv::tests::BvTests::low_half
 std::tactic::bv::tests::BvTests::mask_is_remainder
 std::tactic::bv::tests::BvTests::mixed_sum
-std::tactic::bv::tests::BvTests::mul_comm
 std::tactic::bv::tests::BvTests::neg_by_complement
 std::tactic::bv::tests::BvTests::negative_is_sign_bit
 std::tactic::bv::tests::BvTests::no_wrap
@@ -329,10 +325,8 @@ std::tactic::bv::tests::BvTests::signed_less_one_way
 std::tactic::bv::tests::BvTests::signed_shift_keeps_sign
 std::tactic::bv::tests::BvTests::sub_is_add_neg
 std::tactic::bv::tests::BvTests::sub_self
-std::tactic::bv::tests::BvTests::times_five
 std::tactic::bv::tests::BvTests::umin_comm
 std::tactic::bv::tests::BvTests::widen_then_narrow
-std::tactic::bv::tests::BvTests::wrapped_sum
 std::tactic::ext::ext_defer
 std::tactic::ground::tests::large_constants
 std::tactic::ground::tests::numbers_multiply
@@ -412,17 +406,11 @@ std::world::blocks::Blocks::gather#agrees
 std::world::blocks::Blocks::gather_ends
 std::world::blocks::Blocks::gathers
 std::world::copy_lines::copy_lines::tells
-std::world::disk::OpenedFile::less
-std::world::disk::StandardDisk::less
-std::world::disk::Thing::asked_less
 std::world::each_file::EachFile::gives_from
 std::world::each_file::EachFile::round
 std::world::error::Error::known
 std::world::error::Error::says_number
-std::world::input::StandardInput::fewer
-std::world::line_disk::Filling::asks_once
 std::world::line_disk::Filling::at_once_fits
-std::world::line_disk::Filling::less
 std::world::line_disk::InSmallPages::no_room
 std::world::line_disk::InSmallPages::whole_lines
 std::world::line_disk::next_end_finds
@@ -439,7 +427,10 @@ std::world::lines::Lines::gather#agrees
 std::world::lines::Lines::gathers
 std::world::linux::File::send_all#agrees
 std::world::main::talk_says
-std::world::output::Thing::fewer
+# std::world::multi_disk: concrete open and copy examples and the ticket set across both copies
+std::world::multi_disk::SplitDisk::Example::demo_spec
+std::world::multi_disk::SplitDisk::Example::open_step_ok
+std::world::multi_disk::SplitDisk::copy_two_open_files_conserves
 std::world::paged::Open::append_fine
 std::world::paged::Open::fine_told
 std::world::paged::Open::put_free
@@ -460,6 +451,22 @@ std::world::pretend::disk_full
 std::world::pretend::in_parts
 std::world::pretend::in_turn
 std::world::pretend::not_believed
+# std::world::read_files: the generated loop equation for the disk and reader vector (issues/small-kernel-repeats-shared-terms.md)
+std::world::read_files::SplitDisk::close_reads::loop_eq
+# std::world::split_disk_examples: concrete Linux replies, 64-bit error codes and 4096-byte name pages
+std::world::split_disk_examples::SplitDisk::Examples::bad_reply
+std::world::split_disk_examples::SplitDisk::Examples::buffer_is_lent
+std::world::split_disk_examples::SplitDisk::Examples::copy_session
+std::world::split_disk_examples::SplitDisk::Examples::copy_to_full
+std::world::split_disk_examples::SplitDisk::Examples::failed_close
+std::world::split_disk_examples::SplitDisk::Examples::full
+std::world::split_disk_examples::SplitDisk::Examples::no_progress
+std::world::split_disk_examples::SplitDisk::Examples::reserved_number
+std::world::split_disk_examples::SplitDisk::Examples::reused_number
+std::world::split_disk_examples::SplitDisk::Examples::separate_writes
+std::world::split_disk_examples::SplitDisk::Examples::signal_on_close
+std::world::split_disk_examples::SplitDisk::Examples::signal_then_short_read
+std::world::split_disk_examples::SplitDisk::Examples::signal_then_short_write
 std::world::tells::Digits::given
 std::world::tells::Error::words_are
 std::world::tells::writes_error

@@ -4,6 +4,7 @@ use super::*;
 pub struct Error {
     pub span: Span,
     pub message: String,
+    pub notes: Vec<(Span, String)>,
     pub(crate) resource: bool,
     /// Text for the reader in place of `message`, naming the terms involved.
     pub(crate) shown: Option<Box<str>>,
@@ -62,6 +63,13 @@ impl Error {
         if self.span.end == 0 { self.span = span; }
         self
     }
+
+    pub(crate) fn with_note(mut self: Box<Self>, span: Span, message: impl Into<String>) -> Box<Self> {
+        if span.end > 0 {
+            self.notes.push((span, message.into()));
+        }
+        self
+    }
 }
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -81,6 +89,7 @@ impl From<&'static str> for Error {
             resource: matches!(message, "fuel" | "depth" | "arena overflow" | "meta overflow"
                 | "level overflow" | "expression overflow" | "index overflow"),
             message: message.into(),
+            notes: Vec::new(),
             shown: None,
             stating: false,
         }
@@ -178,7 +187,7 @@ pub(crate) struct Scratch {
 
 // Keep parameter labels in the existing modes allocation for named
 // implicit arguments. Most identifiers fit the same inline key as globals.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(crate) struct Parameter {
     pub(crate) mode: Mode,
     pub(crate) name: Option<Label>,
@@ -188,9 +197,9 @@ impl Parameter {
         Self { mode, name: Some(Names::inline(name).map_or_else(|| Label::Long(name.into()), Label::Inline)) }
     }
 }
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(crate) enum Label {
-    Inline([u8; 12]),
+    Inline(names::InlineName),
     Long(Box<str>),
 }
 impl Parameter {

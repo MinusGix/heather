@@ -130,6 +130,7 @@ namespace Native::Owning::InHeap {
             owning(o) => match o {
                 take_block(_) => λ no => impossible_tf(no),
                 write_block(_) => λ no => impossible_tf(no),
+                clear_block(_) => λ no => impossible_tf(no),
                 _ => λ is => (is, λ _ _ no => no),
             },
             _ => λ is => (is, λ _ _ no => no),

@@ -44,6 +44,7 @@ namespace Native::Owning::Blocks {
             take_block(_) => λ v => Nat::le_bool(Succ(v.fst.to_nat() + v.snd.fst.to_nat()), 2 ^ 64),
             write_block(_) => λ v => Nat::le_bool(Succ(v.snd.fst.to_nat()), v.fst.len()),
             read_block(_) => λ v => place_at(v.fst, v.snd.fst.to_nat()).is_some(),
+            clear_block(_) => λ v => Nat::le_bool(Succ(v.snd.fst.to_nat()), v.fst.len()),
             size_of_block(_) => λ _ => true,
             _ => λ _ => false,
         }
@@ -114,6 +115,7 @@ namespace Native::Owning::Blocks {
             take_block(_) => λ v h => le_of_leb(h),
             write_block(_) => λ v h => le_of_leb(h),
             read_block(_) => λ v h => there_is(_, h),
+            clear_block(_) => λ v h => le_of_leb(h),
             size_of_block(_) => λ _ _ => (),
             _ => λ _ h => impossible_ft(h),
         }

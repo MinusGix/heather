@@ -1,0 +1,223 @@
+// Read a file proof as ordinary lists of requests. There is one
+// transcript for the Linux disk, one for control and one per open
+// attempt. A guard that answers locally contributes to none of them.
+import self::program_with_files;
+
+namespace Native::Owning::InFiles {
+    namespace Transcript {
+        // None sees the whole disk. Some(0) sees control and Some(k+1)
+        // sees the reads and writes of the file in slot k.
+        fn sees(on: Option<ℕ>, v: Visit) → Bool {
+            match on {
+                None => permitted(v),
+                Some(i) => if i = which(v) { permitted(v) } else { false },
+            }
+        }
+
+        fn cons(r: Linux::Request, ok: Bool, rest: History) → History {
+            match ok {
+                true => [r, ..rest],
+                false => rest,
+            }
+        }
+
+        theorem snoc(before: History, r: Linux::Request, ok: Bool, rest: History):
+            record_ask(before, r, ok) ++ rest = before ++ cons(r, ok, rest)
+        {
+            match ok {
+                false => Refl(),
+                true => append_assoc(before, [r], rest),
+            }
+        }
+
+        fn requests(on: Option<ℕ>, vs: List<Visit>) → History {
+            match vs {
+                [] => [],
+                [v, .._] with (rest) => cons(asking(v), sees(on, v), rest),
+            }
+        }
+
+        fn history(d: Disk, on: Option<ℕ>) → History {
+            match on {
+                None => d.raw.asked,
+                Some(i) => d.log(i),
+            }
+        }
+
+        theorem raw(
+            t: std::world::thing::Thing, r: Linux::Request, ok: Bool,
+        ): answer(t, r, ok).snd.asked = record_ask(t.asked, r, ok) {
+            match ok {
+                false => Refl(),
+                true => match t {
+                    mk(a, _) => match a {
+                        [] => Refl(),
+                        [_, .._] => Refl(),
+                    },
+                },
+            }
+        }
+
+        theorem sent_history(d: Disk, on: Option<ℕ>, v: Visit):
+            history(sent(d, v).snd, on) = record_ask(history(d, on), asking(v), sees(on, v))
+        {
+            match on {
+                None => raw(d.raw, asking(v), permitted(v)),
+                Some(i) => { rw(history, sent, sees); if i = which(v) { Refl() } else { Refl() } },
+            }
+        }
+
+        theorem read_back(on: Option<ℕ>, vs: List<Visit>):
+            (d: Disk) → history(replay(vs)(d).fst, on) = history(d, on) ++ requests(on, vs)
+        {
+            match vs {
+                [] => λ d => append_nil(history(d, on)).symm,
+                [v, ..rest] with (ih) => λ d => {
+                    have later := ih(sent(d, v).snd);
+                    rw(sent_history) in later;
+                    later.trans(snoc(history(d, on), asking(v), sees(on, v), requests(on, rest)))
+                },
+            }
+        }
+
+        theorem path_history(
+            { d, e: Disk }, { pre: Streams → Streams }, h: Travel(d, e, pre), on: Option<ℕ>,
+        ): history(e, on) = history(d, on) ++ requests(on, schedule(h)) {
+            have got := read_back(on, schedule(h), d);
+            rw(replay_schedule(h)) in got;
+            got
+        }
+
+        // A channel cannot change after close. Closing again or using
+        // the old slot on a reused descriptor would violate Legal.
+        fn Archived(d: Disk) → Sort {
+            (k: ℕ) → d.live(k) = false → d.saved(k) = d.log(Succ(k))
+        }
+
+        theorem other_log(
+            d: Disk, v: Visit, k: ℕ,
+            apart: ¬(Succ(k) = which(v)),
+        ): sent(d, v).snd.log(Succ(k)) = d.log(Succ(k)) {
+            rw(sent);
+            if eq: Succ(k) = which(v) { false_elim(apart(eq)) } else { Refl() }
+        }
+
+        theorem still_closed(
+            d: Disk, k, j: ℕ,
+            closed: d.live(k) = false,
+            live: d.live(j) = true,
+        ): ¬(Succ(k) = Succ(j)) {
+            λ same_ => impossible_ft(closed.symm.trans(cong_fn(d.live, succ_inj(k, j, same_))).trans(live))
+        }
+
+        theorem after_visit(d: Disk, v: Visit, ok: Legal(d, v), earlier: Archived(d)): Archived(sent(d, v).snd) {
+            match v generalizing (ok) {
+                open(w, p) => λ k => {
+                    rw(other_log(d, Visit::open(w, p), k, succ_ne_zero(k)));
+                    have old: live_after(d, Visit::open(w, p))(k) = false → d.saved(k) = d.log(Succ(k)) := {
+                        rw(live_after);
+                        if Succ(k) = Succ(d.next) { λ no => impossible_tf(no) } else { earlier(k) }
+                    };
+                    old
+                },
+                close(j, fd) => λ k => {
+                    rw(other_log(d, Visit::close(j, fd), k, succ_ne_zero(k)));
+                    have old: live_after(d, Visit::close(j, fd))(k) = false → archive(d, j)(k) = d.log(Succ(k)) := {
+                        rw(live_after);
+                        if eq: Succ(k) = Succ(j) {
+                            λ _ => {
+                                rw(archive);
+                                if same_: k = j { rw(same_); Refl() } else { false_elim(same_(succ_inj(k, j, eq))) }
+                            }
+                        } else {
+                            λ closed => {
+                                rw(archive);
+                                if same_: k = j { false_elim(eq(cong_fn(λ (n: ℕ) => Succ(n), same_))) } else { earlier(k, closed) }
+                            }
+                        }
+                    };
+                    old
+                },
+                read(j, fd, n) => λ k closed =>
+                    earlier(k, closed).trans(other_log(d, Visit::read(j, fd, n), k, still_closed(d, k, j, closed, ok)).symm),
+                write(j, fd, t) => λ k closed =>
+                    earlier(k, closed).trans(other_log(d, Visit::write(j, fd, t), k, still_closed(d, k, j, closed, ok)).symm),
+            }
+        }
+
+        theorem archives({ d, e: Disk }, { pre: Streams → Streams }, h: Travel(d, e, pre)): Archived(d) → Archived(e) {
+            match h {
+                stay(_) => λ a => a,
+                ask(d, v, legal_) => after_visit(d, v, legal_),
+                both(_, _, _, _, _, _, _) with (first, second) => λ a => second(first(a)),
+            }
+        }
+
+        theorem at_insert<A>(v: A, i: ℕ):
+            (xs: List<A>) → i < insert_at(xs, i, v).len() → insert_at(xs, i, v).get(i) = Some(v)
+        {
+            match i {
+                0 => λ _ _ => Refl(),
+                j + 1 with (ih) => λ xs => match xs {
+                    [] => λ bad => {
+                        have no: Succ(j) < 1 := bad;
+                        false_elim(by omega)
+                    },
+                    [_, ..rest] => λ low => {
+                        have less: Succ(j) < Succ(insert_at(rest, j, v).len()) := low;
+                        ih(rest, by omega)
+                    },
+                },
+            }
+        }
+
+        theorem position(
+            ks: List<Lent>, i: ℕ,
+            is: ks.get(i) = Some(Lent::disk),
+            status: Bool,
+        ): Bool::select(status, Succ(i), i) < back_types(status, ks).len() {
+            have low: i < ks.len() := nth_some_below(is);
+            have size: lent_types(ks).len() = ks.len() := len_map(ks, Ty::thing);
+            match status {
+                true => { have l: Succ(i) < Succ(lent_types(ks).len()) := by omega; l },
+                false => { have l: i < lent_types(ks).len() := by omega; l },
+            }
+        }
+    }
+
+    // The returned Linux disk is at exactly the position of the source
+    // pool, also when an exit status precedes it. Its list is the old
+    // prefix followed by the permitted visits in execution order.
+    theorem Outcome::transcript(
+        { m: MainFiles }, { o: World }, { old: Streams → Vals(m.back()) }, { back: Vals(back_types(m.status, m.ks)) },
+        done: Outcome(m, o, old, back),
+    ): (InHeap::listed(back_types(m.status, m.ks))(back).get(m.position()) = Some(disk(done.e))) ×
+        (done.e.raw.asked = disk_of(o).raw.asked ++ Transcript::requests(None, schedule(done.path)))
+    {
+        have low: m.position() < InHeap::listed(back_types(m.status, m.ks))(back).len() := {
+            rw(value_length);
+            Transcript::position(m.ks, m.at_, done.at_disk, m.status)
+        };
+        rw(done.result_) in low;
+        ({ rw(done.result_); Transcript::at_insert(disk(done.e), m.position(), flats(done.xs), low) },
+            Transcript::path_history(done.path, None))
+    }
+
+    // The very same schedule, projected onto each stream. A close
+    // records the file's history even when Linux reports a close error.
+    theorem Outcome::histories(
+        { m: MainFiles }, { o: World }, { old: Streams → Vals(m.back()) }, { back: Vals(back_types(m.status, m.ks)) },
+        done: Outcome(m, o, old, back), s: Streams,
+    ): ∃ p: FilePool,
+        (InHeap::listed(m.back())(old(done.pre(s))).get(m.position()) = Some(Value::mk(pool_ty, p))) ×
+        (p.control.asked = disk_of(o).raw.asked ++ Transcript::requests(Some(0), schedule(done.path))) ×
+        ((k: ℕ) → done.e.live(k) = false → p.files(k).asked = Transcript::requests(Some(Succ(k)), schedule(done.path)))
+    {
+        let r := done.recorded(s);
+        let p := r.proof.snd;
+        let saved := Transcript::archives(done.path, λ _ _ => Refl());
+        ⟨r.witness, (r.proof.fst,
+            p.control.trans(Transcript::path_history(done.path, Some(0))),
+            λ k closed => p.closed(k).trans(saved(k, closed)).trans(Transcript::path_history(done.path, Some(Succ(k)))))⟩
+    }
+}

@@ -1,0 +1,127 @@
+// Planning a complete program and starting it with a split disk. The translation
+// of one routine lives in file_code so its proof is independent of the machine.
+import std::core;
+import std::num::nat;
+import std::data::list::list;
+import native::table;
+import native::value;
+import native::scope;
+import native::code;
+import native::outside;
+import native::channels;
+import native::machine::parts;
+import native::machine::room;
+import native::machine::main;
+import self::outline;
+import self::written;
+import self::file_code;
+
+namespace Native::Owning::InFiles {
+    fn needs_files(G: FilePlans, x: Part) → Bool {
+        routine_has_file_tys(x.f) || code_touches_files(G, x.f.ways, Table::of_list(x.f.params), x.code)
+    }
+
+    fn step_plans(olds: List<Part>, G: FilePlans) → FilePlans {
+        match olds {
+            [] => G,
+            [x, .._] with (rest) => {
+                let b := needs_files(G, x);
+                λ n => (if n = x.f.name { b || G(n) } else { rest(n) })
+            },
+        }
+    }
+
+    fn iterate_plans(k: ℕ, olds: List<Part>, G: FilePlans) → FilePlans {
+        match k {
+            0 => G,
+            j + 1 with (ih) => step_plans(olds, ih),
+        }
+    }
+
+    fn file_plans_of(olds: List<Part>) → FilePlans { iterate_plans(olds.len(), olds, λ _ => false) }
+
+    fn can_step_file_by(G: FilePlans, x: Part, b: Bool) → Bool {
+        match b {
+            false => ! needs_files(G, x),
+            true => in_files(G, x.f, x.code).is_some(),
+        }
+    }
+
+    fn can_step_file(G: FilePlans, x: Part) → Bool { can_step_file_by(G, x, G(x.f.name)) }
+
+    fn new_file_part_by(G: FilePlans, x: Part, b: Bool) → can_step_file_by(G, x, b) → Part {
+        match b {
+            false => λ _ => x,
+            true => λ can => Part::mk(routine_with_files(x.f), in_files(G, x.f, x.code).unwrap(can)),
+        }
+    }
+
+    fn new_file_part(G: FilePlans, x: Part, can: can_step_file(G, x)) → Part {
+        new_file_part_by(G, x, G(x.f.name), can)
+    }
+
+    fn step_file_part(G: FilePlans, x: Part) → Option<Part> {
+        match G(x.f.name) {
+            false => Bool::select(needs_files(G, x), None, Some(x)),
+            true => in_files(G, x.f, x.code).map(λ c => Part::mk(routine_with_files(x.f), c)),
+        }
+    }
+
+    // # Entry wrapper `start_files`: bridges `main_routine(name, r, ks, status)` to `routine_with_files(main_olds)`
+
+    // Replace `Ty::thing(Lent::disk)` at `disk_at` with `pool_ty` in `lent_types(ks)`.
+    fn lent_types_with_pool(ks: List<Lent>, disk_at: ℕ) → List<Ty> {
+        match ks generalizing (disk_at) {
+            [] => [],
+            [k, ..rest] with (ih) => match disk_at {
+                0 => [pool_ty, ..lent_types(rest)],
+                j + 1 => [Ty::thing(k), ..ih(j)],
+            },
+        }
+    }
+
+    fn back_types_with_pool(status: Bool, ks: List<Lent>, disk_at: ℕ) → List<Ty> {
+        Bool::select(status, [Ty::word(Width::w8), ..lent_types_with_pool(ks, disk_at)], lent_types_with_pool(ks, disk_at))
+    }
+
+    fn main_with_pool(name: ℕ, r: Room, ks: List<Lent>, disk_at: ℕ, status: Bool) → Native::Routine {
+        Native::Routine::mk(name, main_params(r, []) ++ lent_types_with_pool(ks, disk_at), [back_types_with_pool(status, ks, disk_at)])
+    }
+
+    fn start_files_raw(main_name: ℕ, r: Room, ks: List<Lent>, disk_at: ℕ, status: Bool) → Raw {
+        let front := main_params(r, []);
+        let front_len := front.len();
+        let ks_len := ks.len();
+        let total_params := front_len + ks_len;
+        let disk_pos := front_len + disk_at;
+        let target := routine_with_files(main_with_pool(main_name, r, ks, disk_at, status));
+        let back_disk_pos := Bool::select(status, Succ(disk_at), disk_at);
+        let back_others_count := Bool::select(status, ks_len, ks_len - 1);
+        entry_code(target, with_disk(back_types_with_pool(status, ks, disk_at)), total_params, disk_pos, back_others_count, back_disk_pos)
+    }
+
+    fn start_files_code(
+        start_name, main_name: ℕ,
+        r: Room,
+        ks: List<Lent>,
+        disk_at: ℕ,
+        status: Bool,
+    ) → Option<Code(main_routine(start_name, r, ks, status).ways, Table::of_list(main_routine(start_name, r, ks, status).params))> {
+        let g := main_routine(start_name, r, ks, status);
+        typed(start_files_raw(main_name, r, ks, disk_at, status))(g.ways, Table::of_list(g.params))
+    }
+
+    fn start_files_part(
+        start_name, main_name: ℕ,
+        r: Room,
+        ks: List<Lent>,
+        disk_at: ℕ,
+        status: Bool,
+        can: start_files_code(start_name, main_name, r, ks, disk_at, status).is_some(),
+    ) → Part {
+        Part::mk(
+            main_routine(start_name, r, ks, status),
+            start_files_code(start_name, main_name, r, ks, disk_at, status).unwrap(can),
+        )
+    }
+}

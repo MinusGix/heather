@@ -1,0 +1,900 @@
+// Bridge from verified foreign x86-64 machine code (`x86::Thread::Foreign`) to Heather's native
+// calling convention (`Native::ServesFor`) and ELF linking obligations (`Elf::ExternBoundOnAt` /
+// `Elf::ExternBoundOn`), together with a self-contained zero-axiom example (`add(a, b) = a + b`).
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop;
+import std::data::bitvec::core;
+import std::num::nat;
+import std::tactic::bv_decide;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Config::Feature;
+import x86::State::Regs;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Syntax::System;
+import x86::Thread::Act;
+import x86::Thread::Calls;
+import x86::Thread::Decoded;
+import x86::Thread::Ends::{ Views };
+import x86::Thread::Foreign;
+import x86::Thread::Path;
+import x86::Thread::Placed;
+import x86::Thread::Program;
+import x86::Thread::Ranges;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Tree;
+import x86::Thread::View;
+import x86::Thread::View::{ View };
+import native::code;
+import native::program;
+import native::read;
+import native::table;
+import native::value;
+import native::machine::arrives;
+import native::machine::called;
+import native::machine::called_back;
+import native::machine::convention;
+import native::machine::facts;
+import native::machine::finished;
+import native::machine::frame;
+import native::machine::laid;
+import native::machine::landed;
+import native::machine::names;
+import native::machine::program;
+import native::machine::renamed;
+import native::machine::routine;
+import native::machine::row;
+import native::machine::shows;
+import native::machine::waits;
+import native::machine::world_goes;
+import self::compose;
+
+namespace Native {
+    // ## Reconstructing a compiler `Mach` from a post-call x86-64 `View`
+
+    fn gpr_word(g: Gprs, l: ℕ) → Bits(64) {
+        match l {
+            0 => g.rax,
+            1 => g.rcx,
+            2 => g.rdx,
+            3 => g.rsi,
+            4 => g.rdi,
+            5 => g.r8,
+            6 => g.r9,
+            7 => g.r10,
+            8 => g.r11,
+            9 => g.rbx,
+            10 => g.rbp,
+            11 => g.r12,
+            12 => g.r13,
+            13 => g.r14,
+            14 => g.r15,
+            _ => bv(0, 64),
+        }
+    }
+
+    theorem gpr_word_regs(g: Gprs): ∀ l < 15, all_regs(g).get(l) = Some(gpr_word(g, l)) {
+        for_each(15, λ l => all_regs(g).get(l) = Some(gpr_word(g, l)), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))))))))))))
+    }
+
+    // The compiler-level machine state corresponding to a foreign function returning in view `w`
+    // from entry memory `m0` and world `o_`: GPRs, XMMs, and frame slots come from `w`, while
+    // program memory uses `after_memory(f, m0, w.mem)` (so frame-internal stack writes stay hidden).
+    fn foreign_mach({ own: Rights }, f: Frame(own), m0: Bytewise, o_: World, w: View) → Mach {
+        let raw := entered(f, with_row(gpr_word(w.gpr), w), Memory::mk(w.mem, o_));
+        Mach::mk(raw.at, Memory::mk(after_memory(f, m0, w.mem), o_))
+    }
+
+    theorem foreign_mach_reg(
+        { own: Rights }, f: Frame(own), m0: Bytewise, o_: World, w: View, l: ℕ,
+        small: l < 15,
+    ): foreign_mach(f, m0, o_, w).at(l) = gpr_word(w.gpr, l) {
+        entered_reg(f, with_row(gpr_word(w.gpr), w), Memory::mk(w.mem, o_), l, small).trans(below_row(gpr_word(w.gpr), w, l, small))
+    }
+
+    theorem foreign_mach_slot(
+        { own: Rights }, f: Frame(own), m0: Bytewise, o_: World, w: View, j: ℕ,
+        small: j < f.slots,
+    ): foreign_mach(f, m0, o_, w).at(15 + j) = w.mem.word(64, 8, slot_at(f, j)) {
+        entered_slot(f, with_row(gpr_word(w.gpr), w), Memory::mk(w.mem, o_), j, small)
+    }
+
+    theorem foreign_mach_wide(
+        { own: Rights }, f: Frame(own), m0: Bytewise, o_: World, w: View, p: ℕ,
+        big: first_wide <= p,
+    ): foreign_mach(f, m0, o_, w).at(p) = with_row(gpr_word(w.gpr), w)(p) {
+        entered_wide(f, with_row(gpr_word(w.gpr), w), Memory::mk(w.mem, o_), p, big)
+    }
+
+    // ## Stack and writable-buffer ranges for foreign calls
+
+    // The stack region below the return address available to a callee with `slots` own slots
+    // (plus `f.under` words below them): `[f.low, slot_at(f, slots))`.
+    fn foreign_stack({ own: Rights }, f: Frame(own), slots: ℕ) → Range { Range::mk(f.low, 8 * (f.under + slots)) }
+
+    // The memory ranges of all buffer areas that the foreign function is permitted to write.
+    fn wrote_ranges(
+        { own: Rights },
+        { f: Frame(own) },
+        { may: ℕ → Bool },
+        A: Areas(own, f, may),
+        wrote: List<ℕ>,
+    ) → List<Range> {
+        match wrote {
+            [] => [],
+            [i, ..rest] => [A.at_(i), ..wrote_ranges(A, rest)],
+        }
+    }
+
+    theorem foreign_stack_inside(
+        { own: Rights }, f: Frame(own), slots: ℕ,
+        le: slots <= f.slots,
+    ): foreign_stack(f, slots).Inside(frame_range(f)) {
+        λ a ha => by omega
+    }
+
+    theorem add_sub_cancel_64(a, b: Bits(64)): (a + b) - b = a { by bv_decide }
+
+    theorem foreign_stack_low(
+        { own: Rights }, f: Frame(own), slots: ℕ, sp: Linear,
+        eq_sp: slot_at(f, slots) = sp,
+    ): f.low = sp - bv(8 * (f.under + slots), 64) {
+        have dist: 8 * f.under + 8 * slots = 8 * (f.under + slots) := by omega;
+        have sp_eq: f.low + bv(8 * (f.under + slots), 64) = sp :=
+            cong_fn(λ (n: ℕ) => f.low + bv(n, 64), dist.symm).trans(Linear::plus_plus(f.low, 8 * f.under, 8 * slots).symm.trans(cong_fn(λ (a: Linear) => a + bv(8 * slots, 64), f.starts.symm).trans(eq_sp)));
+        add_sub_cancel_64(f.low, bv(8 * (f.under + slots), 64)).symm.trans(cong_fn(λ (a: Linear) => a - bv(8 * (f.under + slots), 64), sp_eq))
+    }
+
+    theorem foreign_stack_sub(
+        { own: Rights }, f: Frame(own), slots, below, stack_depth: ℕ, sp: Linear,
+        eq_sp: slot_at(f, slots) = sp,
+        below_ok: below <= f.under,
+        depth_ok: stack_depth <= 8 * (below + slots),
+    ): Range::mk(sp - bv(stack_depth, 64), stack_depth).Inside(foreign_stack(f, slots)) {
+        have low_eq: f.low = sp - bv(8 * (f.under + slots), 64) := foreign_stack_low(f, slots, sp, eq_sp);
+        eq_subst_r(λ (a: Linear) => Range::mk(sp - bv(stack_depth, 64), stack_depth).Inside(Range::mk(a, 8 * (f.under + slots))), low_eq.symm, Range::in_stack(sp, 8 * (f.under + slots), stack_depth, stack_depth, le_refl(stack_depth), by omega))
+    }
+
+    // ## Write-frame preservation (`OnlyWrites` -> `OnlyMay`) and ABI restoration (`AbiReturn` -> `Home` & `kept`)
+
+    theorem within_head(i: ℕ, rest: List<ℕ>): within(i, [i, ..rest]) = true {
+        eq_subst_l(λ (b: Bool) => (b || within(i, rest)) = true, same_self(i), Refl())
+    }
+
+    theorem within_tail(j, i: ℕ, rest: List<ℕ>, h: within(j, rest) = true): within(j, [i, ..rest]) = true {
+        eq_subst_l(λ (b: Bool) => (Nat::eq_bool(i, j) || b) = true, h, match Nat::eq_bool(i, j) {
+            true => Refl(),
+            false => Refl(),
+        })
+    }
+
+    theorem all_apart_wrote(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), wrote: List<ℕ>, a: Linear,
+        no: (i: ℕ) → within(i, wrote) → A.at_(i).Has(a) → Empty,
+    ): AllApart(wrote_ranges(A, wrote), Range::mk(a, 1)) {
+        match wrote generalizing (no) {
+            [] => (),
+            [i, ..rest] => (
+                λ b hb h1 => no(i, within_head(i, rest), eq_subst_r(λ (x: Linear) => A.at_(i).Has(x), Range::only(a, b, h1), hb)),
+                all_apart_wrote(A, rest, a, λ j in_ => no(j, within_tail(j, i, rest, in_))),
+            ),
+        }
+    }
+
+    theorem foreign_only_may(
+        { own: Rights }, f: Frame(own), wrote: List<ℕ>, A: Areas(own, f, changing(wrote)), allowed_stack: Range,
+        sub_stack: allowed_stack.Inside(frame_range(f)),
+        o_: World, x, w: View,
+        mem_ok: OnlyWrites([allowed_stack, ..wrote_ranges(A, wrote)], x, w),
+        clear: ClearAreas(own, A.at_, o_),
+    ): OnlyMay(own, f, changing(wrote), A, Memory::mk(x.mem, o_), Memory::mk(after_memory(f, x.mem, w.mem), o_)) {
+        let allowed := [allowed_stack, ..wrote_ranges(A, wrote)];
+        have stack_apart_one: (a: Linear) → (frame_range(f).Has(a) → Empty) → allowed_stack.Apart(Range::mk(a, 1)) :=
+            λ a out b hb h1 => out(eq_subst_r(λ (z: Linear) => frame_range(f).Has(z), Range::only(a, b, h1), sub_stack(b, hb)));
+        OnlyMay::mk(
+            λ a no _ =>
+                memory_same(f, x.mem, w.mem, a, λ out => OnlyWrites::byte_same(allowed, x, w, a, mem_ok, (stack_apart_one(a, out), all_apart_wrote(A, wrote, a, no)))),
+            λ k _ => KeptThing::mk(
+                Refl(),
+                λ _ => Refl(),
+                λ _ grows a in_ => {
+                    have out: frame_range(f).Has(a) → Empty :=
+                        λ bad => ClearGiven::not_frame(f, clear(grows), a, in_, bad);
+                    memory_out(f, x.mem, w.mem, a, out).trans(OnlyWrites::byte_same(allowed, x, w, a, mem_ok, (stack_apart_one(a, out), all_apart_wrote(A, wrote, a, λ i _ ha => ClearGiven::not_readable(clear(grows), a, in_, A.reads(i).fst(a, ha))))))
+                },
+                λ _ h => h,
+            ),
+            λ _ _ => Refl(),
+            earlier_self(o_),
+            λ _ h => h,
+            λ h => h,
+        )
+    }
+
+    theorem foreign_home(
+        { own: Rights }, f: Frame(own), slots: ℕ, { may: ℕ → Bool }, A: Areas(own, f, may), target, to: Linear,
+        regs: ℕ → Bits(64), o_: World, x, w: View, allowed: List<Range>,
+        arr: Arrived(own, f, slots, may, A, target, to, regs, x),
+        abi: AbiReturn(allowed, x, w),
+    ): Home(own, f, slots, foreign_mach(f, x.mem, o_, w), to, w) {
+        let t := foreign_mach(f, x.mem, o_, w);
+        have rip_eq: w.rip = to :=
+            abi.rip.trans(cong_fn(λ (a: Linear) => x.mem.word(64, 8, a), arr.sp.symm).trans(arr.back));
+        have sp_eq: w.gpr.rsp = slot_at(f, Succ(slots)) :=
+            abi.rsp.trans(cong_fn(λ (a: Linear) => a + bv(8, 64), arr.sp.symm).trans(next_slot(f, slots)));
+        Home::mk(
+            rip_eq,
+            sp_eq,
+            λ l small => gpr_word_regs(w.gpr)(l, small).trans(cong_fn(Some<Bits(64)>, foreign_mach_reg(f, x.mem, o_, w, l, small).symm)),
+            λ j small => foreign_mach_slot(f, x.mem, o_, w, j, small).symm,
+            λ a out => memory_out(f, x.mem, w.mem, a, out).symm,
+            abi.kept.trans(arr.kept),
+            row_same(row_there(gpr_word(w.gpr), w), λ p big => foreign_mach_wide(f, x.mem, o_, w, p, big)),
+            λ down_false => abi.up(arr.up(down_false)),
+        )
+    }
+
+    theorem kept_reg_eq(
+        { own: Rights }, f: Frame(own), slots: ℕ, { may: ℕ → Bool }, A: Areas(own, f, may), target, to: Linear,
+        regs: ℕ → Bits(64), o_: World, x, w: View,
+        arr: Arrived(own, f, slots, may, A, target, to, regs, x),
+        l: ℕ,
+        small: l < 15,
+        eq_g: gpr_word(w.gpr, l) = gpr_word(x.gpr, l),
+    ): foreign_mach(f, x.mem, o_, w).at(l) = entered(f, regs, Memory::mk(x.mem, o_)).at(l) {
+        have x_reg: gpr_word(x.gpr, l) = regs(l) :=
+            Option::some_inj(gpr_word_regs(x.gpr)(l, small).symm.trans(arr.regs(l, small)));
+        foreign_mach_reg(f, x.mem, o_, w, l, small).trans(eq_g.trans(x_reg.trans(entered_reg(f, regs, Memory::mk(x.mem, o_), l, small).symm)))
+    }
+
+    theorem foreign_kept(
+        { own: Rights }, f: Frame(own), slots: ℕ, { may: ℕ → Bool }, A: Areas(own, f, may), g: Routine,
+        target, to: Linear, regs: ℕ → Bits(64), o_: World, x, w: View,
+        arr: Arrived(own, f, slots, may, A, target, to, regs, x),
+        saved: w.saved() = x.saved(),
+    ):
+        ∀ i < plain_convention(g).kept.len(),
+        foreign_mach(f, x.mem, o_, w).at(seen_inside(slots, nth_place(plain_convention(g).kept)(i)))
+        = entered(f, regs, Memory::mk(x.mem, o_)).at(seen_inside(slots, nth_place(plain_convention(g).kept)(i)))
+    {
+        have eq_rbx: w.gpr.rbx = x.gpr.rbx := cong_fn(λ (sv: Saved) => sv.rbx, saved);
+        have eq_rbp: w.gpr.rbp = x.gpr.rbp := cong_fn(λ (sv: Saved) => sv.rbp, saved);
+        have eq_r12: w.gpr.r12 = x.gpr.r12 := cong_fn(λ (sv: Saved) => sv.r12, saved);
+        have eq_r13: w.gpr.r13 = x.gpr.r13 := cong_fn(λ (sv: Saved) => sv.r13, saved);
+        have eq_r14: w.gpr.r14 = x.gpr.r14 := cong_fn(λ (sv: Saved) => sv.r14, saved);
+        have eq_r15: w.gpr.r15 = x.gpr.r15 := cong_fn(λ (sv: Saved) => sv.r15, saved);
+        for_each(
+            6,
+            λ i => foreign_mach(f, x.mem, o_, w).at(seen_inside(slots, nth_place([9, 10, 11, 12, 13, 14])(i))) = entered(f, regs, Memory::mk(x.mem, o_)).at(seen_inside(slots, nth_place([9, 10, 11, 12, 13, 14])(i))),
+            (
+                kept_reg_eq(f, slots, A, target, to, regs, o_, x, w, arr, 9, by omega, eq_rbx),
+                (
+                    kept_reg_eq(f, slots, A, target, to, regs, o_, x, w, arr, 10, by omega, eq_rbp),
+                    (
+                        kept_reg_eq(f, slots, A, target, to, regs, o_, x, w, arr, 11, by omega, eq_r12),
+                        (
+                            kept_reg_eq(f, slots, A, target, to, regs, o_, x, w, arr, 12, by omega, eq_r13),
+                            (
+                                kept_reg_eq(f, slots, A, target, to, regs, o_, x, w, arr, 13, by omega, eq_r14),
+                                (kept_reg_eq(f, slots, A, target, to, regs, o_, x, w, arr, 14, by omega, eq_r15), ()),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+    }
+
+    // ## Foreign function contract and bridge into `Native::ServesFor`
+
+    // Return-value part of `Came` for a foreign function returning `r` in reconstructed state `t`.
+    struct ForeignValue(own: Rights, f: Frame(own), slots: ℕ, ext: Extern, A: Areas(own, f, changing(ext.wrote)), r: Left(ext.f.ways), t: Mach) {
+        way: ℕ,
+        who_: ℕ → ℕ,
+        told_: AsTold(few_of(ext.f.params), ext.summary().back, ext.f.ways, way, who_),
+        results: AtLabel(under(A, who_), ext.f.ways)(r)(λ _ => Way::mk(0, few_of(ext.f.params), []))(way)(first_words(all_inside(slots, plain_convention(ext.f).results), t)),
+        tag: many_ways(ext.f.ways) → t.at(0) = way_number(way),
+    }
+
+    // Combined postcondition proved from a foreign function's machine code:
+    // System V ABI return + write-frame preservation + value/functional specification `ret_spec`.
+    struct ForeignResult(own_stack: Range, wrote_bufs: List<Range>, ret_spec: View → Sort, v, w: View) {
+        abi: AbiReturn([own_stack, ..wrote_bufs], v, w),
+        spec: ret_spec(w),
+    }
+
+    namespace ForeignResult {
+        theorem of_abi_done(
+            own_stack: Range, wrote_bufs: List<Range>, ret_spec: View → Sort, v, w: View,
+            abi: AbiDone([own_stack, ..wrote_bufs], v, w),
+            spec: ret_spec(w),
+        ): ForeignResult(own_stack, wrote_bufs, ret_spec, v, w) {
+            ForeignResult::mk(AbiDone::to_return([own_stack, ..wrote_bufs], v, w, abi), spec)
+        }
+    }
+
+    // Derived x86-64 entry context handed to a foreign function proof inside `foreign_serves_for`.
+    struct ForeignEntry(own: Rights, target: Linear, lines: List<AsmLine>, extra: List<Rodata(own)>, ext: Extern, slots, below, stack_depth: ℕ, vs: Vals(ext.f.params)) {
+        f: Frame(own),
+        slots_eq: f.slots = all_slots(slots, plain_convention(ext.f)),
+        below_ok: below <= f.under,
+        A: Areas(own, f, changing(ext.wrote)),
+        extra_eq: A.extra = extra,
+        to: Linear,
+        regs: ℕ → Bits(64),
+        o_: World,
+        x: View,
+        arr: Arrived(own, f, slots, changing(ext.wrote), A, target, to, regs, x),
+        given: GivenInside(A, slots, plain_convention(ext.f), ext.f.params, vs, entered(f, regs, Memory::mk(x.mem, o_))),
+        clear: ClearAreas(own, A.at_, o_),
+        program: x86::Thread::Program::Program(own, target, lines),
+        rip: x.rip = target,
+        ret_readable: own.Reads(x.top()),
+        ret_lands: x.returnTo().to_nat() < 2 ^ 47,
+        stack_writes: own.Writes(Range::mk(x.gpr.rsp - bv(stack_depth, 64), stack_depth)),
+        stack_inside_frame: Range::mk(x.gpr.rsp - bv(stack_depth, 64), stack_depth).Inside(frame_range(f)),
+    }
+
+    // Ergonomic `ForeignValue` builder for single-way word returns (`rax` holds the return word,
+    // `ext.back = [Some([])]`, `ext.f.ways = [[Ty::word(w)]]`).
+    theorem ForeignValue::single_word(
+        { own: Rights }, f: Frame(own), slots: ℕ, ext: Extern, A: Areas(own, f, changing(ext.wrote)), w_ty: Width,
+        ret_val: BitVec(bits(w_ty)), m0: Bytewise, o_: World, v_out: View, ways_eq: ext.f.ways = [[Ty::word(w_ty)]],
+        back_eq: ext.back = [Some([])],
+        rax_eq: low_part(w_ty, v_out.gpr.rax) = ret_val,
+    ):
+        ForeignValue(
+            own,
+            f,
+            slots,
+            ext,
+            A,
+            J(λ (ws: Ways) (_: [[Ty::word(w_ty)]] = ws) => Left(ws), Inl((ret_val, ())), ways_eq.symm),
+            foreign_mach(f, m0, o_, v_out),
+        )
+    {
+        match ext generalizing (A, ways_eq, back_eq) {
+            Extern::mk(sym, fn_r, wrote, back) => match fn_r generalizing (A, ways_eq, back_eq) {
+                Routine::mk(name, params, ways) =>
+                    J(
+                        λ (ws: Ways) (q: [[Ty::word(w_ty)]] = ws) =>
+                            (bs: List<Option<Homes>>)
+                            → bs = [Some([])]
+                                → ForeignValue(
+                                    own,
+                                    f,
+                                    slots,
+                                    Extern::mk(sym, Routine::mk(name, params, ws), wrote, bs),
+                                    A,
+                                    J(λ (ws': Ways) (_: [[Ty::word(w_ty)]] = ws') => Left(ws'), Inl((ret_val, ())), q),
+                                    foreign_mach(f, m0, o_, v_out),
+                                ),
+                        λ bs bs_eq => {
+                            let few := few_of(params);
+                            have told_0: nth_home(bs)(0) = Some([]) :=
+                                cong_fn(λ (xs: List<Option<Homes>>) => nth_home(xs)(0), bs_eq);
+                            have means_0: Means(few, names_with([], few, []), few + 0, λ i => i) :=
+                                eq_subst_r(λ (n: ℕ) => Means(few, [], n, λ i => i), (by omega: few = few + 0), means_first(few, own_after(buffers_in(params))));
+                            let t := foreign_mach(f, m0, o_, v_out);
+                            have res_0: low_part(w_ty, t.at(0)) = ret_val :=
+                                cong_fn(low_part(w_ty), foreign_mach_reg(f, m0, o_, v_out, 0, by omega)).trans(rax_eq);
+                            ForeignValue::mk(0, λ i => i, AsTold::mk([], told_0, means_0), (res_0, ()), λ no => impossible_ft(no))
+                        },
+                        ways_eq.symm,
+                    )(back, back_eq),
+            },
+        }
+    }
+
+    // Ergonomic `ForeignValue` builder for single-way `u64` returns (`rax = ret_val`).
+    theorem ForeignValue::word64(
+        { own: Rights }, f: Frame(own), slots: ℕ, ext: Extern, A: Areas(own, f, changing(ext.wrote)), ret_val: Bits(64),
+        m0: Bytewise, o_: World, v_out: View, ways_eq: ext.f.ways = [[Ty::word(Width::w64)]],
+        back_eq: ext.back = [Some([])],
+        rax_eq: v_out.gpr.rax = ret_val,
+    ):
+        ForeignValue(
+            own,
+            f,
+            slots,
+            ext,
+            A,
+            J(λ (ws: Ways) (_: [[Ty::word(Width::w64)]] = ws) => Left(ws), Inl((ret_val, ())), ways_eq.symm),
+            foreign_mach(f, m0, o_, v_out),
+        )
+    {
+        ForeignValue::single_word(f, slots, ext, A, Width::w64, ret_val, m0, o_, v_out, ways_eq, back_eq, rax_eq)
+    }
+
+    // Ergonomic `ForeignValue` builder for single-way `Bool` returns (`rax = bit_word(b)`).
+    theorem ForeignValue::bit(
+        { own: Rights }, f: Frame(own), slots: ℕ, ext: Extern, A: Areas(own, f, changing(ext.wrote)), ret_val: Bool,
+        m0: Bytewise, o_: World, v_out: View, ways_eq: ext.f.ways = [[Ty::bit]],
+        back_eq: ext.back = [Some([])],
+        rax_eq: v_out.gpr.rax = bit_word(ret_val),
+    ):
+        ForeignValue(
+            own,
+            f,
+            slots,
+            ext,
+            A,
+            J(λ (ws: Ways) (_: [[Ty::bit]] = ws) => Left(ws), Inl((ret_val, ())), ways_eq.symm),
+            foreign_mach(f, m0, o_, v_out),
+        )
+    {
+        match ext generalizing (A, ways_eq, back_eq) {
+            Extern::mk(sym, fn_r, wrote, back) => match fn_r generalizing (A, ways_eq, back_eq) {
+                Routine::mk(name, params, ways) =>
+                    J(
+                        λ (ws: Ways) (q: [[Ty::bit]] = ws) =>
+                            (bs: List<Option<Homes>>)
+                            → bs = [Some([])]
+                                → ForeignValue(
+                                    own,
+                                    f,
+                                    slots,
+                                    Extern::mk(sym, Routine::mk(name, params, ws), wrote, bs),
+                                    A,
+                                    J(λ (ws': Ways) (_: [[Ty::bit]] = ws') => Left(ws'), Inl((ret_val, ())), q),
+                                    foreign_mach(f, m0, o_, v_out),
+                                ),
+                        λ bs bs_eq => {
+                            let few := few_of(params);
+                            have told_0: nth_home(bs)(0) = Some([]) :=
+                                cong_fn(λ (xs: List<Option<Homes>>) => nth_home(xs)(0), bs_eq);
+                            have means_0: Means(few, names_with([], few, []), few + 0, λ i => i) :=
+                                eq_subst_r(λ (n: ℕ) => Means(few, [], n, λ i => i), (by omega: few = few + 0), means_first(few, own_after(buffers_in(params))));
+                            have res_0: foreign_mach(f, m0, o_, v_out).at(0) = bit_word(ret_val) :=
+                                foreign_mach_reg(f, m0, o_, v_out, 0, by omega).trans(rax_eq);
+                            ForeignValue::mk(0, λ i => i, AsTold::mk([], told_0, means_0), (res_0, ()), λ no => impossible_ft(no))
+                        },
+                        ways_eq.symm,
+                    )(back, back_eq),
+            },
+        }
+    }
+
+    // Ergonomic `ForeignValue` builder for single-way `void` / empty returns (`ext.f.ways = [[]]`).
+    theorem ForeignValue::void(
+        { own: Rights }, f: Frame(own), slots: ℕ, ext: Extern, A: Areas(own, f, changing(ext.wrote)), m0: Bytewise,
+        o_: World, v_out: View, ways_eq: ext.f.ways = [[]],
+        back_eq: ext.back = [Some([])],
+    ):
+        ForeignValue(
+            own,
+            f,
+            slots,
+            ext,
+            A,
+            J(λ (ws: Ways) (_: [[]] = ws) => Left(ws), Inl(()), ways_eq.symm),
+            foreign_mach(f, m0, o_, v_out),
+        )
+    {
+        match ext generalizing (A, ways_eq, back_eq) {
+            Extern::mk(sym, fn_r, wrote, back) => match fn_r generalizing (A, ways_eq, back_eq) {
+                Routine::mk(name, params, ways) =>
+                    J(
+                        λ (ws: Ways) (q: [[]] = ws) =>
+                            (bs: List<Option<Homes>>)
+                            → bs = [Some([])]
+                                → ForeignValue(
+                                    own,
+                                    f,
+                                    slots,
+                                    Extern::mk(sym, Routine::mk(name, params, ws), wrote, bs),
+                                    A,
+                                    J(λ (ws': Ways) (_: [[]] = ws') => Left(ws'), Inl(()), q),
+                                    foreign_mach(f, m0, o_, v_out),
+                                ),
+                        λ bs bs_eq => {
+                            let few := few_of(params);
+                            have told_0: nth_home(bs)(0) = Some([]) :=
+                                cong_fn(λ (xs: List<Option<Homes>>) => nth_home(xs)(0), bs_eq);
+                            have means_0: Means(few, names_with([], few, []), few + 0, λ i => i) :=
+                                eq_subst_r(λ (n: ℕ) => Means(few, [], n, λ i => i), (by omega: few = few + 0), means_first(few, own_after(buffers_in(params))));
+                            ForeignValue::mk(0, λ i => i, AsTold::mk([], told_0, means_0), (), λ no => impossible_ft(no))
+                        },
+                        ways_eq.symm,
+                    )(back, back_eq),
+            },
+        }
+    }
+
+    // Bridge theorem: a foreign x86-64 function proved under `x86::Thread::Foreign` satisfies
+    // `Native::ServesFor` for any caller layout and `extra` read-only sections.
+    theorem foreign_serves_for(
+        own: Rights, target: Linear, lines: List<AsmLine>, extra: List<Rodata(own)>, ext: Extern,
+        slots, below, stack_depth: ℕ,
+        right: Code::RightWith(own.features, lines),
+        placed: Code::Placed(own, target, lines),
+        depth_ok: stack_depth <= 8 * (below + slots),
+        vs: Vals(ext.f.params), r: Left(ext.f.ways),
+        runs: (e: ForeignEntry(own, target, lines, extra, ext, slots, below, stack_depth, vs))
+            → Eventually(
+                own,
+                ForeignResult(
+                    Range::mk(e.x.gpr.rsp - bv(stack_depth, 64), stack_depth),
+                    wrote_ranges(e.A, ext.wrote),
+                    λ w => ForeignValue(own, e.f, slots, ext, e.A, r, foreign_mach(e.f, e.x.mem, e.o_, w)),
+                    e.x,
+                ),
+                e.x,
+            ),
+        caller_tables: List<u8>, caller_home: Linear,
+    ):
+        ServesFor(
+            own,
+            Layout::mk(plain_convention, λ _ => ext.summary(), λ _ => slots, λ _ => 0, caller_tables, false),
+            below,
+            caller_home,
+            target,
+            extra,
+            ext.f,
+            vs,
+            r,
+        )
+    {
+        λ f _ slots_eq below_ok A extra_eq _ to regs o_ x arr given clear => {
+            have own_lt: slots < f.slots :=
+                eq_subst_l(λ (k: ℕ) => slots < k, slots_eq, (by omega: slots < Succ(slots) + plain_convention(ext.f).over));
+            have own_le: slots <= f.slots := by omega;
+            have ret_readable: own.Reads(x.top()) :=
+                eq_subst_r(λ (a: Linear) => own.Reads(Range::mk(a, 8)), arr.sp, Rights::reads_of_writes(own, Range::mk(slot_at(f, slots), 8), Rights::writes_inside(own, Range::mk(slot_at(f, slots), 8), frame_range(f), slot_inside(f, slots, own_lt), f.writes)));
+            have ret_lands: x.returnTo().to_nat() < 2 ^ 47 :=
+                eq_subst_r(λ (a: Linear) => a.to_nat() < 2 ^ 47, arr.back.symm.trans(cong_fn(λ (p: Linear) => x.mem.word(64, 8, p), arr.sp)), arr.to_low);
+            let own_stack := Range::mk(x.gpr.rsp - bv(stack_depth, 64), stack_depth);
+            have stack_in_frame: own_stack.Inside(frame_range(f)) :=
+                Range::inside_trans(own_stack, foreign_stack(f, slots), frame_range(f), foreign_stack_sub(f, slots, below, stack_depth, x.gpr.rsp, arr.sp, below_ok, depth_ok), foreign_stack_inside(f, slots, own_le));
+            have stack_writes: own.Writes(own_stack) :=
+                Rights::writes_inside(own, own_stack, frame_range(f), stack_in_frame, f.writes);
+            let entry :=
+                ForeignEntry::mk(f, slots_eq, below_ok, A, extra_eq, to, regs, o_, x, arr, given, clear, x86::Thread::Program::Program(sound = f.sound, right = right, placed = placed), arr.at_, ret_readable, ret_lands, stack_writes, stack_in_frame);
+            let s := entered(f, regs, Memory::mk(x.mem, o_));
+            Arrives::quietly(s, x, runs(entry), λ w res => {
+                let t := foreign_mach(f, x.mem, o_, w);
+                let home :=
+                    foreign_home(f, slots, A, target, to, regs, o_, x, w, [own_stack, ..wrote_ranges(A, ext.wrote)], arr, res.abi);
+                let kept := foreign_kept(f, slots, A, ext.f, target, to, regs, o_, x, w, arr, res.abi.saved);
+                let mem :=
+                    foreign_only_may(f, ext.wrote, A, own_stack, stack_in_frame, o_, x, w, res.abi.memory, clear);
+                let val := res.spec;
+                Arrives::now(t, w, ⟨val.way, Came::mk(home, val.who_, val.told_, val.results, val.tag, kept, mem)⟩)
+            })
+        }
+    }
+}
+
+namespace Elf {
+    // Bridge theorem: a verified foreign x86-64 function at `target` discharges `Elf::ExternBoundOnAt`.
+    theorem foreign_extern_bound_on_at(
+        own: Rights, target: Linear, lines: List<AsmLine>, fe: Native::Foreign, p: Native::Program,
+        extra: List<Native::Rodata(own)>, ext: Native::Extern, slots, below, stack_depth: ℕ,
+        low: Native::Low(target),
+        right: Code::RightWith(own.features, lines),
+        placed: Code::Placed(own, target, lines),
+        depth_ok: stack_depth <= 8 * (below + slots),
+        spec: (vs: Native::Vals(ext.f.params))
+            → Native::small_all(ext.f.params)(vs)
+                → ∃ r: Native::Left(ext.f.ways),
+        Native::ReturnsOn(fe, p)(ext.f, vs, r)
+            × ((e: Native::ForeignEntry(own, target, lines, extra, ext, slots, below, stack_depth, vs))
+                → Eventually(
+                    own,
+                    Native::ForeignResult(
+                        Range::mk(e.x.gpr.rsp - bv(stack_depth, 64), stack_depth),
+                        Native::wrote_ranges(e.A, ext.wrote),
+                        λ w => Native::ForeignValue(own, e.f, slots, ext, e.A, r, Native::foreign_mach(e.f, e.x.mem, e.o_, w)),
+                        e.x,
+                    ),
+                    e.x,
+                )),
+    ): ExternBoundOnAt(own, target, fe, p, extra, ext) {
+        ExternBoundOnAt::mk(low, λ vs small => match spec(vs, small) {
+            ⟨r, ret, runs⟩ =>
+                ⟨r, (ret, ⟨slots, ⟨below, λ caller_tables caller_home => Native::foreign_serves_for(own, target, lines, extra, ext, slots, below, stack_depth, right, placed, depth_ok, vs, r, runs, caller_tables, caller_home)⟩⟩)⟩,
+        })
+    }
+
+    // Bridge theorem: a verified foreign x86-64 function at `address(ext.symbol)` discharges `Elf::ExternBoundOn`.
+    theorem foreign_extern_bound_on(
+        own: Rights, address: List<u8> → Linear, lines: List<AsmLine>, fe: Native::Foreign, p: Native::Program,
+        extra: List<Native::Rodata(own)>, ext: Native::Extern, slots, below, stack_depth: ℕ,
+        low: Native::Low(address(ext.symbol)),
+        right: Code::RightWith(own.features, lines),
+        placed: Code::Placed(own, address(ext.symbol), lines),
+        depth_ok: stack_depth <= 8 * (below + slots),
+        spec: (vs: Native::Vals(ext.f.params))
+            → Native::small_all(ext.f.params)(vs)
+                → ∃ r: Native::Left(ext.f.ways),
+        Native::ReturnsOn(fe, p)(ext.f, vs, r)
+            × ((e: Native::ForeignEntry(own, address(ext.symbol), lines, extra, ext, slots, below, stack_depth, vs))
+                → Eventually(
+                    own,
+                    Native::ForeignResult(
+                        Range::mk(e.x.gpr.rsp - bv(stack_depth, 64), stack_depth),
+                        Native::wrote_ranges(e.A, ext.wrote),
+                        λ w => Native::ForeignValue(own, e.f, slots, ext, e.A, r, Native::foreign_mach(e.f, e.x.mem, e.o_, w)),
+                        e.x,
+                    ),
+                    e.x,
+                )),
+    ): ExternBoundOn(own, address, fe, p, extra, ext) {
+        let bound :=
+            foreign_extern_bound_on_at(own, address(ext.symbol), lines, fe, p, extra, ext, slots, below, stack_depth, low, right, placed, depth_ok, spec);
+        ExternBoundOn::mk(bound.low, bound.serves)
+    }
+}
+
+// ============================================================================
+// Self-contained zero-axiom example: `add(a, b) = a + b`
+// Real GCC `-O2` x86-64 bytes: `f3 0f 1e fa  48 8d 04 37  c3`
+//   endbr64
+//   lea rax, [rdi + rsi]
+//   ret
+// Proves `Code::AllRight`, `AbiDone`, and discharges `Elf::ExternBoundOnAt` with zero axioms.
+// ============================================================================
+
+namespace Native::ForeignAdd {
+    fn add_bytes → List<Byte> {
+        [bv(0xF3, 8), bv(0x0F, 8), bv(0x1E, 8), bv(0xFA, 8), bv(0x48, 8), bv(0x8D, 8), bv(0x04, 8), bv(0x37, 8), bv(0xC3, 8)]
+    }
+
+    fn add_lines → List<AsmLine> {
+        [
+            AsmLine::mk([bv(0xF3, 8), bv(0x0F, 8), bv(0x1E, 8), bv(0xFA, 8)], Instr::cet(CetInstr::endbr64)),
+            AsmLine::mk([bv(0x48, 8), bv(0x8D, 8), bv(0x04, 8), bv(0x37, 8)], Instr::move(Move::lea(Size16Up::b64, Gpr::rax, Address(seg = Seg::ds, origin = AddrOrigin::regs(Some(Gpr::rdi), Some(Index(reg = Gpr::rsi, scale = Scale::x1))), disp = bv(0, 64), addressSize = Size16Up::b64)))),
+            AsmLine::mk([bv(0xC3, 8)], Instr::branch(Branch::ret(Size16Up::b64, bv(0, 16)))),
+        ]
+    }
+
+    theorem add_stream_ok: Foreign::decode_stream(add_bytes).status = Foreign::DecodeStatus::ok { Refl() }
+
+    theorem add_stream_act_ok: Foreign::decode_stream(add_bytes).all_act_ok = true { Refl() }
+
+    theorem add_all_right: Code::AllRight(add_lines) {
+        Code::decoded(add_lines, Refl(), λ _ _ => Refl(), λ _ _ => Refl())
+    }
+
+    // View-level proof: from any view at `target` with readable return slot and low return address,
+    // `add_lines` returns per System V ABI without touching any memory and sets `rax = rdi + rsi`.
+    theorem add_runs(
+        own: Rights,
+        sound: Rights::Sound(own),
+        target: Linear,
+        placed: Code::Placed(own, target, add_lines),
+        v: View,
+        at_target: v.rip = target,
+        ret_read: own.Reads(v.top()),
+        ret_low: v.returnTo().to_nat() < 2 ^ 47,
+        allowed: List<Range>,
+    ): Eventually(own, λ w => AbiReturn(allowed, v, w) × (w.gpr.rax = v.gpr.rdi + v.gpr.rsi), v) {
+        let p :=
+            x86::Thread::Program::Program(sound = sound, right = Code::right_with(own.features, add_lines, add_all_right), placed = placed);
+        have here: v.rip = target + bv(0, 64) := at_target.trans(Linear::plus_zero(target).symm);
+        x86::Thread::Program::Program::run(p, [], λ w => AbiReturn(allowed, v, w) × (w.gpr.rax = v.gpr.rdi + v.gpr.rsi), 0, v, here, λ _ => (
+            Rights::reading(v.gpr.rsp, 8, ret_read),
+            (
+                ret_low,
+                (
+                    AbiReturn(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl(), up = λ h => h, memory = OnlyWrites::refl(allowed, v)),
+                    Refl(),
+                ),
+            ),
+        ))
+    }
+
+    // Standard `AbiDone` specialization when DF is clear at entry (`v.flags.df = false`).
+    theorem add_runs_abi_done(
+        own: Rights,
+        sound: Rights::Sound(own),
+        target: Linear,
+        placed: Code::Placed(own, target, add_lines),
+        v: View,
+        at_target: v.rip = target,
+        called: x86::Thread::Calls::Called(own, v),
+    ): Eventually(own, λ w => AbiDone([], v, w) × (w.gpr.rax = v.gpr.rdi + v.gpr.rsi), v) {
+        Eventually::weaken(add_runs(own, sound, target, placed, v, at_target, called.readable, called.lands, []), λ w h => (AbiReturn::to_done([], v, w, h.fst, called.up), h.snd))
+    }
+
+    // Routine, extern descriptor, and pure semantic specification for `add(a: u64, b: u64) → u64`.
+    fn add_routine → Routine {
+        Routine::mk(100, [Ty::word(Width::w64), Ty::word(Width::w64)], [[Ty::word(Width::w64)]])
+    }
+
+    fn add_extern → Extern { Extern::mk([bv(97, 8), bv(100, 8), bv(100, 8)], add_routine, [], [Some([])]) }
+
+    fn add_foreign → Native::Foreign {
+        Native::Foreign::with (Native::Foreign::empty, add_routine, λ vs => Some(Inl((vs.fst + vs.snd.fst, ()))))
+    }
+
+    fn add_prog → Native::Program { λ _ => None }
+
+    theorem add_returns_on(a, b: Bits(64)):
+        Native::ReturnsOn(add_foreign, add_prog)(add_routine, (a, (b, ())), Inl((a + b, ())))
+    {
+        ⟨1, Inr((Refl(), Inr((Refl(), Refl()))))⟩
+    }
+
+    // Zero-axiom discharge of `Elf::ExternBoundOnAt` for the real x86-64 machine code of `add`.
+    theorem add_extern_bound_on_at(
+        own: Rights, target: Linear, extra: List<Rodata(own)>,
+        low: Low(target),
+        placed: Code::Placed(own, target, add_lines),
+    ): Elf::ExternBoundOnAt(own, target, add_foreign, add_prog, extra, add_extern) {
+        Elf::foreign_extern_bound_on_at(
+            own,
+            target,
+            add_lines,
+            add_foreign,
+            add_prog,
+            extra,
+            add_extern,
+            0,
+            0,
+            0,
+            low,
+            Code::right_with(own.features, add_lines, add_all_right),
+            placed,
+            le_refl(0),
+            λ vs _ => {
+                let a := vs.fst;
+                let b := vs.snd.fst;
+                ⟨
+                    Inl((a + b, ())),
+                    (
+                        add_returns_on(a, b),
+                        λ e => {
+                            have rdi_eq: e.x.gpr.rdi = a :=
+                                Option::some_inj(gpr_word_regs(e.x.gpr)(4, by omega).symm.trans(e.arr.regs(4, by omega))).trans(e.given.fst);
+                            have rsi_eq: e.x.gpr.rsi = b :=
+                                Option::some_inj(gpr_word_regs(e.x.gpr)(3, by omega).symm.trans(e.arr.regs(3, by omega))).trans(e.given.snd.fst);
+                            let own_stack := Range::mk(e.x.gpr.rsp - bv(0, 64), 0);
+                            Eventually::weaken(
+                                add_runs(own, e.f.sound, target, placed, e.x, e.rip, e.ret_readable, e.ret_lands, [own_stack]),
+                                λ w res => ForeignResult::mk(
+                                    res.fst,
+                                    ForeignValue::word64(e.f, 0, add_extern, e.A, a + b, e.x.mem, e.o_, w, Refl(), Refl(), res.snd.trans(cong_args(λ (x, y: Bits(64)) => x + y, rdi_eq, rsi_eq))),
+                                ),
+                            )
+                        },
+                    ),
+                ⟩
+            },
+        )
+    }
+
+    // Second concrete zero-axiom example with a stack frame (`endbr64; push rbp; mov rbp, rsp;
+    // lea rax, [rdi + rsi]; leave; ret`), exercising `StackInstr::leave`, `Range::in_stack`,
+    // `Range::stack_apart_top`, `WordKept::write_apart`, and `OnlyWrites::write_step`.
+    fn add_frame_lines → List<AsmLine> {
+        [
+            AsmLine::mk([bv(0xF3, 8), bv(0x0F, 8), bv(0x1E, 8), bv(0xFA, 8)], Instr::cet(CetInstr::endbr64)),
+            AsmLine::mk([bv(0x55, 8)], Instr::stack(StackInstr::push(Size16Up::b64, RegMemImm::reg(Reg::low(Size::b64, Gpr::rbp))))),
+            AsmLine::mk([bv(0x48, 8), bv(0x89, 8), bv(0xE5, 8)], Instr::move(Move::mov(Size::b64, TwoOperands::reg(Reg::low(Size::b64, Gpr::rbp), RegMemImm::reg(Reg::low(Size::b64, Gpr::rsp)))))),
+            AsmLine::mk([bv(0x48, 8), bv(0x8D, 8), bv(0x04, 8), bv(0x37, 8)], Instr::move(Move::lea(Size16Up::b64, Gpr::rax, Address(seg = Seg::ds, origin = AddrOrigin::regs(Some(Gpr::rdi), Some(Index(reg = Gpr::rsi, scale = Scale::x1))), disp = bv(0, 64), addressSize = Size16Up::b64)))),
+            AsmLine::mk([bv(0xC9, 8)], Instr::stack(StackInstr::leave(Size16Up::b64))),
+            AsmLine::mk([bv(0xC3, 8)], Instr::branch(Branch::ret(Size16Up::b64, bv(0, 16)))),
+        ]
+    }
+
+    theorem add_frame_all_right: Code::AllRight(add_frame_lines) {
+        Code::decoded(add_frame_lines, Refl(), λ _ _ => Refl(), λ _ _ => Refl())
+    }
+
+    theorem sub8_eq(sp: Bits(64)): sp + bv(8, 64).neg() = sp - bv(8, 64) { by bv_decide }
+
+    theorem sub8_add8(sp: Bits(64)): (sp + bv(8, 64).neg()) + bv(8, 64) = sp { by bv_decide }
+
+    theorem add_frame_runs(
+        own: Rights,
+        sound: Rights::Sound(own),
+        target: Linear,
+        placed: Code::Placed(own, target, add_frame_lines),
+        v: View,
+        at_target: v.rip = target,
+        ret_read: own.Reads(v.top()),
+        ret_low: v.returnTo().to_nat() < 2 ^ 47,
+        stack_write: own.Writes(Range::mk(v.gpr.rsp - bv(8, 64), 8)),
+    ):
+        Eventually(own, λ w => AbiReturn([Range::mk(v.gpr.rsp - bv(8, 64), 8)], v, w) × (w.gpr.rax = v.gpr.rdi + v.gpr.rsi), v)
+    {
+        let own_stack := Range::mk(v.gpr.rsp - bv(8, 64), 8);
+        let p :=
+            x86::Thread::Program::Program(sound = sound, right = Code::right_with(own.features, add_frame_lines, add_frame_all_right), placed = placed);
+        have here: v.rip = target + bv(0, 64) := at_target.trans(Linear::plus_zero(target).symm);
+        let sp8 := v.gpr.rsp + bv(8, 64).neg();
+        have sp8_eq: sp8 = v.gpr.rsp - bv(8, 64) := sub8_eq(v.gpr.rsp);
+        have sp8_back: sp8 + bv(8, 64) = v.gpr.rsp := sub8_add8(v.gpr.rsp);
+        have w_slot: own.Writes(Range::mk(sp8, 8)) :=
+            eq_subst_r(λ (a: Linear) => own.Writes(Range::mk(a, 8)), sp8_eq.symm, stack_write);
+        have r_slot: own.Reads(Range::mk(sp8, 8)) := Rights::reads_of_writes(own, Range::mk(sp8, 8), w_slot);
+        have r_top: own.Reads(Range::mk(sp8 + bv(8, 64), 8)) :=
+            eq_subst_r(λ (a: Linear) => own.Reads(Range::mk(a, 8)), sp8_back.symm, ret_read);
+        have apart_top: Range::mk(sp8, 8).Apart(Range::mk(v.gpr.rsp, 8)) :=
+            eq_subst_r(λ (a: Linear) => Range::mk(a, 8).Apart(Range::mk(v.gpr.rsp, 8)), sp8_eq.symm, Range::stack_apart_top(v.gpr.rsp, 8, 8, le_refl(8), by omega));
+        have ret_same: v.mem.write(8, sp8, v.gpr.rbp).word(64, 8, sp8 + bv(8, 64)) = v.returnTo() :=
+            cong_fn(λ (a: Linear) => v.mem.write(8, sp8, v.gpr.rbp).word(64, 8, a), sp8_back).trans(WordKept::write_apart(v.mem, 8, sp8, v.gpr.rbp, v.gpr.rsp, apart_top));
+        have rbp_restored: v.mem.write(8, sp8, v.gpr.rbp).word(64, 8, sp8) = v.gpr.rbp :=
+            Bytewise::word_kept(v.mem, sp8, v.gpr.rbp);
+        have in_own: SomeInside(Range::mk(sp8, 8), [own_stack]) :=
+            SomeInside::here(Range::mk(sp8, 8), own_stack, [], eq_subst_r(λ (a: Linear) => Range::mk(a, 8).Inside(own_stack), sp8_eq.symm, Range::in_stack(v.gpr.rsp, 8, 8, 8, le_refl(8), le_refl(8))));
+        x86::Thread::Program::Program::run(p, [], λ w => AbiReturn([own_stack], v, w) × (w.gpr.rax = v.gpr.rdi + v.gpr.rsi), 0, v, here, λ _ => (
+            Rights::writing(sp8, 8, w_slot),
+            (
+                Rights::reading(sp8, 8, r_slot),
+                (
+                    Rights::reading(sp8 + bv(8, 64), 8, r_top),
+                    (
+                        eq_subst_r(λ (a: Linear) => a.to_nat() < 2 ^ 47, ret_same.symm, ret_low),
+                        (
+                            AbiReturn(
+                                rip = ret_same,
+                                rsp = cong_fn(λ (a: Linear) => a + bv(8, 64), sp8_back),
+                                saved = cong_fn(λ (bp: Bits(64)) => Saved(rbx = v.gpr.rbx, rbp = bp, r12 = v.gpr.r12, r13 = v.gpr.r13, r14 = v.gpr.r14, r15 = v.gpr.r15), rbp_restored),
+                                kept = Refl(),
+                                up = λ h => h,
+                                memory = OnlyWrites::write_step([own_stack], v, v, _, 8, sp8, v.gpr.rbp, OnlyWrites::refl([own_stack], v), in_own, Refl()),
+                            ),
+                            Refl(),
+                        ),
+                    ),
+                ),
+            ),
+        ))
+    }
+
+    // Zero-axiom discharge of `Elf::ExternBoundOnAt` for the frame-pointer variant of `add` (`slots = 1`).
+    theorem add_frame_extern_bound_on_at(
+        own: Rights, target: Linear, extra: List<Rodata(own)>,
+        low: Low(target),
+        placed: Code::Placed(own, target, add_frame_lines),
+    ): Elf::ExternBoundOnAt(own, target, add_foreign, add_prog, extra, add_extern) {
+        Elf::foreign_extern_bound_on_at(
+            own,
+            target,
+            add_frame_lines,
+            add_foreign,
+            add_prog,
+            extra,
+            add_extern,
+            1,
+            0,
+            8,
+            low,
+            Code::right_with(own.features, add_frame_lines, add_frame_all_right),
+            placed,
+            by omega,
+            λ vs _ => {
+                let a := vs.fst;
+                let b := vs.snd.fst;
+                ⟨
+                    Inl((a + b, ())),
+                    (
+                        add_returns_on(a, b),
+                        λ e => {
+                            have rdi_eq: e.x.gpr.rdi = a :=
+                                Option::some_inj(gpr_word_regs(e.x.gpr)(4, by omega).symm.trans(e.arr.regs(4, by omega))).trans(e.given.fst);
+                            have rsi_eq: e.x.gpr.rsi = b :=
+                                Option::some_inj(gpr_word_regs(e.x.gpr)(3, by omega).symm.trans(e.arr.regs(3, by omega))).trans(e.given.snd.fst);
+                            Eventually::weaken(
+                                add_frame_runs(own, e.f.sound, target, placed, e.x, e.rip, e.ret_readable, e.ret_lands, e.stack_writes),
+                                λ w res => ForeignResult::mk(
+                                    res.fst,
+                                    ForeignValue::word64(e.f, 1, add_extern, e.A, a + b, e.x.mem, e.o_, w, Refl(), Refl(), res.snd.trans(cong_args(λ (x, y: Bits(64)) => x + y, rdi_eq, rsi_eq))),
+                                ),
+                            )
+                        },
+                    ),
+                ⟩
+            },
+        )
+    }
+}

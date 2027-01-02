@@ -67,12 +67,18 @@ namespace Native::Contract {
             ++ opt_item(has_lent(ks, Lent::memory), b"memory")
     }
 
+    // A disk can also write to a descriptor returned by openat, even
+    // in a program with no standard output or error stream.
+    fn allows_write(ks: List<Lent>) → Bool {
+        has_lent(ks, Lent::output) || has_lent(ks, Lent::errors) || has_lent(ks, Lent::disk)
+    }
+
     // Exact Linux x86-64 syscall names permitted for a `Standalone` program with capabilities `ks`.
     // `keeps_rest` in `Standalone::ok` proves no unlent world capability can be invoked.
     fn lent_syscalls(ks: List<Lent>) → List<List<u8>> {
         let uses_disk := has_lent(ks, Lent::disk);
         let uses_read := has_lent(ks, Lent::input) || uses_disk;
-        let uses_write := has_lent(ks, Lent::output) || has_lent(ks, Lent::errors);
+        let uses_write := allows_write(ks);
         [b"exit_group"]
             ++ opt_item(uses_read, b"read")
             ++ opt_item(uses_write, b"write")
@@ -87,7 +93,7 @@ namespace Native::Contract {
     fn lent_syscalls_numbered(ks: List<Lent>) → List<List<u8>> {
         let uses_disk := has_lent(ks, Lent::disk);
         let uses_read := has_lent(ks, Lent::input) || uses_disk;
-        let uses_write := has_lent(ks, Lent::output) || has_lent(ks, Lent::errors);
+        let uses_write := allows_write(ks);
         [b"exit_group(231)"]
             ++ opt_item(uses_read, b"read(0)")
             ++ opt_item(uses_write, b"write(1)")
@@ -422,6 +428,54 @@ namespace Native::Contract {
         Header::bytes_eq(standalone_note_payload(s, pie, stack), bytes)
     }
 
+    fn standalone_contract_with_resources(s: Standalone, pie: Bool, stack: StackMode, res: ResourceDoc) → Contract {
+        let base := standalone_contract(s, pie, stack);
+        Contract::mk(base.target, base.clauses ++ resource_clauses(res))
+    }
+
+    fn render_standalone_contract_with_resources(
+        s: Standalone,
+        pie: Bool,
+        stack: StackMode,
+        res: ResourceDoc,
+    ) → List<u8> {
+        render_contract(standalone_contract_with_resources(s, pie, stack, res))
+    }
+
+    fn standalone_note_payload_with_resources(s: Standalone, pie: Bool, stack: StackMode, res: ResourceDoc) → List<u8> {
+        let base := standalone_note_payload(s, pie, stack);
+        let extra := resource_note_lines(res).flat_map(λ l => l ++ b"\n");
+        base ++ extra
+    }
+
+    fn standalone_contract_with_resources_outcome(s: Standalone, pie: Bool, stack: StackMode, res: ResourceDoc) → ℕ {
+        answer(render_standalone_contract_with_resources(s, pie, stack, res))
+    }
+
+    fn standalone_note_with_resources_outcome(s: Standalone, pie: Bool, stack: StackMode, res: ResourceDoc) → ℕ {
+        answer(standalone_note_payload_with_resources(s, pie, stack, res))
+    }
+
+    fn is_standalone_contract_with_resources(
+        s: Standalone,
+        pie: Bool,
+        stack: StackMode,
+        res: ResourceDoc,
+        bytes: List<u8>,
+    ) → Bool {
+        Header::bytes_eq(render_standalone_contract_with_resources(s, pie, stack, res), bytes)
+    }
+
+    fn is_standalone_note_with_resources(
+        s: Standalone,
+        pie: Bool,
+        stack: StackMode,
+        res: ResourceDoc,
+        bytes: List<u8>,
+    ) → Bool {
+        Header::bytes_eq(standalone_note_payload_with_resources(s, pie, stack, res), bytes)
+    }
+
     // Pinning lemmas for emitted certificates (`chain(Refl(), Refl())`).
     theorem standalone_contract_is(
         s: Standalone, pie: Bool, stack: StackMode, bytes: List<u8>,
@@ -435,6 +489,20 @@ namespace Native::Contract {
         h: is_standalone_note(s, pie, stack, bytes) = true,
     ): standalone_note_payload(s, pie, stack) = bytes {
         Header::bytes_dec_eq.yes(standalone_note_payload(s, pie, stack), bytes, h)
+    }
+
+    theorem standalone_contract_with_resources_is(
+        s: Standalone, pie: Bool, stack: StackMode, res: ResourceDoc, bytes: List<u8>,
+        h: is_standalone_contract_with_resources(s, pie, stack, res, bytes) = true,
+    ): render_standalone_contract_with_resources(s, pie, stack, res) = bytes {
+        Header::bytes_dec_eq.yes(render_standalone_contract_with_resources(s, pie, stack, res), bytes, h)
+    }
+
+    theorem standalone_note_with_resources_is(
+        s: Standalone, pie: Bool, stack: StackMode, res: ResourceDoc, bytes: List<u8>,
+        h: is_standalone_note_with_resources(s, pie, stack, res, bytes) = true,
+    ): standalone_note_payload_with_resources(s, pie, stack, res) = bytes {
+        Header::bytes_dec_eq.yes(standalone_note_payload_with_resources(s, pie, stack, res), bytes, h)
     }
 
     // Syscall allowlist soundness invariants.
@@ -480,7 +548,7 @@ namespace Native::Contract {
         let ks := s.lent;
         let d := has_lent(ks, Lent::disk);
         let r := has_lent(ks, Lent::input) || d;
-        let w := has_lent(ks, Lent::output) || has_lent(ks, Lent::errors);
+        let w := allows_write(ks);
         have m0: ([b"exit_group"]).member(b"mmap", Header::bytes_dec_eq) = false := Refl();
         have m1 := opt_item_member_false(r, b"read", b"mmap", Refl());
         have m2 := opt_item_member_false(w, b"write", b"mmap", Refl());
@@ -512,7 +580,7 @@ namespace Native::Contract {
         let ks := s.lent;
         let d := has_lent(ks, Lent::disk);
         let r := has_lent(ks, Lent::input) || d;
-        let w := has_lent(ks, Lent::output) || has_lent(ks, Lent::errors);
+        let w := allows_write(ks);
         have m0: ([b"exit_group"]).member(b"fcntl", Header::bytes_dec_eq) = false := Refl();
         have m1 := opt_item_member_false(r, b"read", b"fcntl", Refl());
         have m2 := opt_item_member_false(w, b"write", b"fcntl", Refl());
@@ -603,6 +671,13 @@ namespace Native::Contract {
 
     theorem sample_hello_syscalls: standalone_syscalls(sample_hello_standalone) = [b"exit_group", b"write"] {
         Refl()
+    }
+
+    theorem disk_syscalls:
+        lent_syscalls([Lent::disk]) = [b"exit_group", b"read", b"write", b"openat", b"close", b"fcntl"]
+            ∧ lent_syscalls_numbered([Lent::disk]) = [b"exit_group(231)", b"read(0)", b"write(1)", b"openat(257)", b"close(3)", b"fcntl(72)"]
+    {
+        ⟨Refl(), Refl()⟩
     }
 
     theorem sample_full_syscalls:

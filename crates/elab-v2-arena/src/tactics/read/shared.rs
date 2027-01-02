@@ -104,7 +104,7 @@ impl Reader<'_, '_, '_> {
     fn tree(&mut self, x: Local) -> Result<Option<Tree>> {
         let (N::Rec(id, _), args) = self.t.el.a.head_args(x) else { return Ok(None) };
         let Some(&family) = self.t.el.module.recursors.get(&id) else { return Ok(None) };
-        let params = self.t.el.module.modes.get(&family).map_or(0, Vec::len);
+        let params = self.t.el.module.modes_of(family).len();
         let shape = &self.t.el.module.families[&family];
         let count = shape.constructor_count();
         let on = params + 1 + count;
@@ -205,7 +205,7 @@ impl Reader<'_, '_, '_> {
         Ok(match head {
             N::Var(_) => args.is_empty(),
             N::Global(id, _) if let Some(family) = self.t.el.module.built_by(id) => {
-                let params = self.t.el.module.modes.get(&family).map_or(0, Vec::len);
+                let params = self.t.el.module.modes_of(family).len();
                 for &a in args.iter().skip(params) { if !self.is_handed_over(a)? { return Ok(false) } }
                 true
             }

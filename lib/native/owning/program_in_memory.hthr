@@ -24,6 +24,7 @@ namespace Native::Owning::InHeap {
                 take_block(w) => Some(w),
                 write_block(w) => Some(w),
                 read_block(w) => Some(w),
+                clear_block(w) => Some(w),
                 size_of_block(w) => Some(w),
                 _ => None,
             },

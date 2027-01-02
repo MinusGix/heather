@@ -152,6 +152,13 @@ namespace Native {
         carry(λ (n: ℕ) => n < 2 ^ 64, _, _, length_replace.symm, h)
     }
 
+    theorem small_clear_place(
+        w: Width, v: Vals(Owning::takes(Owning::clear_block(w))),
+        h: small(Owning::block_ty(w))(v.fst),
+    ): small(Owning::block_ty(w))(Owning::compute(Owning::clear_block(w))(v)) {
+        carry(λ (n: ℕ) => n < 2 ^ 64, _, _, length_replace.symm, h)
+    }
+
     theorem small_part(
         w: Width, v: Vals(Owning::takes(Owning::part_of_block(w))),
         h: small(Owning::block_ty(w))(v.fst),
@@ -178,6 +185,7 @@ namespace Native {
             out_of(r, _) => λ _ _ _ => small_ref(r, _),
             take_block(w) => λ v f _ => small_new_block(w, v, f),
             write_block(w) => λ v _ h => small_new_place(w, v, h.fst),
+            clear_block(w) => λ v _ h => small_clear_place(w, v, h.fst),
             part_of_block(w) => λ v _ h => small_part(w, v, h.fst),
             _ => λ _ _ _ => (),
         }
@@ -375,7 +383,11 @@ namespace Native {
                         LinuxCall::receive => λ v => small_received(v),
                         LinuxCall::open =>
                             λ v _ => small_word(LinuxCall::open, LinuxCall::open.allowed()(v), _, _, ((), ((), ())), ((), ((), ()))),
+                        LinuxCall::open_write =>
+                            λ v _ => small_word(LinuxCall::open_write, LinuxCall::open_write.allowed()(v), _, _, ((), ((), ())), ((), ((), ()))),
                         LinuxCall::fetch => λ v => small_fetched(v),
+                        LinuxCall::write_file =>
+                            λ v _ => small_word(LinuxCall::write_file, LinuxCall::write_file.allowed()(v), _, _, ((), ((), ())), ((), ((), ()))),
                         LinuxCall::close =>
                             λ v _ => small_word(LinuxCall::close, LinuxCall::close.allowed()(v), _, _, ((), ((), ())), ((), ((), ()))),
                         LinuxCall::more => λ v _ => small_grown(v.fst, v.snd.fst, v.snd.snd.fst, _, _),

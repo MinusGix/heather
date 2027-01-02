@@ -133,7 +133,7 @@ impl Arena {
                         args.push(self.walk(arg, 0, d + 1, Op::Zonk)?);
                         (id, body) = (next, rest);
                     }
-                    let r = self.rewrite(body, d + 1, Op::Apply(&args))?;
+                    let r = self.instantiate(body, &args)?;
                     self.walk(r, 0, d + 1, Op::Zonk)?
                 } else if f == y && a == arg {
                     id
@@ -153,13 +153,52 @@ impl Arena {
     pub fn loose(&self, x: ExprId) -> u32 { self.about[x.index()].loose }
 
     pub fn depends_on(&mut self, x: ExprId, index: u32, d: usize) -> Result<bool> {
+        let about = self.about[x.index()];
+        if about.loose <= index { return Ok(false) }
+        if index < 63 {
+            let bit = (about.free >> index) & 1 != 0;
+            if !bit || (about.free & (1 << 63)) == 0 { return Ok(bit) }
+        }
         self.finds(x, index, d, &mut HashSet::default())
+    }
+
+    /// Whether `x` mentions any free variable with index `< depth`.
+    pub fn has_free_below(&mut self, x: ExprId, depth: u32) -> Result<bool> {
+        if depth == 0 { return Ok(false) }
+        let about = self.about[x.index()];
+        if about.loose == 0 { return Ok(false) }
+        if depth <= 63 {
+            let mask = (1u64 << depth) - 1;
+            let hit = (about.free & mask) != 0;
+            if !hit || (about.free & (1 << 63)) == 0 { return Ok(hit) }
+        }
+        for i in 0..depth {
+            if self.depends_on(x, i, 0)? { return Ok(true) }
+        }
+        Ok(false)
+    }
+
+    /// Smallest free de Bruijn variable `>= under` (shifted down by `under`),
+    /// when `About.free` has exact bits (`bit 63` clear). Returns `None` if
+    /// bit 63 is set and the caller must walk the term.
+    pub(crate) fn least_free(&self, x: ExprId, under: u32) -> Option<Option<u32>> {
+        let about = self.about[x.index()];
+        if about.loose <= under { return Some(None) }
+        if (about.free & (1 << 63)) != 0 { return None }
+        if under >= 63 { return Some(None) }
+        let shifted = about.free >> under;
+        Some(if shifted == 0 { None } else { Some(shifted.trailing_zeros()) })
     }
 
     /// `without` has the terms that don't mention the variable. A term that is
     /// used in many places is looked through once.
     pub(crate) fn finds(&mut self, x: ExprId, index: u32, d: usize, without: &mut HashSet<(ExprId, u32)>) -> Result<bool> {
-        if self.about[x.index()].loose <= index { return Ok(false) }
+        let about = self.about[x.index()];
+        if about.loose <= index { return Ok(false) }
+        if index < 63 {
+            let bit = (about.free >> index) & 1 != 0;
+            if !bit || (about.free & (1 << 63)) == 0 { return Ok(bit) }
+        }
         if let Var(i) = self.get(x) { return Ok(i == index) }
         if without.contains(&(x, index)) { return Ok(false) }
         self.tick(d)?;
@@ -219,13 +258,34 @@ impl Arena {
         }
         self.walk(x, 0, 0, Op::Shift(n))
     }
+    pub(crate) fn shift_at(&mut self, x: ExprId, by: u32, cut: u32) -> Result<ExprId> {
+        if by == 0 || self.about[x.index()].loose <= cut {
+            return Ok(x);
+        }
+        self.walk(x, cut, 0, Op::Shift(by))
+    }
+    pub(crate) fn replace_at(&mut self, x: ExprId, args: &[ExprId], cut: u32) -> Result<ExprId> {
+        if args.is_empty() || self.about[x.index()].loose <= cut {
+            return Ok(x);
+        }
+        self.rewritten.start();
+        self.walk(x, cut, 0, Op::Apply(args))
+    }
     // Parameter domains are open over exactly the preceding telescope.
     pub fn instantiate_domain(&mut self, dom: ExprId, args: &[ExprId]) -> Result<ExprId> {
         self.rewrite(dom, 0, Op::Prefix(args))
     }
     /// The body of a function of several arguments, with those put in. Other
     /// variables move down.
-    pub(crate) fn instantiate(&mut self, body: ExprId, args: &[ExprId]) -> Result<ExprId> { self.rewrite(body, 0, Op::Apply(args)) }
+    pub(crate) fn instantiate(&mut self, body: ExprId, args: &[ExprId]) -> Result<ExprId> {
+        let k = args.len() as u32;
+        if self.about[body.index()].loose <= k
+            && args.iter().enumerate().all(|(j, &a)| self.get(a) == Var(k - 1 - j as u32))
+        {
+            return Ok(body);
+        }
+        self.rewrite(body, 0, Op::Apply(args))
+    }
 
     pub fn sub(&mut self, x: ExprId, a: ExprId) -> Result<ExprId> {
         match self.get(x) {

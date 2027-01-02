@@ -1,0 +1,133 @@
+// Where a call returns. This is shared by translated, untouched and
+// primitive calls. Only the exit actually taken has to be interpreted.
+import self::file_says;
+import self::calls_in_code;
+
+namespace Native::Owning::InFiles {
+    struct Back(q: Program, f: Native::Routine, d: Disk, xs: List<Atom>, r: Streams → Left(f.ways)) {
+        e: Disk,
+        pre: Streams → Streams,
+        j: ℕ,
+        ys: List<Atom>,
+        does_: InHeap::DoesSo(Returns(q), routine_with_files(f), WithDisk(d, xs), j, WithDisk(e, ys)),
+        change: Change(d, e, pre, xs, ys),
+        same_: Agrees(f.ways, r, e, pre, j, ys),
+    }
+
+    fn Planned(K: Translation) → Sort {
+        (f: Native::Routine) → K.plans(f.name) = true
+            → is_channel_call(f.name) = false
+            → (d: Disk) → (depth: Depth) → Smaller(K.replies_, K.depth, d, depth)
+                → (xs: List<Atom>) → Apart(xs) → (v: Streams → Vals(f.params)) → (r: Streams → Left(f.ways)) →
+            ((s: Streams) → Hold(d, s, xs)(InHeap::listed(f.params)(v(s))))
+                → ((s: Streams) → source(K.p, depth(s))(f, v(s), r(s)))
+                → Back(K.q, f, d, xs, r)
+    }
+
+    fn Unplanned(K: Translation) → Sort {
+        (f: Native::Routine) → K.plans(f.name) = false
+            → is_channel_call(f.name) = false
+            → is_door(f) = false
+            → (k: ℕ) → (v: Vals(f.params)) → (r: Left(f.ways)) → source(K.p, k)(f, v, r) → Returns(K.q)(f, v, r)
+    }
+
+    theorem selected(ls: List<List<ℕ>>, ours: List<ℕ>, to: List<ℕ>):
+        (j, l: ℕ) → to.get(j) = Some(l) → check_labels(ls, to, ours) = Some(()) → check_label(ls, l, ours) = Some(())
+    {
+        match to {
+            [] => λ _ _ no _ => Option::none_ne_some(no),
+            [k, ..to] with (ih) => λ j l at_ all => {
+                let cut := Option::bind_split(_, _, _, all);
+                match j generalizing (at_) {
+                    0 => {
+                        have eq: k = l := Option::some_inj(at_);
+                        rw(eq.symm);
+                        cut.proof.left
+                    },
+                    j + 1 => ih(j, l, at_, cut.proof.right),
+                }
+            },
+        }
+    }
+
+    theorem route_in(outs, os: Ways):
+        (ls: Routes(outs, os))
+            → (j: ℕ)
+            → j < os.len()
+            → Outline::routes(outs, os)(ls).get(j) = Some(Places::at_or(Outline::routes(outs, os)(ls), 0)(j))
+    {
+        match os {
+            [] => λ ls j low => false_elim(lt_irrefl(j, by omega)),
+            [us, ..os] with (ih) => λ ls j => match j {
+                0 => λ _ => Refl(),
+                j + 1 => λ low => ih(ls.snd, j, by omega),
+            },
+        }
+    }
+
+    theorem route_chosen(
+        outs, os: Ways, routes: Routes(outs, os), { d: Disk }, { pre: Streams → Streams }, { xs: List<Atom> }, { j: ℕ },
+        { r: Streams → Left(os) },
+        is: Agrees(os, r, d, pre, j, xs),
+    ): Outline::routes(outs, os)(routes).get(j) = Some(Places::at_or(Outline::routes(outs, os)(routes), 0)(j)) {
+        let y := r(pre(quiet));
+        let p := InHeap::returned(os)(y);
+        let w := InHeap::way_types(os, y, j, p.snd, Pair::ext(_, _, is(quiet).way, Refl()));
+        route_in(outs, os, routes, j, w.snd)
+    }
+
+    theorem routed(
+        outs, os: Ways, routes: Routes(outs, os), { d: Disk }, { pre: Streams → Streams }, { xs: List<Atom> }, { j: ℕ },
+        { x: Streams → Left(os) }, { r: Streams → Left(outs) },
+        is: Agrees(os, x, d, pre, j, xs),
+        same_: (s: Streams) → route(outs, os)(routes, x(s)) = r(s),
+    ): Agrees(outs, r, d, pre, Places::at_or(Outline::routes(outs, os)(routes), 0)(j), xs) {
+        λ s => {
+            let y := x(pre(s));
+            let p := InHeap::returned(os)(y);
+            let way := InHeap::routes_say(outs, os, routes, y, j, p.snd, Pair::ext(_, _, is(s).way, Refl()));
+            let back := Eq::trans(cong_fn(InHeap::returned(outs), same_(pre(s)).symm), way);
+            matches_at(_, _, back, is(s).values)
+        }
+    }
+
+    // The common premises of the three call cases.
+    struct Called(K: Translation, outs: Ways, ts: Scope, ls: List<List<ℕ>>, now: FileNow, b: Before(K, ts, ls, now),
+        r: Streams → Left(outs), f: Native::Routine, ps: Native::Places(ts, f.params), routes: Routes(outs, f.ways)) {
+        x: Streams → Left(f.ways),
+        run: (s: Streams) → source(K.p, b.depth(s))(f, Native::read(f.params, b.e(s))(ps), x(s)),
+        same_: (s: Streams) → route(outs, f.ways)(routes, x(s)) = r(s),
+    }
+
+    theorem planned_call(
+        { K: Translation }, { outs: Ways }, { ts: Scope }, { ls: List<List<ℕ>> }, { now: FileNow },
+        { b: Before(K, ts, ls, now) }, { r: Streams → Left(outs) }, { f: Native::Routine },
+        { ps: Native::Places(ts, f.params) }, { routes: Routes(outs, f.ways) },
+        h: Called(K, outs, ts, ls, now, b, r, f, ps, routes),
+        planned: Planned(K),
+        yes: K.plans(f.name) = true,
+        not_ch: is_channel_call(f.name) = false,
+        rest, kept: List<ℕ>,
+        spend: spend_all(file_args(f.params)(InHeap::number_in(f.params, ps)))(now.ours) = Some(rest),
+        check: check_labels(ls, Outline::routes(outs, f.ways)(routes), rest) = Some(()),
+        mapped: find_kept(now.places, f.params)(InHeap::number_in(f.params, ps)) = Some(kept),
+    ):
+        Done(K, outs, ts, ls, now, Raw::call(routine_with_files(f), [now.disk, ..kept], Outline::routes(outs, f.ways)(routes)), b, r)
+    {
+        let ns := InHeap::number_in(f.params, ps);
+        let xs := ns.map(b.a);
+        let split := split_all(b.a, file_args(f.params)(ns), now.ours, rest, spend);
+        let found := λ (s: Streams) => read_files(b.e(s), b.ready(s), f.params, ps, split.here);
+        let cut := cut_files(found(quiet), split);
+        let v := λ (s: Streams) => Native::read(f.params, b.e(s))(ps);
+        let back :=
+            planned(f, yes, not_ch, b.d, b.depth, b.small, xs, cut_apart(b.fit, cut), v, h.x, λ s => found(s).held, h.run);
+        let to := Outline::routes(outs, f.ways)(routes);
+        let l := Places::at_or(to, 0)(back.j);
+        let at_ := route_chosen(outs, f.ways, routes, back.same_);
+        let ok := selected(ls, rest, to, back.j, l, at_, check);
+        let args := InHeap::vals_cons(b.ready(quiet).there, found(quiet).mapped(kept, mapped));
+        Done::mk(back.e, back.pre, l, back.ys, ⟨back.j, ⟨WithDisk(b.d, xs), ((args, at_), back.does_)⟩⟩,
+            exit_to(after_call(b.fit, cut, back.change), ok), routed(outs, f.ways, routes, back.same_, h.same_))
+    }
+}

@@ -1,0 +1,205 @@
+// The short snippets used by the disk handlers. All of the arguments
+// after the disk have already been mapped by find_kept.
+import native::given;
+import self::file_handlers;
+import self::file_ask;
+
+namespace Native::Owning::InFiles {
+    fn Free(q: Program) → Sort { (k: LinuxCall) → Leaves(q, Given::asks(k)) }
+
+    fn buffer(p: Text) → Value { Value::mk(buf8_, p) }
+
+    fn Invoked(q: Program, k: LinuxCall, vs, ys: List<Value>) → Sort {
+        InHeap::DoesSo(Returns(q), Given::asks(k).routine(), vs, 0, ys)
+    }
+
+    theorem invoke(
+        { q: Program },
+        free: Free(q),
+        k: LinuxCall, v: Vals(k.params()), x: Left(k.ways()),
+        ok: k.does()(v) = Some(x),
+        vs, ys: List<Value>,
+        args: InHeap::listed(k.params())(v) = vs,
+        back: InHeap::returned(k.ways())(x) = (0, ys),
+    ): Invoked(q, k, vs, ys) {
+        ⟨v, ⟨x, ((args, back), given_returns(Given::asks(k), q, free(k), v, x, ok))⟩⟩
+    }
+
+    theorem on_disk(
+        { q: Program }, { d: Disk }, { t: Table<Value> }, { now: FileNow }, { kept: List<ℕ> }, { xs: List<Atom> },
+        layout: Layout(d, now, t, kept, xs),
+        l: ℕ, k: LinuxCall, e: Disk, w: u64,
+        call_: Invoked(q, k, WithDisk(d, xs), [result(w), disk(e)]),
+    ): InHeap::RawGoes(Returns(q), disk_code(k)(now, kept, l))(t, l, [disk(e), result(w)]) {
+        let args := InHeap::vals_cons(layout.there, layout.values);
+        let a := t.push(result(w));
+        let v := InHeap::grows_one(a, disk(e), now.size, result(w), put_place(layout.size, result(w)));
+        let disk_ := put_place(push_size(layout.size, result(w)), disk(e), t = a);
+        ⟨0, ⟨[result(w), disk(e)], (
+            ⟨0, ⟨WithDisk(d, xs), ((args, Refl()), call_)⟩⟩,
+            (Refl(), InHeap::vals_cons(disk_, InHeap::vals_cons(v, Refl()))),
+        )⟩⟩
+    }
+
+    theorem in_buffer(
+        { q: Program }, { d: Disk }, { t: Table<Value> }, { now: FileNow }, { kept: List<ℕ> }, { xs: List<Atom> },
+        layout: Layout(d, now, t, kept, xs),
+        l: ℕ, e: Disk, w: u64, p: Text,
+        call_: Invoked(q, LinuxCall::fetch, WithDisk(d, xs), [result(w), disk(e), buffer(p)]),
+    ): InHeap::RawGoes(Returns(q), fetch_code(now, kept, l))(t, l, [disk(e), result(w), buffer(p)]) {
+        let args := InHeap::vals_cons(layout.there, layout.values);
+        let a := t.push(result(w));
+        let b := a.push(disk(e));
+        let new := InHeap::grows_one(b, buffer(p));
+        let v :=
+            new(now.size, result(w), InHeap::grows_one(a, disk(e), now.size, result(w), put_place(layout.size, result(w))));
+        let disk_ := new(Succ(now.size), disk(e), put_place(push_size(layout.size, result(w)), disk(e), t = a));
+        let buf := put_place(push_size(push_size(layout.size, result(w)), disk(e), t = a), buffer(p), t = b);
+        ⟨0, ⟨[result(w), disk(e), buffer(p)], (
+            ⟨0, ⟨WithDisk(d, xs), ((args, Refl()), call_)⟩⟩,
+            (Refl(), InHeap::vals_cons(disk_, InHeap::vals_cons(v, InHeap::vals_cons(buf, Refl())))),
+        )⟩⟩
+    }
+
+    fn opening(write: Bool) → LinuxCall {
+        match write {
+            false => LinuxCall::open,
+            true => LinuxCall::open_write,
+        }
+    }
+
+    fn answered(d: std::world::thing::Thing, r: Linux::Request, ok: Bool) → List<Value> {
+        let a := answer(d, r, ok);
+        [result(a.fst.word), raw_disk(a.snd)]
+    }
+
+    theorem open_call({ q: Program }, free: Free(q), d: std::world::thing::Thing, write: Bool, p: Text):
+        Invoked(q, opening(write), [raw_disk(d), buffer(p)], answered(d, request(write, p), allowed(p)))
+    {
+        match write {
+            false => {
+                let a := answer(d, request(false, p), allowed(p));
+                invoke(
+                    free,
+                    LinuxCall::open,
+                    (d, (p, ())),
+                    Inl((a.fst.word, (a.snd, ()))),
+                    {
+                        rw(LinuxCall::does, LinuxCall::duty, LinuxCall::done, LinuxCall::allowed, answer, allowed);
+                        match e: Nat::le_bool(4096, p.len()) {
+                            false => { rw(e); Refl() },
+                            true => { rw(e); Refl() },
+                        }
+                    },
+                    _,
+                    _,
+                    Refl(),
+                    Refl(),
+                )
+            },
+            true => {
+                let a := answer(d, request(true, p), allowed(p));
+                invoke(
+                    free,
+                    LinuxCall::open_write,
+                    (d, (p, ())),
+                    Inl((a.fst.word, (a.snd, ()))),
+                    {
+                        rw(LinuxCall::does, LinuxCall::duty, LinuxCall::done, LinuxCall::allowed, answer, allowed);
+                        match e: Nat::le_bool(4096, p.len()) {
+                            false => { rw(e); Refl() },
+                            true => { rw(e); Refl() },
+                        }
+                    },
+                    _,
+                    _,
+                    Refl(),
+                    Refl(),
+                )
+            },
+        }
+    }
+
+    theorem close_call({ q: Program }, free: Free(q), d: std::world::thing::Thing, fd: u64):
+        Invoked(q, LinuxCall::close, [raw_disk(d), result(fd)], answered(d, Linux::Request::close(fd), valid(fd)))
+    {
+        let a := answer(d, Linux::Request::close(fd), valid(fd));
+        invoke(
+            free,
+            LinuxCall::close,
+            (d, (fd, ())),
+            Inl((a.fst.word, (a.snd, ()))),
+            {
+                rw(LinuxCall::does, LinuxCall::duty, LinuxCall::done, LinuxCall::allowed, answer, valid);
+                match e: Nat::le_bool(3, fd.to_nat()) {
+                    false => { rw(e); Refl() },
+                    true => { rw(e); Refl() },
+                }
+            },
+            _,
+            _,
+            Refl(),
+            Refl(),
+        )
+    }
+
+    theorem write_call({ q: Program }, free: Free(q), d: std::world::thing::Thing, fd: u64, text: Text):
+        Invoked(q, LinuxCall::write_file, [raw_disk(d), result(fd), buffer(text)], answered(d, Linux::Request::write(fd, text), valid(fd)))
+    {
+        let a := answer(d, Linux::Request::write(fd, text), valid(fd));
+        invoke(
+            free,
+            LinuxCall::write_file,
+            (d, (fd, (text, ()))),
+            Inl((a.fst.word, (a.snd, ()))),
+            {
+                rw(LinuxCall::does, LinuxCall::duty, LinuxCall::done, LinuxCall::allowed, answer, valid);
+                match e: Nat::le_bool(3, fd.to_nat()) {
+                    false => { rw(e); Refl() },
+                    true => { rw(e); Refl() },
+                }
+            },
+            _,
+            _,
+            Refl(),
+            Refl(),
+        )
+    }
+
+    fn received(p: Text, at_, most: u64, a: Linux::Reply, ok: Bool) → Text {
+        match ok {
+            true => Linux::in_part(p, at_.to_nat(), most.to_nat(), a.bytes),
+            false => p,
+        }
+    }
+
+    theorem read_call(
+        { q: Program },
+        free: Free(q),
+        d: std::world::thing::Thing, fd, at_, most: u64, p: Text,
+        fits: at_.to_nat() + most.to_nat() <= p.len(),
+    ): Invoked(q, LinuxCall::fetch, [raw_disk(d), result(fd), result(at_), result(most), buffer(p)], {
+        let a := answer(d, Linux::Request::read(fd, most.to_nat()), valid(fd));
+        [result(a.fst.word), raw_disk(a.snd), buffer(received(p, at_, most, a.fst, valid(fd)))]
+    }) {
+        let a := answer(d, Linux::Request::read(fd, most.to_nat()), valid(fd));
+        let pg := received(p, at_, most, a.fst, valid(fd));
+        invoke(
+            free,
+            LinuxCall::fetch,
+            (d, (fd, (at_, (most, (p, ()))))),
+            Inl((a.fst.word, (a.snd, (pg, ())))),
+            {
+                rw(LinuxCall::does, LinuxCall::duty, leb_true(fits), LinuxCall::done, LinuxCall::allowed, answer, received, valid);
+                match e: Nat::le_bool(3, fd.to_nat()) {
+                    false => { rw(e); Refl() },
+                    true => { rw(e); Refl() },
+                }
+            },
+            _,
+            _,
+            Refl(),
+            Refl(),
+        )
+    }
+}

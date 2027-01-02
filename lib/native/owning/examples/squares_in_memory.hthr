@@ -3,6 +3,7 @@
 // `native_on_memory` says all of that.
 import self::blocks_met;
 import self::squares;
+import native::code::{ Native::Does };
 import native::owning::in_program;
 
 namespace Native::Owning::Squares {
@@ -49,7 +50,7 @@ namespace Native::Owning::Squares {
     }
 
     fn step_ → InHeap::StepOf(C_, before_, after_, plans_) {
-        InHeap::StepOf::mk(Whole::with_each(in_step, Program::empty, square_is, square_code, square_in_step, λ _ d no => Option::none_ne_some(no)), λ f _ some => Blocks::outside_of(plans_, after_, ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, λ us ws => ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, f, some), small_plans_)
+        InHeap::StepOf::mk(Whole::with_each(in_step, Program::empty, square_is, square_code, square_in_step, λ _ d no => Option::none_ne_some(no)), λ f _ some => Blocks::outside_of(plans_, after_, λ us ws => Refl(), f, some), small_plans_)
     }
 
     // A heap of so many pages.

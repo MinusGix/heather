@@ -1,0 +1,149 @@
+// A choice with a channel in only one arm has no register representation.
+// The source reader must share the two projections of a mutating call even
+// when the match hands the updated vector back to its caller.
+import std::core::result::{ Result };
+import std::word;
+import std::memory::vec::room;
+import std::world::channel;
+import std::world::split_disk;
+import native::native;
+import native::forms;
+import native::copies;
+import native::sending;
+import native::slots;
+import native::channels;
+import native::owning::file_code;
+
+namespace Native::Owning::InFiles::Examples {
+    struct Handle {
+        fd: u64,
+        ch: FileChannel,
+    }
+
+    fn match_only(mut v: RoomVec<Handle>) → u64 {
+        match v.pop() {
+            None => 0,
+            Some(f) => f.fd,
+        }
+    }
+
+    fn vec_match_use_v(v: &mut RoomVec<Handle>, pool: &mut FilePool) → u64 {
+        match v.pop() {
+            None => 0,
+            Some(f) => pool.close(f.ch, f.fd),
+        }
+    }
+
+    fn try_open(pool: &mut FilePool, page: List<u8>) → Result<Handle, u64> {
+        let (fd, ch) := pool.open(page);
+        if fd < 3 { Err(fd) } else { Ok(Handle { fd: fd, ch: ch }) }
+    }
+
+    fn open_two_try(pool: &mut FilePool, page: List<u8>) → Result<u64, u64> {
+        let a := try_open(&mut pool, page)?;
+        let b := try_open(&mut pool, page)?;
+        let x := pool.close(a.ch, a.fd);
+        let y := pool.close(b.ch, b.fd);
+        Ok(x + y)
+    }
+
+    fn pop_back(v: &mut RoomVec<Handle>, pool: &mut FilePool) → u64 {
+        if some: 0 < v.len {
+            let f := v.pop_back(some);
+            pool.close(f.ch, f.fd)
+        } else {
+            0
+        }
+    }
+
+    fn match_only::native → NativeOn(match_only) { by read }
+
+    fn vec_match_use_v::native → NativeOn(vec_match_use_v) { by read }
+
+    fn open_two_try::native → NativeOn(open_two_try) { by read }
+
+    fn pop_back::native → NativeOn(pop_back) { by read }
+
+    fn push_handle::native → NativeOn(RoomVec::pushed<Handle>) { by read }
+
+    fn ok({ A: Sort }, { f: A }, n: NativeCodeOn(A, f)) → Bool {
+        in_files(λ _ => true, n.routine, n.code).is_some()
+    }
+
+    // No separately registered acquisition routine here. Matching on
+    // the retry loop's result must also carry its updated disk.
+    fn retry_open → NativeOn(SplitDisk::open_write) { by read }
+
+    theorem ok_retry_open: ok(retry_open) = true { Refl() }
+
+    theorem ok_pool_open: ok(pool_open::native) = true { Refl() }
+
+    theorem ok_take: ok(ch_take_slot::native) = true { Refl() }
+
+    theorem ok_push: ok(push_handle::native) = true { Refl() }
+
+    theorem ok_pop_back: ok(pop_back::native) = true { Refl() }
+
+    theorem ok_match_only: ok(match_only::native) = true { Refl() }
+
+    theorem ok_vec_match_use_v: ok(vec_match_use_v::native) = true { Refl() }
+
+    theorem ok_open_two_try: ok(open_two_try::native) = true { Refl() }
+
+    // Raw pools and channels are ordinary Heather data. Even without
+    // surface linear annotations a native part must not duplicate them.
+    fn duplicate_pool(p: FilePool) → FilePool × FilePool { (p, p) }
+
+    fn duplicate_channel(c: FileChannel) → FileChannel × FileChannel { (c, c) }
+
+    fn duplicate_pool::native → NativeOn(duplicate_pool) { by read }
+
+    fn duplicate_channel::native → NativeOn(duplicate_channel) { by read }
+
+    theorem refuses_pool: ok(duplicate_pool::native) = false { Refl() }
+
+    theorem refuses_channel: ok(duplicate_channel::native) = false { Refl() }
+
+    // A block, a channel and a pool are each handed on at most once.
+    theorem duplicate: spend_all([1, 2, 1])([0, 1, 2]) = None { Refl() }
+
+    theorem repeated_label: check_label([[1, 1]], 0, [0, 1, 2]) = None { Refl() }
+
+    theorem spent_label: check_label([[1]], 0, [0, 2]) = None { Refl() }
+
+    theorem kept_label: check_label([[1]], 0, [0, 1, 2]) = Some(()) { Refl() }
+
+    // Check the same callers with separate routines for the operations
+    // returning a choice and an updated argument. The None and Err ways
+    // carry the updated argument even though they have no channel.
+    fn pop::native → NativeOn(RoomVec::pop<Handle>) { by read }
+
+    register native pop::native;
+
+    fn try_open::native → NativeOn(try_open) { by read }
+
+    register native try_open::native;
+
+    fn called_pop → NativeOn(vec_match_use_v) { by read }
+
+    // Rewriting the error introduces another match before the caller
+    // can use the updated pool.
+    fn mapped_open(pool: &mut FilePool, page: List<u8>) → Result<u64, u64> {
+        let f := try_open(&mut pool, page).map_err(λ e => e + 1)?;
+        Ok(pool.close(f.ch, f.fd))
+    }
+
+    fn mapped_open::native → NativeOn(mapped_open) { by read }
+
+    theorem ok_mapped_open: ok(mapped_open::native) = true { Refl() }
+
+    fn called_open → NativeOn(open_two_try) { by read }
+
+    theorem ok_pop: ok(pop::native) = true { Refl() }
+
+    theorem ok_try_open: ok(try_open::native) = true { Refl() }
+
+    theorem ok_called_pop: ok(called_pop) = true { Refl() }
+
+    theorem ok_called_open: ok(called_open) = true { Refl() }
+}

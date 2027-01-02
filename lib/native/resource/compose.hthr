@@ -1,0 +1,1812 @@
+// Modular whole-program `CallSpec` composition for `Native::Resource`.
+//
+// Closes the Heather-to-Heather call assumption in `sound.hthr`:
+// given a program `Prog` whose Heather-defined routines all pass `check_routine`,
+// ANY call to a Heather routine (including recursive and mutually recursive call stacks
+// of arbitrary depth) automatically discharges `CallSpec::preserves` via `PcmProof::resource_sound`
+// — leaving `CallSpec` assumptions ONLY on `extern C` / syscall leaf boundaries.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::algebra::pcm;
+import std::algebra::pcm_ticket;
+import std::data::list::list;
+import std::num::nat;
+import std::num::nat::{ Nat::eq_bool };
+import self::syntax;
+import self::check;
+import self::semantics;
+import self::sound;
+
+namespace Native::Resource::Compose {
+    // ## 1. Whole program & verified-program predicate
+
+    // A whole program maps each routine ID to its declared `Signature` and optionally
+    // a Heather-implemented `Routine` body (`None` = leaf `extern C` / syscall routine).
+    struct Prog {
+        sigs: ℕ → Signature,
+        body: ℕ → Option<Routine>,
+    }
+
+    // Every Heather-defined routine in `P` matches `P.sigs` and passes `check_routine`.
+    fn ProgChecked(P: Prog) → Sort {
+        ∀ id: ℕ, ∀ r: Routine, P.body(id) = Some(r) → (r.sig = P.sigs(id)) ∧ (check_routine(P.sigs, r) = RoutineResult::passed)
+    }
+
+    // ## 2. Concrete caller <-> callee PCM register transfer functions
+
+    // Load caller arguments into callee registers `idx ..` (`plain` params receive `unit`).
+    fn load_callee_regs<A>(
+        unit: A,
+        args: List<Origin>,
+        modes: List<ParamMode>,
+        e_caller: Env<A>,
+        idx: ℕ,
+        cur: ℕ → A,
+    ) → ℕ → A {
+        match modes generalizing (args, idx, cur) {
+            [] => cur,
+            [m, ..ms] with (ih) => match args {
+                [] => cur,
+                [a, ..as_] => {
+                    let v := match m {
+                        plain => unit,
+                        _ => env_get(e_caller, a, unit),
+                    };
+                    ih(as_, Succ(idx), set_fn(cur, idx, v))
+                },
+            },
+        }
+    }
+
+    // Clear consumed (`consume`/`merge_into`/`unpin`/`forward`) register arguments to `unit`.
+    fn clear_consumed_args<A>(unit: A, args: List<Origin>, modes: List<ParamMode>, regs: ℕ → A) → ℕ → A {
+        match args generalizing (modes, regs) {
+            [] => regs,
+            [a, ..as_] with (ih) => match modes {
+                [] => regs,
+                [m, ..ms] => match m {
+                    plain => ih(ms, regs),
+                    borrow(_, _, _) => ih(ms, regs),
+                    _ => match a {
+                        reg(r) => ih(ms, set_fn(regs, r, unit)),
+                        _ => ih(ms, regs),
+                    },
+                },
+            },
+        }
+    }
+
+    // Restore borrowed (`borrow`) argument values from callee's exit registers `0 ..` back into caller.
+    fn restore_borrowed_args<A>(
+        args: List<Origin>,
+        modes: List<ParamMode>,
+        callee_regs: ℕ → A,
+        idx: ℕ,
+        cur: Env<A>,
+    ) → Env<A> {
+        match args generalizing (modes, idx, cur) {
+            [] => cur,
+            [a, ..as_] with (ih) => match modes {
+                [] => cur,
+                [m, ..ms] => match m {
+                    borrow(_, _, _) => ih(ms, Succ(idx), env_set(cur, a, callee_regs(idx))),
+                    _ => ih(ms, Succ(idx), cur),
+                },
+            },
+        }
+    }
+
+    // Install callee return registers `ret_regs` into caller destination registers `dsts`.
+    fn install_returns<A>(dsts: List<ℕ>, ret_regs: List<ℕ>, callee_regs: ℕ → A, cur: ℕ → A) → ℕ → A {
+        match dsts generalizing (ret_regs, cur) {
+            [] => cur,
+            [d, ..ds] with (ih) => match ret_regs {
+                [] => cur,
+                [r, ..rs] => ih(rs, set_fn(cur, d, callee_regs(r))),
+            },
+        }
+    }
+
+    // Build caller's post-call environment from caller pre-state `e` and callee exit `e_cal_end`.
+    fn caller_post_env<A>(
+        unit: A,
+        args: List<Origin>,
+        modes: List<ParamMode>,
+        dsts: List<ℕ>,
+        ret_regs: List<ℕ>,
+        e: Env<A>,
+        e_cal_end: Env<A>,
+    ) → Env<A> {
+        let e_clr := Env::mk(clear_consumed_args(unit, args, modes, e.regs), e.locals, e.frame);
+        let e_restored := restore_borrowed_args(args, modes, e_cal_end.regs, 0, e_clr);
+        Env::mk(install_returns(dsts, ret_regs, e_cal_end.regs, e_restored.regs), e_restored.locals, e_restored.frame)
+    }
+
+    // ## 3. Clean argument classification & pure slot lemmas
+
+    fn is_consuming_mode(m: ParamMode) → Bool {
+        match m {
+            plain => false,
+            borrow(_, _, _) => false,
+            consume(_) => true,
+            merge_into(_, _) => true,
+            unpin(_) => true,
+            forward(_) => true,
+        }
+    }
+
+    fn is_borrow_mode(m: ParamMode) → Bool {
+        match m {
+            borrow(_, _, _) => true,
+            _ => false,
+        }
+    }
+
+    fn has_consumed_reg(args: List<Origin>, modes: List<ParamMode>, k: ℕ) → Bool {
+        match args generalizing (modes) {
+            [] => false,
+            [a, .._] with (ih) => match modes {
+                [] => false,
+                [m, ..ms] =>
+                    (is_consuming_mode(m) && eq_origin(a, Origin::reg(k))) || ih(ms),
+            },
+        }
+    }
+
+    fn has_borrow_reg(args: List<Origin>, modes: List<ParamMode>, k: ℕ) → Bool {
+        match args generalizing (modes) {
+            [] => false,
+            [a, .._] with (ih) => match modes {
+                [] => false,
+                [m, ..ms] =>
+                    (is_borrow_mode(m) && eq_origin(a, Origin::reg(k))) || ih(ms),
+            },
+        }
+    }
+
+    priv theorem eq_origin_reg_symm(a: Origin, k: ℕ): eq_origin(a, Origin::reg(k)) = eq_origin(Origin::reg(k), a) {
+        match a {
+            reg(r) => {
+                rw(eq_origin);
+                match eq1: Nat::eq_bool(r, k) {
+                    true => { rw(eq_nat_sound(r, k, eq1)); eq_nat_refl(k).symm },
+                    false => match eq2: Nat::eq_bool(k, r) {
+                        true => { rw(eq_nat_sound(k, r, eq2), eq_nat_refl(r)) in eq1; impossible_tf(eq1) },
+                        false => Refl(),
+                    },
+                }
+            },
+            local(_) => Refl(),
+            forwarded(_) => Refl(),
+        }
+    }
+
+    priv theorem alias_one_no_consumed(
+        k: ℕ, ro: Bool, args: List<Origin>, modes: List<ParamMode>,
+        ha: check_arg_alias_one(Origin::reg(k), ro, args, modes) = None,
+    ): has_consumed_reg(args, modes, k) = false {
+        match args generalizing (modes, ha) {
+            [] => Refl(),
+            [b, ..bs] with (ih) => match modes generalizing (ha) {
+                [] => Refl(),
+                [mb, ..ms] => {
+                    rw(check_arg_alias_one) in ha;
+                    rw(has_consumed_reg);
+                    match hit: (eq_origin(Origin::reg(k), b) && ! (ro && is_readonly_param(mb))) {
+                        true => Option::none_ne_some(ha.symm),
+                        false => {
+                            have head_f: (is_consuming_mode(mb) && eq_origin(b, Origin::reg(k))) = false :=
+                                match mb generalizing (hit) {
+                                    plain => Refl(),
+                                    borrow(_, _, _) => Refl(),
+                                    consume(_) => {
+                                        rw(is_consuming_mode, eq_origin_reg_symm(b, k));
+                                        rw(is_readonly_param) in hit;
+                                        match e: eq_origin(Origin::reg(k), b) {
+                                            true => match ro generalizing (hit) {
+                                                true => false_elim(impossible_tf(hit)),
+                                                false => false_elim(impossible_tf(hit)),
+                                            },
+                                            false => Refl(),
+                                        }
+                                    },
+                                    merge_into(_, _) => {
+                                        rw(is_consuming_mode, eq_origin_reg_symm(b, k));
+                                        rw(is_readonly_param) in hit;
+                                        match e: eq_origin(Origin::reg(k), b) {
+                                            true => match ro generalizing (hit) {
+                                                true => false_elim(impossible_tf(hit)),
+                                                false => false_elim(impossible_tf(hit)),
+                                            },
+                                            false => Refl(),
+                                        }
+                                    },
+                                    unpin(_) => {
+                                        rw(is_consuming_mode, eq_origin_reg_symm(b, k));
+                                        rw(is_readonly_param) in hit;
+                                        match e: eq_origin(Origin::reg(k), b) {
+                                            true => match ro generalizing (hit) {
+                                                true => false_elim(impossible_tf(hit)),
+                                                false => false_elim(impossible_tf(hit)),
+                                            },
+                                            false => Refl(),
+                                        }
+                                    },
+                                    forward(_) => {
+                                        rw(is_consuming_mode, eq_origin_reg_symm(b, k));
+                                        rw(is_readonly_param) in hit;
+                                        match e: eq_origin(Origin::reg(k), b) {
+                                            true => match ro generalizing (hit) {
+                                                true => false_elim(impossible_tf(hit)),
+                                                false => false_elim(impossible_tf(hit)),
+                                            },
+                                            false => Refl(),
+                                        }
+                                    },
+                                };
+                            rw(head_f);
+                            ih(ms, ha)
+                        },
+                    }
+                },
+            },
+        }
+    }
+
+    priv theorem alias_one_false_no_borrow(
+        k: ℕ, args: List<Origin>, modes: List<ParamMode>,
+        ha: check_arg_alias_one(Origin::reg(k), false, args, modes) = None,
+    ): has_borrow_reg(args, modes, k) = false {
+        match args generalizing (modes, ha) {
+            [] => Refl(),
+            [b, ..bs] with (ih) => match modes generalizing (ha) {
+                [] => Refl(),
+                [mb, ..ms] => {
+                    rw(check_arg_alias_one) in ha;
+                    rw(has_borrow_reg);
+                    match hit: (eq_origin(Origin::reg(k), b) && ! (false && is_readonly_param(mb))) {
+                        true => Option::none_ne_some(ha.symm),
+                        false => {
+                            have head_f: (is_borrow_mode(mb) && eq_origin(b, Origin::reg(k))) = false :=
+                                match mb generalizing (hit) {
+                                    borrow(_, _, _) => {
+                                        rw(is_borrow_mode, eq_origin_reg_symm(b, k));
+                                        match e: eq_origin(Origin::reg(k), b) {
+                                            true => false_elim(impossible_tf(hit)),
+                                            false => Refl(),
+                                        }
+                                    },
+                                    plain => Refl(),
+                                    consume(_) => Refl(),
+                                    merge_into(_, _) => Refl(),
+                                    unpin(_) => Refl(),
+                                    forward(_) => Refl(),
+                                };
+                            rw(head_f);
+                            ih(ms, ha)
+                        },
+                    }
+                },
+            },
+        }
+    }
+
+    // No register can be both borrowed and consumed in the same alias-checked call.
+    priv theorem no_borrow_and_consumed(
+        args: List<Origin>, modes: List<ParamMode>, k: ℕ,
+        ca: check_arg_aliasing(args, modes) = None,
+        hb: has_borrow_reg(args, modes, k) = true,
+    ): has_consumed_reg(args, modes, k) = false {
+        match args generalizing (modes, ca, hb) {
+            [] => false_elim(impossible_ft(hb)),
+            [a, ..as_] with (ih) => match modes generalizing (ca, hb) {
+                [] => false_elim(impossible_ft(hb)),
+                [m, ..ms] => {
+                    rw(check_arg_aliasing) in ca;
+                    rw(has_borrow_reg) in hb;
+                    rw(has_consumed_reg);
+                    match ca1: check_arg_alias_one(a, is_readonly_param(m), as_, ms) {
+                        Some(_) => Option::none_ne_some(ca.symm),
+                        None => match m generalizing (ca1, hb) {
+                            plain => {
+                                rw(is_borrow_mode) in hb;
+                                rw(is_consuming_mode);
+                                ih(ms, ca, hb)
+                            },
+                            borrow(_, reads, _) => {
+                                rw(is_borrow_mode) in hb;
+                                rw(is_consuming_mode);
+                                match eka: eq_origin(a, Origin::reg(k)) {
+                                    true => match a generalizing (eka, ca1) {
+                                        reg(r) => {
+                                            have eq_rk: r = k := eq_nat_sound(r, k, eka);
+                                            rw(eq_rk, is_readonly_param) in ca1;
+                                            alias_one_no_consumed(k, reads, as_, ms, ca1)
+                                        },
+                                        local(_) => false_elim(impossible_ft(eka)),
+                                        forwarded(_) => false_elim(impossible_ft(eka)),
+                                    },
+                                    false => ih(ms, ca, hb),
+                                }
+                            },
+                            consume(_) => {
+                                rw(is_borrow_mode) in hb;
+                                rw(is_consuming_mode);
+                                match eka: eq_origin(a, Origin::reg(k)) {
+                                    true => match a generalizing (eka, ca1) {
+                                        reg(r) => {
+                                            have eq_rk: r = k := eq_nat_sound(r, k, eka);
+                                            rw(eq_rk, is_readonly_param) in ca1;
+                                            false_elim(impossible_tf(hb.symm.trans(alias_one_false_no_borrow(k, as_, ms, ca1))))
+                                        },
+                                        local(_) => false_elim(impossible_ft(eka)),
+                                        forwarded(_) => false_elim(impossible_ft(eka)),
+                                    },
+                                    false => ih(ms, ca, hb),
+                                }
+                            },
+                            merge_into(_, _) => {
+                                rw(is_borrow_mode) in hb;
+                                rw(is_consuming_mode);
+                                match eka: eq_origin(a, Origin::reg(k)) {
+                                    true => match a generalizing (eka, ca1) {
+                                        reg(r) => {
+                                            have eq_rk: r = k := eq_nat_sound(r, k, eka);
+                                            rw(eq_rk, is_readonly_param) in ca1;
+                                            false_elim(impossible_tf(hb.symm.trans(alias_one_false_no_borrow(k, as_, ms, ca1))))
+                                        },
+                                        local(_) => false_elim(impossible_ft(eka)),
+                                        forwarded(_) => false_elim(impossible_ft(eka)),
+                                    },
+                                    false => ih(ms, ca, hb),
+                                }
+                            },
+                            unpin(_) => {
+                                rw(is_borrow_mode) in hb;
+                                rw(is_consuming_mode);
+                                match eka: eq_origin(a, Origin::reg(k)) {
+                                    true => match a generalizing (eka, ca1) {
+                                        reg(r) => {
+                                            have eq_rk: r = k := eq_nat_sound(r, k, eka);
+                                            rw(eq_rk, is_readonly_param) in ca1;
+                                            false_elim(impossible_tf(hb.symm.trans(alias_one_false_no_borrow(k, as_, ms, ca1))))
+                                        },
+                                        local(_) => false_elim(impossible_ft(eka)),
+                                        forwarded(_) => false_elim(impossible_ft(eka)),
+                                    },
+                                    false => ih(ms, ca, hb),
+                                }
+                            },
+                            forward(_) => {
+                                rw(is_borrow_mode) in hb;
+                                rw(is_consuming_mode);
+                                match eka: eq_origin(a, Origin::reg(k)) {
+                                    true => match a generalizing (eka, ca1) {
+                                        reg(r) => {
+                                            have eq_rk: r = k := eq_nat_sound(r, k, eka);
+                                            rw(eq_rk, is_readonly_param) in ca1;
+                                            false_elim(impossible_tf(hb.symm.trans(alias_one_false_no_borrow(k, as_, ms, ca1))))
+                                        },
+                                        local(_) => false_elim(impossible_ft(eka)),
+                                        forwarded(_) => false_elim(impossible_ft(eka)),
+                                    },
+                                    false => ih(ms, ca, hb),
+                                }
+                            },
+                        },
+                    }
+                },
+            },
+        }
+    }
+
+    // Pure transfer equations for `clear_consumed_args` and `restore_borrowed_args`:
+    priv theorem clear_consumed_of_false<A>(
+        unit: A, args: List<Origin>, modes: List<ParamMode>, regs: ℕ → A, k: ℕ,
+        hc: has_consumed_reg(args, modes, k) = false,
+    ): clear_consumed_args(unit, args, modes, regs)(k) = regs(k) {
+        match args generalizing (modes, regs, hc) {
+            [] => Refl(),
+            [a, ..as_] with (ih) => match modes generalizing (hc) {
+                [] => Refl(),
+                [m, ..ms] => {
+                    rw(has_consumed_reg) in hc;
+                    rw(clear_consumed_args);
+                    match m generalizing (hc) {
+                        plain => { rw(is_consuming_mode) in hc; ih(ms, regs, hc) },
+                        borrow(_, _, _) => { rw(is_consuming_mode) in hc; ih(ms, regs, hc) },
+                        consume(_) => match a generalizing (hc) {
+                            reg(r) => {
+                                have ne_kr: k = r → Empty :=
+                                    λ e => { rw(is_consuming_mode, eq_origin, e, eq_nat_refl(r)) in hc; impossible_tf(hc) };
+                                have hc_rest: has_consumed_reg(as_, ms, k) = false := {
+                                    rw(is_consuming_mode, eq_origin) in hc;
+                                    match eqb: Nat::eq_bool(r, k) {
+                                        true => false_elim(ne_kr(eq_nat_sound(r, k, eqb).symm)),
+                                        false => hc,
+                                    }
+                                };
+                                ih(ms, set_fn(regs, r, unit), hc_rest).trans(set_fn_other(regs, r, k, unit, ne_kr))
+                            },
+                            local(_) => { rw(is_consuming_mode, eq_origin) in hc; ih(ms, regs, hc) },
+                            forwarded(_) => { rw(is_consuming_mode, eq_origin) in hc; ih(ms, regs, hc) },
+                        },
+                        merge_into(_, _) => match a generalizing (hc) {
+                            reg(r) => {
+                                have ne_kr: k = r → Empty :=
+                                    λ e => { rw(is_consuming_mode, eq_origin, e, eq_nat_refl(r)) in hc; impossible_tf(hc) };
+                                have hc_rest: has_consumed_reg(as_, ms, k) = false := {
+                                    rw(is_consuming_mode, eq_origin) in hc;
+                                    match eqb: Nat::eq_bool(r, k) {
+                                        true => false_elim(ne_kr(eq_nat_sound(r, k, eqb).symm)),
+                                        false => hc,
+                                    }
+                                };
+                                ih(ms, set_fn(regs, r, unit), hc_rest).trans(set_fn_other(regs, r, k, unit, ne_kr))
+                            },
+                            local(_) => { rw(is_consuming_mode, eq_origin) in hc; ih(ms, regs, hc) },
+                            forwarded(_) => { rw(is_consuming_mode, eq_origin) in hc; ih(ms, regs, hc) },
+                        },
+                        unpin(_) => match a generalizing (hc) {
+                            reg(r) => {
+                                have ne_kr: k = r → Empty :=
+                                    λ e => { rw(is_consuming_mode, eq_origin, e, eq_nat_refl(r)) in hc; impossible_tf(hc) };
+                                have hc_rest: has_consumed_reg(as_, ms, k) = false := {
+                                    rw(is_consuming_mode, eq_origin) in hc;
+                                    match eqb: Nat::eq_bool(r, k) {
+                                        true => false_elim(ne_kr(eq_nat_sound(r, k, eqb).symm)),
+                                        false => hc,
+                                    }
+                                };
+                                ih(ms, set_fn(regs, r, unit), hc_rest).trans(set_fn_other(regs, r, k, unit, ne_kr))
+                            },
+                            local(_) => { rw(is_consuming_mode, eq_origin) in hc; ih(ms, regs, hc) },
+                            forwarded(_) => { rw(is_consuming_mode, eq_origin) in hc; ih(ms, regs, hc) },
+                        },
+                        forward(_) => match a generalizing (hc) {
+                            reg(r) => {
+                                have ne_kr: k = r → Empty :=
+                                    λ e => { rw(is_consuming_mode, eq_origin, e, eq_nat_refl(r)) in hc; impossible_tf(hc) };
+                                have hc_rest: has_consumed_reg(as_, ms, k) = false := {
+                                    rw(is_consuming_mode, eq_origin) in hc;
+                                    match eqb: Nat::eq_bool(r, k) {
+                                        true => false_elim(ne_kr(eq_nat_sound(r, k, eqb).symm)),
+                                        false => hc,
+                                    }
+                                };
+                                ih(ms, set_fn(regs, r, unit), hc_rest).trans(set_fn_other(regs, r, k, unit, ne_kr))
+                            },
+                            local(_) => { rw(is_consuming_mode, eq_origin) in hc; ih(ms, regs, hc) },
+                            forwarded(_) => { rw(is_consuming_mode, eq_origin) in hc; ih(ms, regs, hc) },
+                        },
+                    }
+                },
+            },
+        }
+    }
+
+    priv theorem clear_consumed_of_true<A>(
+        unit: A, args: List<Origin>, modes: List<ParamMode>, regs: ℕ → A, k: ℕ,
+        hc: has_consumed_reg(args, modes, k) = true,
+    ): clear_consumed_args(unit, args, modes, regs)(k) = unit {
+        match args generalizing (modes, regs, hc) {
+            [] => false_elim(impossible_ft(hc)),
+            [a, ..as_] with (ih) => match modes generalizing (hc) {
+                [] => false_elim(impossible_ft(hc)),
+                [m, ..ms] => {
+                    rw(has_consumed_reg) in hc;
+                    rw(clear_consumed_args);
+                    match m generalizing (hc) {
+                        plain => { rw(is_consuming_mode) in hc; ih(ms, regs, hc) },
+                        borrow(_, _, _) => { rw(is_consuming_mode) in hc; ih(ms, regs, hc) },
+                        consume(_) => match a generalizing (hc) {
+                            reg(r) => match eq_dec(k, r) {
+                                Inl(eq_kr) => match hc2: has_consumed_reg(as_, ms, k) {
+                                    true => ih(ms, set_fn(regs, r, unit), hc2),
+                                    false =>
+                                        { have s0: set_fn(regs, r, unit)(k) = unit := { rw(eq_kr); set_fn_same(regs, r, unit) }; clear_consumed_of_false(unit, as_, ms, set_fn(regs, r, unit), k, hc2).trans(s0) },
+                                },
+                                Inr(ne_kr) => {
+                                    have e_f: eq_origin(Origin::reg(r), Origin::reg(k)) = false := match eqb: Nat::eq_bool(r, k) {
+                                        true => false_elim(ne_kr(eq_nat_sound(r, k, eqb).symm)),
+                                        false => eqb,
+                                    };
+                                    rw(is_consuming_mode, e_f) in hc;
+                                    ih(ms, set_fn(regs, r, unit), hc)
+                                },
+                            },
+                            local(_) => { rw(is_consuming_mode, eq_origin) in hc; ih(ms, regs, hc) },
+                            forwarded(_) => { rw(is_consuming_mode, eq_origin) in hc; ih(ms, regs, hc) },
+                        },
+                        merge_into(_, _) => match a generalizing (hc) {
+                            reg(r) => match eq_dec(k, r) {
+                                Inl(eq_kr) => match hc2: has_consumed_reg(as_, ms, k) {
+                                    true => ih(ms, set_fn(regs, r, unit), hc2),
+                                    false =>
+                                        { have s0: set_fn(regs, r, unit)(k) = unit := { rw(eq_kr); set_fn_same(regs, r, unit) }; clear_consumed_of_false(unit, as_, ms, set_fn(regs, r, unit), k, hc2).trans(s0) },
+                                },
+                                Inr(ne_kr) => {
+                                    have e_f: eq_origin(Origin::reg(r), Origin::reg(k)) = false := match eqb: Nat::eq_bool(r, k) {
+                                        true => false_elim(ne_kr(eq_nat_sound(r, k, eqb).symm)),
+                                        false => eqb,
+                                    };
+                                    rw(is_consuming_mode, e_f) in hc;
+                                    ih(ms, set_fn(regs, r, unit), hc)
+                                },
+                            },
+                            local(_) => { rw(is_consuming_mode, eq_origin) in hc; ih(ms, regs, hc) },
+                            forwarded(_) => { rw(is_consuming_mode, eq_origin) in hc; ih(ms, regs, hc) },
+                        },
+                        unpin(_) => match a generalizing (hc) {
+                            reg(r) => match eq_dec(k, r) {
+                                Inl(eq_kr) => match hc2: has_consumed_reg(as_, ms, k) {
+                                    true => ih(ms, set_fn(regs, r, unit), hc2),
+                                    false =>
+                                        { have s0: set_fn(regs, r, unit)(k) = unit := { rw(eq_kr); set_fn_same(regs, r, unit) }; clear_consumed_of_false(unit, as_, ms, set_fn(regs, r, unit), k, hc2).trans(s0) },
+                                },
+                                Inr(ne_kr) => {
+                                    have e_f: eq_origin(Origin::reg(r), Origin::reg(k)) = false := match eqb: Nat::eq_bool(r, k) {
+                                        true => false_elim(ne_kr(eq_nat_sound(r, k, eqb).symm)),
+                                        false => eqb,
+                                    };
+                                    rw(is_consuming_mode, e_f) in hc;
+                                    ih(ms, set_fn(regs, r, unit), hc)
+                                },
+                            },
+                            local(_) => { rw(is_consuming_mode, eq_origin) in hc; ih(ms, regs, hc) },
+                            forwarded(_) => { rw(is_consuming_mode, eq_origin) in hc; ih(ms, regs, hc) },
+                        },
+                        forward(_) => match a generalizing (hc) {
+                            reg(r) => match eq_dec(k, r) {
+                                Inl(eq_kr) => match hc2: has_consumed_reg(as_, ms, k) {
+                                    true => ih(ms, set_fn(regs, r, unit), hc2),
+                                    false =>
+                                        { have s0: set_fn(regs, r, unit)(k) = unit := { rw(eq_kr); set_fn_same(regs, r, unit) }; clear_consumed_of_false(unit, as_, ms, set_fn(regs, r, unit), k, hc2).trans(s0) },
+                                },
+                                Inr(ne_kr) => {
+                                    have e_f: eq_origin(Origin::reg(r), Origin::reg(k)) = false := match eqb: Nat::eq_bool(r, k) {
+                                        true => false_elim(ne_kr(eq_nat_sound(r, k, eqb).symm)),
+                                        false => eqb,
+                                    };
+                                    rw(is_consuming_mode, e_f) in hc;
+                                    ih(ms, set_fn(regs, r, unit), hc)
+                                },
+                            },
+                            local(_) => { rw(is_consuming_mode, eq_origin) in hc; ih(ms, regs, hc) },
+                            forwarded(_) => { rw(is_consuming_mode, eq_origin) in hc; ih(ms, regs, hc) },
+                        },
+                    }
+                },
+            },
+        }
+    }
+
+    priv theorem restore_borrowed_of_false<A>(
+        args: List<Origin>, modes: List<ParamMode>, callee_regs: ℕ → A, idx: ℕ, cur: Env<A>, k: ℕ,
+        hb: has_borrow_reg(args, modes, k) = false,
+    ): restore_borrowed_args(args, modes, callee_regs, idx, cur).regs(k) = cur.regs(k) {
+        match args generalizing (modes, idx, cur, hb) {
+            [] => Refl(),
+            [a, ..as_] with (ih) => match modes generalizing (hb) {
+                [] => Refl(),
+                [m, ..ms] => {
+                    rw(has_borrow_reg) in hb;
+                    rw(restore_borrowed_args);
+                    match m generalizing (hb) {
+                        borrow(_, _, _) => match a generalizing (hb) {
+                            reg(r) => {
+                                have ne_kr: k = r → Empty :=
+                                    λ e => { rw(is_borrow_mode, eq_origin, e, eq_nat_refl(r)) in hb; impossible_tf(hb) };
+                                have hb_rest: has_borrow_reg(as_, ms, k) = false := {
+                                    rw(is_borrow_mode, eq_origin) in hb;
+                                    match eqb: Nat::eq_bool(r, k) {
+                                        true => false_elim(ne_kr(eq_nat_sound(r, k, eqb).symm)),
+                                        false => hb,
+                                    }
+                                };
+                                ih(ms, Succ(idx), env_set(cur, Origin::reg(r), callee_regs(idx)), hb_rest).trans(set_fn_other(cur.regs, r, k, callee_regs(idx), ne_kr))
+                            },
+                            local(j) => {
+                                rw(is_borrow_mode, eq_origin) in hb;
+                                ih(ms, Succ(idx), env_set(cur, Origin::local(j), callee_regs(idx)), hb)
+                            },
+                            forwarded(p) => {
+                                rw(is_borrow_mode, eq_origin) in hb;
+                                ih(ms, Succ(idx), env_set(cur, Origin::forwarded(p), callee_regs(idx)), hb)
+                            },
+                        },
+                        plain => { rw(is_borrow_mode) in hb; ih(ms, Succ(idx), cur, hb) },
+                        consume(_) => { rw(is_borrow_mode) in hb; ih(ms, Succ(idx), cur, hb) },
+                        merge_into(_, _) => { rw(is_borrow_mode) in hb; ih(ms, Succ(idx), cur, hb) },
+                        unpin(_) => { rw(is_borrow_mode) in hb; ih(ms, Succ(idx), cur, hb) },
+                        forward(_) => { rw(is_borrow_mode) in hb; ih(ms, Succ(idx), cur, hb) },
+                    }
+                },
+            },
+        }
+    }
+
+    // Single pass over `apply_call_args`:
+    // (a) any `borrow` register arg was non-plain in `orig`, and
+    // (b) any register NOT consumed in `(args, modes)` keeps its `cur` slot unchanged in `aout.slots`.
+    priv theorem apply_call_args_summary(
+        locals, bound: ℕ, all_args: List<Origin>, orig: Slots, args: List<Origin>, modes: List<ParamMode>, cur: Slots,
+        aout: ArgsOut,
+        h: apply_call_args(locals, bound, all_args, orig, args, modes, cur) = ArgsRes::ok(aout),
+        k: ℕ,
+    ):
+        (has_borrow_reg(args, modes, k) = true → slot_at(orig, k) = Slot::plain → Empty)
+            ∧ (has_consumed_reg(args, modes, k) = false → slot_at(aout.slots, k) = slot_at(cur, k))
+    {
+        match args generalizing (modes, cur, aout, h) {
+            [] => match modes generalizing (h) {
+                [] => {
+                    rw(apply_call_args) in h;
+                    have eq_s: cur = aout.slots := cong_fn(λ o => o.slots, args_res_ok_inj(h));
+                    ⟨λ hb => false_elim(impossible_ft(hb)), λ _ => { rw(-eq_s); Refl() }⟩
+                },
+                [_, .._] => { rw(apply_call_args) in h; args_res_refused_ne_ok(h) },
+            },
+            [a, ..as_] with (ih) => match modes generalizing (h) {
+                [] => { rw(apply_call_args) in h; args_res_refused_ne_ok(h) },
+                [m, ..ms] => {
+                    rw(apply_call_args) in h;
+                    match m generalizing (h) {
+                        plain => {
+                            let go: (h0: match apply_call_args(locals, bound, all_args, orig, as_, ms, cur) {
+                                refused(w) => ArgsRes::refused(w),
+                                ok(out) => ArgsRes::ok(ArgsOut::mk(out.slots, [None, ..out.forwarded])),
+                            } = ArgsRes::ok(aout)) → (has_borrow_reg([a, ..as_], [ParamMode::plain, ..ms], k) = true → slot_at(orig, k) = Slot::plain → Empty)
+                                ∧ (has_consumed_reg([a, ..as_], [ParamMode::plain, ..ms], k) = false → slot_at(aout.slots, k) = slot_at(cur, k)) :=
+                                λ h0 => match sub: apply_call_args(locals, bound, all_args, orig, as_, ms, cur) {
+                                    refused(_) => args_res_refused_ne_ok(h0),
+                                    ok(o2) => {
+                                        have eq_s: o2.slots = aout.slots :=
+                                            cong_fn(λ o => o.slots, args_res_ok_inj(h0));
+                                        have r := ih(ms, cur, o2, sub);
+                                        ⟨λ hb => r.left(hb), λ hc => { rw(-eq_s); r.right(hc) }⟩
+                                    },
+                                };
+                            match a generalizing (h) {
+                                reg(x) => if lt: x < bound {
+                                    rw(Condition::taken(lt)) in h;
+                                    match is_plain_slot(slot_at(orig, x)) {
+                                        false => args_res_refused_ne_ok(h),
+                                        true => go(h),
+                                    }
+                                } else {
+                                    rw(Condition::skipped(lt)) in h;
+                                    args_res_refused_ne_ok(h)
+                                },
+                                local(_) => args_res_refused_ne_ok(h),
+                                forwarded(_) => args_res_refused_ne_ok(h),
+                            }
+                        },
+                        borrow(tag, reads, steady) => match live_a: check_origin_live(locals, bound, orig, a) {
+                            Some(_) => args_res_refused_ne_ok(h),
+                            None => {
+                                have h_tail: match apply_call_args(locals, bound, all_args, orig, as_, ms, cur) {
+                                    refused(w) => ArgsRes::refused(w),
+                                    ok(out) => ArgsRes::ok(ArgsOut::mk(out.slots, [None, ..out.forwarded])),
+                                } = ArgsRes::ok(aout) := match slot_tag_matches(orig, a, tag) {
+                                    false => args_res_refused_ne_ok(h),
+                                    true => match reads generalizing (h) {
+                                        true => h,
+                                        false => match a generalizing (h) {
+                                            reg(x) => match slot_at(orig, x) {
+                                                borrowed(_, true, _) => args_res_refused_ne_ok(h),
+                                                borrowed(_, false, _) => match check_use_mode(locals, bound, orig, Origin::reg(x), steady) {
+                                                    Some(_) => args_res_refused_ne_ok(h),
+                                                    None => h,
+                                                },
+                                                plain => match check_use_mode(locals, bound, orig, Origin::reg(x), steady) {
+                                                    Some(_) => args_res_refused_ne_ok(h),
+                                                    None => h,
+                                                },
+                                                linear(_) => match check_use_mode(locals, bound, orig, Origin::reg(x), steady) {
+                                                    Some(_) => args_res_refused_ne_ok(h),
+                                                    None => h,
+                                                },
+                                            },
+                                            local(j) => match check_use_mode(locals, bound, orig, Origin::local(j), steady) {
+                                                Some(_) => args_res_refused_ne_ok(h),
+                                                None => h,
+                                            },
+                                            forwarded(i) => match check_use_mode(locals, bound, orig, Origin::forwarded(i), steady) {
+                                                Some(_) => args_res_refused_ne_ok(h),
+                                                None => h,
+                                            },
+                                        },
+                                    },
+                                };
+                                match sub: apply_call_args(locals, bound, all_args, orig, as_, ms, cur) {
+                                    refused(_) => args_res_refused_ne_ok(h_tail),
+                                    ok(o2) => {
+                                        have eq_s: o2.slots = aout.slots :=
+                                            cong_fn(λ o => o.slots, args_res_ok_inj(h_tail));
+                                        have r := ih(ms, cur, o2, sub);
+                                        ⟨
+                                            λ hb pk => {
+                                                rw(has_borrow_reg, is_borrow_mode) in hb;
+                                                match eka: eq_origin(a, Origin::reg(k)) {
+                                                    true => match a generalizing (eka, live_a) {
+                                                        reg(x) => {
+                                                            rw(eq_nat_sound(x, k, eka)) in live_a;
+                                                            origin_live_not_plain(locals, bound, orig, k, live_a, pk)
+                                                        },
+                                                        local(_) => impossible_ft(eka),
+                                                        forwarded(_) => impossible_ft(eka),
+                                                    },
+                                                    false => r.left(hb, pk),
+                                                }
+                                            },
+                                            λ hc => { rw(-eq_s); r.right(hc) },
+                                        ⟩
+                                    },
+                                }
+                            },
+                        },
+                        consume(tag) => match a generalizing (h) {
+                            reg(x) => if lt: x < bound {
+                                rw(Condition::taken(lt)) in h;
+                                let go: (h0: match apply_call_args(locals, bound, all_args, orig, as_, ms, set_slot(cur, x, Slot::plain)) {
+                                    refused(w) => ArgsRes::refused(w),
+                                    ok(out) => ArgsRes::ok(ArgsOut::mk(out.slots, [None, ..out.forwarded])),
+                                } = ArgsRes::ok(aout)) → (has_borrow_reg([Origin::reg(x), ..as_], [ParamMode::consume(tag), ..ms], k) = true → slot_at(orig, k) = Slot::plain → Empty)
+                                    ∧ (has_consumed_reg([Origin::reg(x), ..as_], [ParamMode::consume(tag), ..ms], k) = false → slot_at(aout.slots, k) = slot_at(cur, k)) :=
+                                    λ h0 => match sub: apply_call_args(locals, bound, all_args, orig, as_, ms, set_slot(cur, x, Slot::plain)) {
+                                        refused(_) => args_res_refused_ne_ok(h0),
+                                        ok(o2) => {
+                                            have eq_s: o2.slots = aout.slots :=
+                                                cong_fn(λ o => o.slots, args_res_ok_inj(h0));
+                                            have r := ih(ms, set_slot(cur, x, Slot::plain), o2, sub);
+                                            ⟨
+                                                λ hb => r.left(hb),
+                                                λ hc => {
+                                                    rw(has_consumed_reg, is_consuming_mode, eq_origin) in hc;
+                                                    have ne_kx: k = x → Empty :=
+                                                        λ e => { rw(e, eq_nat_refl(x)) in hc; impossible_tf(hc) };
+                                                    have hc_rest: has_consumed_reg(as_, ms, k) = false := match eqb: Nat::eq_bool(x, k) {
+                                                        true => false_elim(ne_kx(eq_nat_sound(x, k, eqb).symm)),
+                                                        false => hc,
+                                                    };
+                                                    rw(-eq_s);
+                                                    r.right(hc_rest).trans(slot_at_set_other(cur, x, k, Slot::plain, ne_kx))
+                                                },
+                                            ⟩
+                                        },
+                                    };
+                                match slot_at(orig, x) {
+                                    linear(ob) => match Nat::eq_bool(ob.tag, tag) {
+                                        false => args_res_refused_ne_ok(h),
+                                        true => match is_empty_origins(ob.deps) && is_empty_origins(ob.pins) {
+                                            false => args_res_refused_ne_ok(h),
+                                            true => match find_dep(orig, Origin::reg(x)) {
+                                                Some(_) => args_res_refused_ne_ok(h),
+                                                None => go(h),
+                                            },
+                                        },
+                                    },
+                                    plain => args_res_refused_ne_ok(h),
+                                    borrowed(_, _, _) => args_res_refused_ne_ok(h),
+                                }
+                            } else {
+                                rw(Condition::skipped(lt)) in h;
+                                args_res_refused_ne_ok(h)
+                            },
+                            local(_) => args_res_refused_ne_ok(h),
+                            forwarded(_) => args_res_refused_ne_ok(h),
+                        },
+                        merge_into(parent_idx, tag) => match a generalizing (h) {
+                            reg(x) => if lt: x < bound {
+                                rw(Condition::taken(lt)) in h;
+                                let go: (h0: match apply_call_args(locals, bound, all_args, orig, as_, ms, set_slot(cur, x, Slot::plain)) {
+                                    refused(w) => ArgsRes::refused(w),
+                                    ok(out) => ArgsRes::ok(ArgsOut::mk(out.slots, [None, ..out.forwarded])),
+                                } = ArgsRes::ok(aout)) → (has_borrow_reg([Origin::reg(x), ..as_], [ParamMode::merge_into(parent_idx, tag), ..ms], k) = true → slot_at(orig, k) = Slot::plain → Empty)
+                                    ∧ (has_consumed_reg([Origin::reg(x), ..as_], [ParamMode::merge_into(parent_idx, tag), ..ms], k) = false → slot_at(aout.slots, k) = slot_at(cur, k)) :=
+                                    λ h0 => match sub: apply_call_args(locals, bound, all_args, orig, as_, ms, set_slot(cur, x, Slot::plain)) {
+                                        refused(_) => args_res_refused_ne_ok(h0),
+                                        ok(o2) => {
+                                            have eq_s: o2.slots = aout.slots :=
+                                                cong_fn(λ o => o.slots, args_res_ok_inj(h0));
+                                            have r := ih(ms, set_slot(cur, x, Slot::plain), o2, sub);
+                                            ⟨
+                                                λ hb => r.left(hb),
+                                                λ hc => {
+                                                    rw(has_consumed_reg, is_consuming_mode, eq_origin) in hc;
+                                                    have ne_kx: k = x → Empty :=
+                                                        λ e => { rw(e, eq_nat_refl(x)) in hc; impossible_tf(hc) };
+                                                    have hc_rest: has_consumed_reg(as_, ms, k) = false := match eqb: Nat::eq_bool(x, k) {
+                                                        true => false_elim(ne_kx(eq_nat_sound(x, k, eqb).symm)),
+                                                        false => hc,
+                                                    };
+                                                    rw(-eq_s);
+                                                    r.right(hc_rest).trans(slot_at_set_other(cur, x, k, Slot::plain, ne_kx))
+                                                },
+                                            ⟩
+                                        },
+                                    };
+                                match all_args.get(parent_idx) {
+                                    None => args_res_refused_ne_ok(h),
+                                    Some(parent_orig) => match slot_at(orig, x) {
+                                        linear(ob) => match Nat::eq_bool(ob.tag, tag) {
+                                            false => args_res_refused_ne_ok(h),
+                                            true => match is_empty_origins(ob.pins) {
+                                                false => args_res_refused_ne_ok(h),
+                                                true => match same_origin_set(ob.deps, [parent_orig]) {
+                                                    false => args_res_refused_ne_ok(h),
+                                                    true => match find_dep(orig, Origin::reg(x)) {
+                                                        Some(_) => args_res_refused_ne_ok(h),
+                                                        None => go(h),
+                                                    },
+                                                },
+                                            },
+                                        },
+                                        plain => args_res_refused_ne_ok(h),
+                                        borrowed(_, _, _) => args_res_refused_ne_ok(h),
+                                    },
+                                }
+                            } else {
+                                rw(Condition::skipped(lt)) in h;
+                                args_res_refused_ne_ok(h)
+                            },
+                            local(_) => args_res_refused_ne_ok(h),
+                            forwarded(_) => args_res_refused_ne_ok(h),
+                        },
+                        unpin(tag) => match a generalizing (h) {
+                            reg(x) => if lt: x < bound {
+                                rw(Condition::taken(lt)) in h;
+                                let go: (h0: match apply_call_args(locals, bound, all_args, orig, as_, ms, set_slot(cur, x, Slot::plain)) {
+                                    refused(w) => ArgsRes::refused(w),
+                                    ok(out) => ArgsRes::ok(ArgsOut::mk(out.slots, [None, ..out.forwarded])),
+                                } = ArgsRes::ok(aout)) → (has_borrow_reg([Origin::reg(x), ..as_], [ParamMode::unpin(tag), ..ms], k) = true → slot_at(orig, k) = Slot::plain → Empty)
+                                    ∧ (has_consumed_reg([Origin::reg(x), ..as_], [ParamMode::unpin(tag), ..ms], k) = false → slot_at(aout.slots, k) = slot_at(cur, k)) :=
+                                    λ h0 => match sub: apply_call_args(locals, bound, all_args, orig, as_, ms, set_slot(cur, x, Slot::plain)) {
+                                        refused(_) => args_res_refused_ne_ok(h0),
+                                        ok(o2) => {
+                                            have eq_s: o2.slots = aout.slots :=
+                                                cong_fn(λ o => o.slots, args_res_ok_inj(h0));
+                                            have r := ih(ms, set_slot(cur, x, Slot::plain), o2, sub);
+                                            ⟨
+                                                λ hb => r.left(hb),
+                                                λ hc => {
+                                                    rw(has_consumed_reg, is_consuming_mode, eq_origin) in hc;
+                                                    have ne_kx: k = x → Empty :=
+                                                        λ e => { rw(e, eq_nat_refl(x)) in hc; impossible_tf(hc) };
+                                                    have hc_rest: has_consumed_reg(as_, ms, k) = false := match eqb: Nat::eq_bool(x, k) {
+                                                        true => false_elim(ne_kx(eq_nat_sound(x, k, eqb).symm)),
+                                                        false => hc,
+                                                    };
+                                                    rw(-eq_s);
+                                                    r.right(hc_rest).trans(slot_at_set_other(cur, x, k, Slot::plain, ne_kx))
+                                                },
+                                            ⟩
+                                        },
+                                    };
+                                match slot_at(orig, x) {
+                                    linear(ob) => match Nat::eq_bool(ob.tag, tag) {
+                                        false => args_res_refused_ne_ok(h),
+                                        true => match is_empty_origins(ob.pins) {
+                                            true => args_res_refused_ne_ok(h),
+                                            false => match same_origin_set(ob.deps, ob.pins) {
+                                                false => args_res_refused_ne_ok(h),
+                                                true => match find_dep(orig, Origin::reg(x)) {
+                                                    Some(_) => args_res_refused_ne_ok(h),
+                                                    None => go(h),
+                                                },
+                                            },
+                                        },
+                                    },
+                                    plain => args_res_refused_ne_ok(h),
+                                    borrowed(_, _, _) => args_res_refused_ne_ok(h),
+                                }
+                            } else {
+                                rw(Condition::skipped(lt)) in h;
+                                args_res_refused_ne_ok(h)
+                            },
+                            local(_) => args_res_refused_ne_ok(h),
+                            forwarded(_) => args_res_refused_ne_ok(h),
+                        },
+                        forward(tag) => match a generalizing (h) {
+                            reg(x) => if lt: x < bound {
+                                rw(Condition::taken(lt)) in h;
+                                match slot_at(orig, x) {
+                                    linear(ob) => match Nat::eq_bool(ob.tag, tag) {
+                                        false => args_res_refused_ne_ok(h),
+                                        true => match find_dep(orig, Origin::reg(x)) {
+                                            Some(_) => args_res_refused_ne_ok(h),
+                                            None => {
+                                                let go: (h0: match apply_call_args(locals, bound, all_args, orig, as_, ms, set_slot(cur, x, Slot::plain)) {
+                                                    refused(w) => ArgsRes::refused(w),
+                                                    ok(out) =>
+                                                        ArgsRes::ok(ArgsOut::mk(out.slots, [Some(ob), ..out.forwarded])),
+                                                } = ArgsRes::ok(aout)) → (has_borrow_reg([Origin::reg(x), ..as_], [ParamMode::forward(tag), ..ms], k) = true → slot_at(orig, k) = Slot::plain → Empty)
+                                                    ∧ (has_consumed_reg([Origin::reg(x), ..as_], [ParamMode::forward(tag), ..ms], k) = false → slot_at(aout.slots, k) = slot_at(cur, k)) :=
+                                                    λ h0 => match sub: apply_call_args(locals, bound, all_args, orig, as_, ms, set_slot(cur, x, Slot::plain)) {
+                                                        refused(_) => args_res_refused_ne_ok(h0),
+                                                        ok(o2) => {
+                                                            have eq_s: o2.slots = aout.slots :=
+                                                                cong_fn(λ o => o.slots, args_res_ok_inj(h0));
+                                                            have r := ih(ms, set_slot(cur, x, Slot::plain), o2, sub);
+                                                            ⟨
+                                                                λ hb => r.left(hb),
+                                                                λ hc => {
+                                                                    rw(has_consumed_reg, is_consuming_mode, eq_origin) in hc;
+                                                                    have ne_kx: k = x → Empty :=
+                                                                        λ e => { rw(e, eq_nat_refl(x)) in hc; impossible_tf(hc) };
+                                                                    have hc_rest: has_consumed_reg(as_, ms, k) = false := match eqb: Nat::eq_bool(x, k) {
+                                                                        true =>
+                                                                            false_elim(ne_kx(eq_nat_sound(x, k, eqb).symm)),
+                                                                        false => hc,
+                                                                    };
+                                                                    rw(-eq_s);
+                                                                    r.right(hc_rest).trans(slot_at_set_other(cur, x, k, Slot::plain, ne_kx))
+                                                                },
+                                                            ⟩
+                                                        },
+                                                    };
+                                                go(h)
+                                            },
+                                        },
+                                    },
+                                    plain => args_res_refused_ne_ok(h),
+                                    borrowed(_, _, _) => args_res_refused_ne_ok(h),
+                                }
+                            } else {
+                                rw(Condition::skipped(lt)) in h;
+                                args_res_refused_ne_ok(h)
+                            },
+                            local(_) => args_res_refused_ne_ok(h),
+                            forwarded(_) => args_res_refused_ne_ok(h),
+                        },
+                    }
+                },
+            },
+        }
+    }
+
+    // Lemma 1: Every `Slot::plain` slot in `start_slots(r)` receives exact `unit` under `load_callee_regs`.
+    priv theorem load_callee_regs_nil<A>(
+        unit: A, ms: List<ParamMode>, e_caller: Env<A>, idx: ℕ, cur_r: ℕ → A,
+    ): load_callee_regs(unit, [], ms, e_caller, idx, cur_r) = cur_r {
+        match ms {
+            [] => Refl(),
+            [_, .._] => Refl(),
+        }
+    }
+
+    priv theorem load_callee_regs_plain_strong<A>(
+        unit: A, args: List<Origin>, modes: List<ParamMode>, e_caller: Env<A>, bound, idx: ℕ, cur_s: Slots,
+        cur_r: ℕ → A,
+        slen: cur_s.len() = bound,
+        inv: ∀ k < bound, slot_at(cur_s, k) = Slot::plain → cur_r(k) = unit,
+        tail_unit: ∀ j: ℕ, idx <= j → cur_r(j) = unit,
+    ): ∀ k < bound, slot_at(load_params(modes, idx, cur_s), k) = Slot::plain
+        → load_callee_regs(unit, args, modes, e_caller, idx, cur_r)(k) = unit
+    {
+        match modes generalizing (args, idx, cur_s, cur_r, slen, inv, tail_unit) {
+            [] => inv,
+            [m, ..ms] with (ih) => {
+                let slot_m := match m {
+                    plain => Slot::plain,
+                    borrow(tag, reads, steady) => Slot::borrowed(tag, reads, steady),
+                    consume(tag) => Slot::linear(Obligation::standalone(tag)),
+                    merge_into(parent_idx, tag) => Slot::linear(Obligation::split_of(tag, Origin::reg(parent_idx))),
+                    unpin(tag) => Slot::linear(Obligation::pin_of(tag, Origin::forwarded(idx))),
+                    forward(tag) => Slot::linear(Obligation::mk(tag, [Origin::forwarded(idx)], [])),
+                };
+                have slen1: set_slot(cur_s, idx, slot_m).len() = bound := set_slot_len(cur_s, idx, slot_m).trans(slen);
+                match args {
+                    [] => {
+                        have inv1: ∀ k < bound, slot_at(set_slot(cur_s, idx, slot_m), k) = Slot::plain → cur_r(k) = unit :=
+                            λ k klt pk => match eq_dec(k, idx) {
+                                Inl(eq_ki) => { rw(eq_ki); tail_unit(idx, by omega) },
+                                Inr(ne_ki) =>
+                                    { rw(slot_at_set_other(cur_s, idx, k, slot_m, ne_ki)) in pk; inv(k, klt, pk) },
+                            };
+                        have sub :=
+                            ih([], Succ(idx), set_slot(cur_s, idx, slot_m), cur_r, slen1, inv1, λ j hj => tail_unit(j, by omega));
+                        λ k klt pk => {
+                            have hk := sub(k, klt, pk);
+                            rw(load_callee_regs_nil(unit, ms, e_caller, Succ(idx), cur_r)) in hk;
+                            hk
+                        }
+                    },
+                    [a, ..as_] => {
+                        let v := match m {
+                            plain => unit,
+                            _ => env_get(e_caller, a, unit),
+                        };
+                        have inv1: ∀ k < bound, slot_at(set_slot(cur_s, idx, slot_m), k) = Slot::plain → set_fn(cur_r, idx, v)(k) = unit :=
+                            λ k klt pk => match eq_dec(k, idx) {
+                                Inl(eq_ki) => {
+                                    rw(eq_ki, slot_at_set_same(cur_s, idx, slot_m, {
+                                        rw(slen);
+                                        rw(eq_ki) in klt;
+                                        klt
+                                    })) in pk;
+                                    rw(eq_ki, set_fn_same(cur_r, idx, v));
+                                    match m generalizing (pk) {
+                                        plain => Refl(),
+                                        borrow(_, _, _) => slot_borrowed_ne_plain(pk),
+                                        consume(_) => slot_linear_ne_plain(pk),
+                                        merge_into(_, _) => slot_linear_ne_plain(pk),
+                                        unpin(_) => slot_linear_ne_plain(pk),
+                                        forward(_) => slot_linear_ne_plain(pk),
+                                    }
+                                },
+                                Inr(ne_ki) => {
+                                    rw(slot_at_set_other(cur_s, idx, k, slot_m, ne_ki)) in pk;
+                                    rw(set_fn_other(cur_r, idx, k, v, ne_ki));
+                                    inv(k, klt, pk)
+                                },
+                            };
+                        have tu1: ∀ j: ℕ, Succ(idx) <= j → set_fn(cur_r, idx, v)(j) = unit := λ j hj => {
+                            have ne_ji: j = idx → Empty := λ e => by omega;
+                            rw(set_fn_other(cur_r, idx, j, v, ne_ji));
+                            tail_unit(j, by omega)
+                        };
+                        ih(as_, Succ(idx), set_slot(cur_s, idx, slot_m), set_fn(cur_r, idx, v), slen1, inv1, tu1)
+                    },
+                }
+            },
+        }
+    }
+
+    theorem load_callee_regs_plain<A>(
+        unit: A, args: List<Origin>, r: Routine, e_caller: Env<A>,
+    ): ∀ k < r.reg_bound, slot_at(start_slots(r), k) = Slot::plain
+        → load_callee_regs(unit, args, r.sig.params, e_caller, 0, λ _ => unit)(k) = unit
+    {
+        load_callee_regs_plain_strong(
+            unit,
+            args,
+            r.sig.params,
+            e_caller,
+            r.reg_bound,
+            0,
+            init_plain(r.reg_bound),
+            λ _ => unit,
+            len_replicate(r.reg_bound, Slot::plain),
+            λ _ _ _ => Refl(),
+            λ _ _ => Refl(),
+        )
+    }
+
+    // Helper: `consume_exit_returns` succeeds implies `ret_regs.len() = rets.len()` and
+    // every `ReturnMode::plain` position maps to an in-bounds `Slot::plain` exit register.
+    priv theorem get_not_in_nat(
+        xs: List<ℕ>, r0, r, j: ℕ,
+        h_not: has_nat(xs, r0) = false,
+        h_get: xs.get(j) = Some(r),
+    ): r = r0 → Empty {
+        match xs generalizing (j, h_not, h_get) {
+            [] => λ _ => Option::none_ne_some(h_get),
+            [x, ..rest] with (ih) => match j generalizing (h_get) {
+                0 => λ eq_r => {
+                    have ex: x = r := Option::some_inj(h_get);
+                    rw(has_nat, ex, eq_r, eq_nat_refl(r0)) in h_not;
+                    impossible_tf(h_not)
+                },
+                k + 1 => λ eq_r => {
+                    have h_rest: has_nat(rest, r0) = false := {
+                        rw(has_nat) in h_not;
+                        match eq_x: Nat::eq_bool(x, r0) {
+                            true => false_elim(impossible_tf(h_not)),
+                            false => h_not,
+                        }
+                    };
+                    ih(k, h_rest, h_get, eq_r)
+                },
+            },
+        }
+    }
+
+    priv theorem no_dup_parts(
+        r0: ℕ, rs: List<ℕ>,
+        nd: no_dup_nats([r0, ..rs]) = true,
+    ): (has_nat(rs, r0) = false) ∧ (no_dup_nats(rs) = true) {
+        rw(no_dup_nats) in nd;
+        match h: has_nat(rs, r0) {
+            true => false_elim(impossible_ft(nd)),
+            false => ⟨Refl(), nd⟩,
+        }
+    }
+
+    priv theorem consume_exit_returns_plain(
+        bound: ℕ, params: List<ParamMode>, ret_regs: List<ℕ>, rets: List<ReturnMode>, cur, rem: Slots,
+        nd: no_dup_nats(ret_regs) = true,
+        h: consume_exit_returns(bound, params, ret_regs, rets, cur) = StepOut::ok(rem),
+    ):
+        (ret_regs.len() = rets.len())
+            ∧ (∀ j: ℕ, ∀ r: ℕ, rets.get(j) = Some(ReturnMode::plain) → ret_regs.get(j) = Some(r) → (r < bound) ∧ (slot_at(cur, r) = Slot::plain))
+    {
+        match ret_regs generalizing (rets, cur, nd, h) {
+            [] => match rets generalizing (h) {
+                [] => ⟨Refl(), λ _ _ _ hg => Option::none_ne_some(hg)⟩,
+                [_, .._] => { rw(consume_exit_returns) in h; step_out_refused_ne_ok(h) },
+            },
+            [r0, ..rs] with (ih) => match rets generalizing (h) {
+                [] => { rw(consume_exit_returns) in h; step_out_refused_ne_ok(h) },
+                [rm0, ..rms] => {
+                    rw(consume_exit_returns) in h;
+                    have np := no_dup_parts(r0, rs, nd);
+                    if lt0: r0 < bound {
+                        rw(Condition::taken(lt0)) in h;
+                        match rm0 generalizing (h) {
+                            plain => match pl: is_plain_slot(slot_at(cur, r0)) {
+                                false => step_out_refused_ne_ok(h),
+                                true => {
+                                    have res := ih(rms, cur, np.right, h);
+                                    ⟨
+                                        cong_fn(λ n => Succ(n), res.left),
+                                        λ j r hm hr => match j generalizing (hm, hr) {
+                                            0 => {
+                                                have eq_r: r0 = r := Option::some_inj(hr);
+                                                rw(-eq_r);
+                                                ⟨lt0, is_plain_slot_sound(slot_at(cur, r0), pl)⟩
+                                            },
+                                            k + 1 => res.right(k, r, hm, hr),
+                                        },
+                                    ⟩
+                                },
+                            },
+                            fresh(tag) => {
+                                rw(expected_exit_ob) in h;
+                                match slot_at(cur, r0) {
+                                    linear(ob) => match first_local_in(ob.deps ++ ob.pins) {
+                                        Some(_) => step_out_refused_ne_ok(h),
+                                        None => match eq_obligation(ob, Obligation::standalone(tag)) {
+                                            false => step_out_refused_ne_ok(h),
+                                            true => {
+                                                have res := ih(rms, set_slot(cur, r0, Slot::plain), np.right, h);
+                                                ⟨
+                                                    cong_fn(λ n => Succ(n), res.left),
+                                                    λ j r hm hr => match j generalizing (hm, hr) {
+                                                        0 => false_elim(J(
+                                                            λ (x: Option<ReturnMode>, q: Some(ReturnMode::fresh(tag)) == x) => match x {
+                                                                Some(ReturnMode::plain) => Empty,
+                                                                _ => Unit,
+                                                            },
+                                                            Triv,
+                                                            hm,
+                                                        )),
+                                                        k + 1 => {
+                                                            have q := res.right(k, r, hm, hr);
+                                                            have ne_r := get_not_in_nat(rs, r0, r, k, np.left, hr);
+                                                            have pr0: slot_at(cur, r) = Slot::plain := {
+                                                                have qp := q.right;
+                                                                rw(slot_at_set_other(cur, r0, r, Slot::plain, ne_r)) in qp;
+                                                                qp
+                                                            };
+                                                            ⟨q.left, pr0⟩
+                                                        },
+                                                    },
+                                                ⟩
+                                            },
+                                        },
+                                    },
+                                    plain => step_out_refused_ne_ok(h),
+                                    borrowed(_, _, _) => step_out_refused_ne_ok(h),
+                                }
+                            },
+                            split_from(p, tag) => match expected_exit_ob(params, ReturnMode::split_from(p, tag)) {
+                                None => step_out_refused_ne_ok(h),
+                                Some(exp_ob) => match slot_at(cur, r0) {
+                                    linear(ob) => match first_local_in(ob.deps ++ ob.pins) {
+                                        Some(_) => step_out_refused_ne_ok(h),
+                                        None => match eq_obligation(ob, exp_ob) {
+                                            false => step_out_refused_ne_ok(h),
+                                            true => {
+                                                have res := ih(rms, set_slot(cur, r0, Slot::plain), np.right, h);
+                                                ⟨
+                                                    cong_fn(λ n => Succ(n), res.left),
+                                                    λ j r hm hr => match j generalizing (hm, hr) {
+                                                        0 => false_elim(J(
+                                                            λ (x: Option<ReturnMode>, q: Some(ReturnMode::split_from(p, tag)) == x) => match x {
+                                                                Some(ReturnMode::plain) => Empty,
+                                                                _ => Unit,
+                                                            },
+                                                            Triv,
+                                                            hm,
+                                                        )),
+                                                        k + 1 => {
+                                                            have q := res.right(k, r, hm, hr);
+                                                            have ne_r := get_not_in_nat(rs, r0, r, k, np.left, hr);
+                                                            have pr0: slot_at(cur, r) = Slot::plain := {
+                                                                have qp := q.right;
+                                                                rw(slot_at_set_other(cur, r0, r, Slot::plain, ne_r)) in qp;
+                                                                qp
+                                                            };
+                                                            ⟨q.left, pr0⟩
+                                                        },
+                                                    },
+                                                ⟩
+                                            },
+                                        },
+                                    },
+                                    plain => step_out_refused_ne_ok(h),
+                                    borrowed(_, _, _) => step_out_refused_ne_ok(h),
+                                },
+                            },
+                            pin_of(p, tag) => match expected_exit_ob(params, ReturnMode::pin_of(p, tag)) {
+                                None => step_out_refused_ne_ok(h),
+                                Some(exp_ob) => match slot_at(cur, r0) {
+                                    linear(ob) => match first_local_in(ob.deps ++ ob.pins) {
+                                        Some(_) => step_out_refused_ne_ok(h),
+                                        None => match eq_obligation(ob, exp_ob) {
+                                            false => step_out_refused_ne_ok(h),
+                                            true => {
+                                                have res := ih(rms, set_slot(cur, r0, Slot::plain), np.right, h);
+                                                ⟨
+                                                    cong_fn(λ n => Succ(n), res.left),
+                                                    λ j r hm hr => match j generalizing (hm, hr) {
+                                                        0 => false_elim(J(
+                                                            λ (x: Option<ReturnMode>, q: Some(ReturnMode::pin_of(p, tag)) == x) => match x {
+                                                                Some(ReturnMode::plain) => Empty,
+                                                                _ => Unit,
+                                                            },
+                                                            Triv,
+                                                            hm,
+                                                        )),
+                                                        k + 1 => {
+                                                            have q := res.right(k, r, hm, hr);
+                                                            have ne_r := get_not_in_nat(rs, r0, r, k, np.left, hr);
+                                                            have pr0: slot_at(cur, r) = Slot::plain := {
+                                                                have qp := q.right;
+                                                                rw(slot_at_set_other(cur, r0, r, Slot::plain, ne_r)) in qp;
+                                                                qp
+                                                            };
+                                                            ⟨q.left, pr0⟩
+                                                        },
+                                                    },
+                                                ⟩
+                                            },
+                                        },
+                                    },
+                                    plain => step_out_refused_ne_ok(h),
+                                    borrowed(_, _, _) => step_out_refused_ne_ok(h),
+                                },
+                            },
+                            forwarded(p) => match expected_exit_ob(params, ReturnMode::forwarded(p)) {
+                                None => step_out_refused_ne_ok(h),
+                                Some(exp_ob) => match slot_at(cur, r0) {
+                                    linear(ob) => match first_local_in(ob.deps ++ ob.pins) {
+                                        Some(_) => step_out_refused_ne_ok(h),
+                                        None => match eq_obligation(ob, exp_ob) {
+                                            false => step_out_refused_ne_ok(h),
+                                            true => {
+                                                have res := ih(rms, set_slot(cur, r0, Slot::plain), np.right, h);
+                                                ⟨
+                                                    cong_fn(λ n => Succ(n), res.left),
+                                                    λ j r hm hr => match j generalizing (hm, hr) {
+                                                        0 => false_elim(J(
+                                                            λ (x: Option<ReturnMode>, q: Some(ReturnMode::forwarded(p)) == x) => match x {
+                                                                Some(ReturnMode::plain) => Empty,
+                                                                _ => Unit,
+                                                            },
+                                                            Triv,
+                                                            hm,
+                                                        )),
+                                                        k + 1 => {
+                                                            have q := res.right(k, r, hm, hr);
+                                                            have ne_r := get_not_in_nat(rs, r0, r, k, np.left, hr);
+                                                            have pr0: slot_at(cur, r) = Slot::plain := {
+                                                                have qp := q.right;
+                                                                rw(slot_at_set_other(cur, r0, r, Slot::plain, ne_r)) in qp;
+                                                                qp
+                                                            };
+                                                            ⟨q.left, pr0⟩
+                                                        },
+                                                    },
+                                                ⟩
+                                            },
+                                        },
+                                    },
+                                    plain => step_out_refused_ne_ok(h),
+                                    borrowed(_, _, _) => step_out_refused_ne_ok(h),
+                                },
+                            },
+                        }
+                    } else {
+                        rw(Condition::skipped(lt0)) in h;
+                        step_out_refused_ne_ok(h)
+                    }
+                },
+            },
+        }
+    }
+
+    // ## 4. Generic PCM composition theorems (arbitrary call depth, including recursion)
+
+    // Single Heather-to-Heather call transition powered by an inner `CallSpec` (for recursive calls):
+    // - Finds a Heather routine `r` in `P` with signature `sig`
+    // - Transfers caller PCM state into `e_cal0` (preserving `whole`)
+    // - Runs `r.body` via `Runs(d, P.sigs, inner_cs, ...)` to `Outcome::exited(way, ret_regs, e_cal_end)`
+    // - Installs returned & borrowed registers into `e2 = caller_post_env(...)` (preserving `whole`).
+    struct HeatherCallStep<A: Setoid>(
+        op as ⋄: A → A → A,
+        valid: A → Sort,
+        d: Pcm<A>(op, valid),
+        P: Prog,
+        inner_cs: CallSpec<A>(op, valid, d),
+        bound, locals: ℕ,
+        sig: Signature,
+        args: List<Origin>,
+        way: ℕ,
+        dsts: List<ℕ>,
+        e, e2: Env<A>,
+    ) {
+        id: ℕ,
+        r: Routine,
+        has_body: P.body(id) = Some(r),
+        sig_eq: P.sigs(id) = sig,
+        frame_in: A,
+        entry_conserves: whole(
+            op,
+            d.unit,
+            r.reg_bound,
+            r.locals,
+            Env::mk(load_callee_regs(d.unit, args, sig.params, e, 0, λ _ => d.unit), λ _ => d.unit, frame_in),
+        ) ≈ whole(op, d.unit, bound, locals, e),
+        ret_regs: List<ℕ>,
+        e_cal_end: Env<A>,
+        callee_runs: Runs(
+            d, P.sigs, inner_cs, r.reg_bound, r.locals, r.body,
+        )(
+            Env::mk(load_callee_regs(d.unit, args, sig.params, e, 0, λ _ => d.unit), λ _ => d.unit, frame_in),
+            Outcome::exited(way, ret_regs, e_cal_end),
+        ),
+        post_eq: e2 = caller_post_env(d.unit, args, sig.params, dsts, ret_regs, e, e_cal_end),
+        exit_conserves: whole(op, d.unit, bound, locals, e2) ≈ whole(op, d.unit, r.reg_bound, r.locals, e_cal_end),
+    }
+
+    namespace ComposeProof<A: Setoid>({ op as ⋄: A → A → A }, { valid: A → Sort }, d: Pcm<A>(op, valid)) {
+        // Lemma 5: Installing callee return registers preserves `plain → ≈ d.unit` across `apply_call_returns`.
+        priv theorem apply_call_returns_plain(
+            bound: ℕ, args: List<Origin>, fw: List<Option<Obligation>>, dsts: List<ℕ>, rets: List<ReturnMode>,
+            ret_regs: List<ℕ>, cur, s_after: Slots, callee_regs, caller_regs: ℕ → A,
+            cl: cur.len() = bound,
+            h_len: ret_regs.len() = rets.len(),
+            h_cal: ∀ j: ℕ, ∀ r: ℕ, rets.get(j) = Some(ReturnMode::plain) → ret_regs.get(j) = Some(r) → callee_regs(r) ≈ d.unit,
+            h_cur: ∀ k < bound, slot_at(cur, k) = Slot::plain → caller_regs(k) ≈ d.unit,
+            h_ar: apply_call_returns(bound, args, fw, dsts, rets, cur) = StepOut::ok(s_after),
+        ): ∀ k < bound, slot_at(s_after, k) = Slot::plain
+            → install_returns(dsts, ret_regs, callee_regs, caller_regs)(k) ≈ d.unit
+        {
+            match dsts generalizing (rets, ret_regs, cur, caller_regs, cl, h_len, h_cal, h_cur, h_ar) {
+                [] => match rets generalizing (h_ar) {
+                    [] => {
+                        rw(apply_call_returns) in h_ar;
+                        have eq_s: cur = s_after := step_out_ok_inj(h_ar);
+                        λ k klt pk => { rw(-eq_s) in pk; h_cur(k, klt, pk) }
+                    },
+                    [_, .._] => { rw(apply_call_returns) in h_ar; step_out_refused_ne_ok(h_ar) },
+                },
+                [d0, ..ds] with (ih) => match rets generalizing (ret_regs, h_len, h_cal, h_ar) {
+                    [] => { rw(apply_call_returns) in h_ar; step_out_refused_ne_ok(h_ar) },
+                    [rm0, ..rms] => match ret_regs generalizing (h_len, h_cal) {
+                        [] => false_elim(by omega),
+                        [r0, ..rs] => {
+                            rw(apply_call_returns) in h_ar;
+                            have h_len1: rs.len() = rms.len() := by omega;
+                            have h_cal1: ∀ j: ℕ, ∀ r: ℕ, rms.get(j) = Some(ReturnMode::plain) → rs.get(j) = Some(r) → callee_regs(r) ≈ d.unit :=
+                                λ j r hm hr => h_cal(Succ(j), r, hm, hr);
+                            match cw: check_can_write(bound, cur, d0) {
+                                Some(_) => step_out_refused_ne_ok(h_ar),
+                                None => {
+                                    have d0_lt: d0 < bound := can_write_info(bound, cur, d0, cw).left;
+                                    match rm0 generalizing (h_cal, h_ar) {
+                                        plain => {
+                                            have u0: callee_regs(r0) ≈ d.unit := h_cal(0, r0, Refl(), Refl());
+                                            have h_cur1: ∀ k < bound, slot_at(cur, k) = Slot::plain → set_fn(caller_regs, d0, callee_regs(r0))(k) ≈ d.unit :=
+                                                λ k klt pk => match eq_dec(k, d0) {
+                                                    Inl(eq_kd) =>
+                                                        { rw(eq_kd, set_fn_same(caller_regs, d0, callee_regs(r0))); u0 },
+                                                    Inr(ne_kd) =>
+                                                        { rw(set_fn_other(caller_regs, d0, k, callee_regs(r0), ne_kd)); h_cur(k, klt, pk) },
+                                                };
+                                            ih(rms, rs, cur, set_fn(caller_regs, d0, callee_regs(r0)), cl, h_len1, h_cal1, h_cur1, h_ar)
+                                        },
+                                        fresh(tag) => {
+                                            let s1 := set_slot(cur, d0, Slot::linear(Obligation::standalone(tag)));
+                                            have h_cur1: ∀ k < bound, slot_at(s1, k) = Slot::plain → set_fn(caller_regs, d0, callee_regs(r0))(k) ≈ d.unit :=
+                                                λ k klt pk => match eq_dec(k, d0) {
+                                                    Inl(eq_kd) => {
+                                                        rw(eq_kd, slot_at_set_same(cur, d0, Slot::linear(Obligation::standalone(tag)), { rw(cl); d0_lt })) in pk;
+                                                        slot_linear_ne_plain(pk)
+                                                    },
+                                                    Inr(ne_kd) => {
+                                                        rw(slot_at_set_other(cur, d0, k, Slot::linear(Obligation::standalone(tag)), ne_kd)) in pk;
+                                                        rw(set_fn_other(caller_regs, d0, k, callee_regs(r0), ne_kd));
+                                                        h_cur(k, klt, pk)
+                                                    },
+                                                };
+                                            ih(rms, rs, s1, set_fn(caller_regs, d0, callee_regs(r0)), set_slot_len(cur, d0, _).trans(cl), h_len1, h_cal1, h_cur1, h_ar)
+                                        },
+                                        split_from(p, tag) => match args.get(p) {
+                                            None => step_out_refused_ne_ok(h_ar),
+                                            Some(po) => {
+                                                let s1 :=
+                                                    set_slot(cur, d0, Slot::linear(Obligation::split_of(tag, po)));
+                                                have h_cur1: ∀ k < bound, slot_at(s1, k) = Slot::plain → set_fn(caller_regs, d0, callee_regs(r0))(k) ≈ d.unit :=
+                                                    λ k klt pk => match eq_dec(k, d0) {
+                                                        Inl(eq_kd) => {
+                                                            rw(eq_kd, slot_at_set_same(cur, d0, Slot::linear(Obligation::split_of(tag, po)), { rw(cl); d0_lt })) in pk;
+                                                            slot_linear_ne_plain(pk)
+                                                        },
+                                                        Inr(ne_kd) => {
+                                                            rw(slot_at_set_other(cur, d0, k, Slot::linear(Obligation::split_of(tag, po)), ne_kd)) in pk;
+                                                            rw(set_fn_other(caller_regs, d0, k, callee_regs(r0), ne_kd));
+                                                            h_cur(k, klt, pk)
+                                                        },
+                                                    };
+                                                ih(rms, rs, s1, set_fn(caller_regs, d0, callee_regs(r0)), set_slot_len(cur, d0, _).trans(cl), h_len1, h_cal1, h_cur1, h_ar)
+                                            },
+                                        },
+                                        pin_of(p, tag) => match args.get(p) {
+                                            None => step_out_refused_ne_ok(h_ar),
+                                            Some(to) => {
+                                                let s1 := set_slot(cur, d0, Slot::linear(Obligation::pin_of(tag, to)));
+                                                have h_cur1: ∀ k < bound, slot_at(s1, k) = Slot::plain → set_fn(caller_regs, d0, callee_regs(r0))(k) ≈ d.unit :=
+                                                    λ k klt pk => match eq_dec(k, d0) {
+                                                        Inl(eq_kd) => {
+                                                            rw(eq_kd, slot_at_set_same(cur, d0, Slot::linear(Obligation::pin_of(tag, to)), { rw(cl); d0_lt })) in pk;
+                                                            slot_linear_ne_plain(pk)
+                                                        },
+                                                        Inr(ne_kd) => {
+                                                            rw(slot_at_set_other(cur, d0, k, Slot::linear(Obligation::pin_of(tag, to)), ne_kd)) in pk;
+                                                            rw(set_fn_other(caller_regs, d0, k, callee_regs(r0), ne_kd));
+                                                            h_cur(k, klt, pk)
+                                                        },
+                                                    };
+                                                ih(rms, rs, s1, set_fn(caller_regs, d0, callee_regs(r0)), set_slot_len(cur, d0, _).trans(cl), h_len1, h_cal1, h_cur1, h_ar)
+                                            },
+                                        },
+                                        forwarded(p) => match fw.get(p).bind(λ x => x) {
+                                            None => step_out_refused_ne_ok(h_ar),
+                                            Some(ob) => {
+                                                let s1 := set_slot(cur, d0, Slot::linear(ob));
+                                                have h_cur1: ∀ k < bound, slot_at(s1, k) = Slot::plain → set_fn(caller_regs, d0, callee_regs(r0))(k) ≈ d.unit :=
+                                                    λ k klt pk => match eq_dec(k, d0) {
+                                                        Inl(eq_kd) => {
+                                                            rw(eq_kd, slot_at_set_same(cur, d0, Slot::linear(ob), { rw(cl); d0_lt })) in pk;
+                                                            slot_linear_ne_plain(pk)
+                                                        },
+                                                        Inr(ne_kd) => {
+                                                            rw(slot_at_set_other(cur, d0, k, Slot::linear(ob), ne_kd)) in pk;
+                                                            rw(set_fn_other(caller_regs, d0, k, callee_regs(r0), ne_kd));
+                                                            h_cur(k, klt, pk)
+                                                        },
+                                                    };
+                                                ih(rms, rs, s1, set_fn(caller_regs, d0, callee_regs(r0)), set_slot_len(cur, d0, _).trans(cl), h_len1, h_cal1, h_cur1, h_ar)
+                                            },
+                                        },
+                                    }
+                                },
+                            }
+                        },
+                    },
+                },
+            }
+        }
+
+        // Core discharge theorem: ANY verified Heather callee automatically satisfies `CallSpec::preserves`!
+        theorem heather_call_preserves(
+            P: Prog,
+            hc: ProgChecked(P),
+            inner_cs: CallSpec<A>(op, valid, d), bound, locals: ℕ, sig: Signature, args: List<Origin>, way: ℕ,
+            dsts: List<ℕ>, s, s_after: Slots, e, e2: Env<A>,
+            slen: s.len() = bound,
+            cws: call_way_slots(locals, bound, sig, args, way, dsts, s) = Some(s_after),
+            plain_in: ∀ r < bound, slot_at(s, r) = Slot::plain → e.regs(r) ≈ d.unit,
+            valid_in: valid(whole(op, d.unit, bound, locals, e)),
+            step: HeatherCallStep(op, valid, d, P, inner_cs, bound, locals, sig, args, way, dsts, e, e2),
+        ):
+            (∀ r < bound, slot_at(s_after, r) = Slot::plain → e2.regs(r) ≈ d.unit)
+                ∧ valid(whole(op, d.unit, bound, locals, e2))
+        {
+            have chk := hc(step.id, step.r, step.has_body);
+            have rsig_eq: step.r.sig = sig := chk.left.trans(step.sig_eq);
+            let e_cal0 :=
+                Env::mk(load_callee_regs(d.unit, args, sig.params, e, 0, λ _ => d.unit), λ _ => d.unit, step.frame_in);
+            have cal_plain0: ∀ i < step.r.reg_bound, slot_at(start_slots(step.r), i) = Slot::plain → e_cal0.regs(i) ≈ d.unit :=
+                λ i ilt pi => {
+                    have eq_u := load_callee_regs_plain(d.unit, args, step.r, e, i, ilt, pi);
+                    rw(rsig_eq) in eq_u;
+                    rw(eq_u);
+                    A.refl(d.unit)
+                };
+            have cal_valid0: valid(whole(op, d.unit, step.r.reg_bound, step.r.locals, e_cal0)) :=
+                d.valid_respects(A.symm(step.entry_conserves), valid_in);
+            have cal_res := PcmProof::resource_sound(
+                d, P.sigs, inner_cs, step.r, chk.right, e_cal0, cal_plain0, cal_valid0,
+                Outcome::exited(way, step.ret_regs, step.e_cal_end), step.callee_runs,
+            );
+            let ⟨w2, rs2, e_end2, eq_out, ce2⟩ := cal_res;
+            have eq_w: way = w2 := cong_fn(
+                λ o => match o {
+                    exited(w, _, _) => w,
+                    _ => way,
+                },
+                eq_out,
+            );
+            have eq_rs: step.ret_regs = rs2 := cong_fn(
+                λ o => match o {
+                    exited(_, rs, _) => rs,
+                    _ => step.ret_regs,
+                },
+                eq_out,
+            );
+            have eq_end: step.e_cal_end = e_end2 := cong_fn(
+                λ o => match o {
+                    exited(_, _, en) => en,
+                    _ => step.e_cal_end,
+                },
+                eq_out,
+            );
+            rw(-eq_w, -eq_rs, -eq_end, rsig_eq) in ce2;
+            // Unpack `call_way_slots` on caller side and `check_exit` on callee side!
+            rw(call_way_slots) in cws;
+            match gw: sig.ways.get(way) {
+                None => Option::none_ne_some(cws),
+                Some(ws) => match ca: check_arg_aliasing(args, sig.params) {
+                    Some(_) => Option::none_ne_some(cws),
+                    None => match aa: apply_call_args(locals, bound, args, s, args, sig.params, s) {
+                        refused(_) => Option::none_ne_some(cws),
+                        ok(aout) => match nd: no_dup_nats(dsts) {
+                            false => Option::none_ne_some(cws),
+                            true => match ar: apply_call_returns(bound, args, aout.forwarded, dsts, ws.returns, aout.slots) {
+                                refused(_) => Option::none_ne_some(cws),
+                                ok(sa) => {
+                                    have eq_sa: sa = s_after := Option::some_inj(cws);
+                                    // Unpack callee's `ce2.exit_ok: check_exit(step.r.reg_bound, sig, way, step.ret_regs, ce2.exit_slots) = None`
+                                    have ex_ok := ce2.exit_ok;
+                                    rw(check_exit, gw) in ex_ok;
+                                    match nd_ret: no_dup_nats(step.ret_regs) {
+                                        false => Option::none_ne_some(ex_ok.symm),
+                                        true => match cer: consume_exit_returns(step.r.reg_bound, sig.params, step.ret_regs, ws.returns, ce2.exit_slots) {
+                                            refused(_) => Option::none_ne_some(ex_ok.symm),
+                                            ok(rem_s) => {
+                                                have cep :=
+                                                    consume_exit_returns_plain(step.r.reg_bound, sig.params, step.ret_regs, ws.returns, ce2.exit_slots, rem_s, nd_ret, cer);
+                                                have h_cal_unit: ∀ j: ℕ, ∀ r: ℕ, ws.returns.get(j) = Some(ReturnMode::plain) → step.ret_regs.get(j) = Some(r) → step.e_cal_end.regs(r) ≈ d.unit :=
+                                                    λ j r hm hr => {
+                                                        have q := cep.right(j, r, hm, hr);
+                                                        ce2.plain_unit(r, q.left, q.right)
+                                                    };
+                                                let e_clr :=
+                                                    Env::mk(clear_consumed_args(d.unit, args, sig.params, e.regs), e.locals, e.frame);
+                                                let e_restored :=
+                                                    restore_borrowed_args(args, sig.params, step.e_cal_end.regs, 0, e_clr);
+                                                have mid_unit: ∀ k < bound, slot_at(aout.slots, k) = Slot::plain → e_restored.regs(k) ≈ d.unit :=
+                                                    λ k klt pk => {
+                                                        have sum :=
+                                                            apply_call_args_summary(locals, bound, args, s, args, sig.params, s, aout, aa, k);
+                                                        have not_b: has_borrow_reg(args, sig.params, k) = false := match hb: has_borrow_reg(args, sig.params, k) {
+                                                            false => Refl(),
+                                                            true => {
+                                                                have not_c :=
+                                                                    no_borrow_and_consumed(args, sig.params, k, ca, hb);
+                                                                have eq_sk: slot_at(aout.slots, k) = slot_at(s, k) :=
+                                                                    sum.right(not_c);
+                                                                false_elim(sum.left(hb, eq_sk.symm.trans(pk)))
+                                                            },
+                                                        };
+                                                        rw(restore_borrowed_of_false(args, sig.params, step.e_cal_end.regs, 0, e_clr, k, not_b));
+                                                        match hc_k: has_consumed_reg(args, sig.params, k) {
+                                                            true =>
+                                                                { rw(clear_consumed_of_true(d.unit, args, sig.params, e.regs, k, hc_k)); A.refl(d.unit) },
+                                                            false => {
+                                                                rw(clear_consumed_of_false(d.unit, args, sig.params, e.regs, k, hc_k));
+                                                                plain_in(k, klt, sum.right(hc_k).symm.trans(pk))
+                                                            },
+                                                        }
+                                                    };
+                                                have alen :=
+                                                    apply_call_args_len(locals, bound, args, s, args, sig.params, s, aout, slen, aa);
+                                                have post_unit := apply_call_returns_plain(
+                                                    d, bound, args, aout.forwarded, dsts, ws.returns, step.ret_regs,
+                                                    aout.slots, sa, step.e_cal_end.regs, e_restored.regs,
+                                                    alen, cep.left, h_cal_unit, mid_unit, ar,
+                                                );
+                                                ⟨
+                                                    λ k klt pk => {
+                                                        rw(step.post_eq, caller_post_env);
+                                                        rw(-eq_sa) in pk;
+                                                        post_unit(k, klt, pk)
+                                                    },
+                                                    d.valid_respects(A.symm(step.exit_conserves), ce2.valid_whole),
+                                                ⟩
+                                            },
+                                        },
+                                    }
+                                },
+                            },
+                        },
+                    },
+                },
+            }
+        }
+
+        // Depth-indexed `CallSpec`:
+        // - depth 0: only leaf (`extern C` / syscall) calls via `LeafCS`
+        // - depth `Succ(n)`: either a leaf call via `LeafCS`, OR a Heather-to-Heather call
+        //   running a verified routine in `P` at depth `n` (supporting recursion and mutual recursion!).
+        fn prog_call_spec(
+            P: Prog,
+            hc: ProgChecked(P),
+            LeafCS: CallSpec<A>(op, valid, d),
+            depth: ℕ,
+        ) → CallSpec<A>(op, valid, d) {
+            match depth {
+                0 => LeafCS,
+                _ + 1 with (inner_cs) => CallSpec::mk(
+                    λ bound locals sig args way dsts e e2 =>
+                        LeafCS.runs(bound, locals, sig, args, way, dsts, e, e2)
+                            ∨ HeatherCallStep(op, valid, d, P, inner_cs, bound, locals, sig, args, way, dsts, e, e2),
+                    λ bound locals sig args way dsts s s_after e e2 slen cws plain_in valid_in run =>
+                        match run {
+                            Inl(leaf) =>
+                                LeafCS.preserves(bound, locals, sig, args, way, dsts, s, s_after, e, e2, slen, cws, plain_in, valid_in, leaf),
+                            Inr(hstep) =>
+                                heather_call_preserves(d, P, hc, inner_cs, bound, locals, sig, args, way, dsts, s, s_after, e, e2, slen, cws, plain_in, valid_in, hstep),
+                        },
+                ),
+            }
+        }
+
+        // Whole-program soundness theorem (`program_resource_sound`):
+        // Given a checked program `P` (`ProgChecked(P)`), a leaf `CallSpec` ONLY for FFI/syscall leaves,
+        // and ANY call-stack depth `depth: ℕ`, EVERY terminating run of ANY Heather routine `r` in `P`
+        // terminates via `Outcome::exited` with `CleanExit` (valid total PCM state, zero leaks, zero escaping pins).
+        theorem program_resource_sound(
+            P: Prog, hc: ProgChecked(P), LeafCS: CallSpec<A>(op, valid, d), depth: ℕ, id: ℕ, r: Routine,
+            has_body: P.body(id) = Some(r),
+            e0: Env<A>,
+            init_plain_unit: ∀ i < r.reg_bound, slot_at(start_slots(r), i) = Slot::plain → e0.regs(i) ≈ d.unit,
+            init_valid: valid(whole(op, d.unit, r.reg_bound, r.locals, e0)),
+            out: Outcome<A>,
+            run: Runs(d, P.sigs, prog_call_spec(d, P, hc, LeafCS, depth), r.reg_bound, r.locals, r.body)(e0, out),
+        ): ∃ way: ℕ, ∃ ret_regs: List<ℕ>, ∃ e_end: Env<A>,
+            (out = Outcome::exited(way, ret_regs, e_end))
+                ∧ CleanExit(op, valid, d, r.reg_bound, r.locals, r.sig, way, ret_regs, e_end)
+        {
+            PcmProof::resource_sound(
+                d, P.sigs, prog_call_spec(d, P, hc, LeafCS, depth),
+                r, hc(id, r, has_body).right, e0, init_plain_unit, init_valid, out, run,
+            )
+        }
+    }
+
+    // ## 5. Concrete verified multi-routine & recursive program example
+
+    namespace Example {
+        fn TAG_TX → ℕ { 4 }
+
+        // Routine 0 (leaf): `step_tx(consume TX) -> fresh TX`
+        // Routine 1 (leaf): `finish_tx(consume TX) -> ()`
+        // Routine 2 (Heather, recursive!): `countdown_tx(consume TX) -> ()`
+        //   branches: either `step_tx` + recursive call to `countdown_tx` (itself!) + exit,
+        //   or `finish_tx` + exit!
+        // Routine 3 (Heather caller): `run_tx_session() -> ()`
+        //   mints `TX`, calls recursive `countdown_tx`, exits cleanly!
+        fn sigs(id: ℕ) → Signature {
+            match id {
+                0 => Signature::mk([ParamMode::consume(TAG_TX)], [WaySpec::mk([ReturnMode::fresh(TAG_TX)])]),
+                1 => Signature::mk([ParamMode::consume(TAG_TX)], [WaySpec::mk([])]),
+                2 => Signature::mk([ParamMode::consume(TAG_TX)], [WaySpec::mk([])]),
+                3 => Signature::mk([], [WaySpec::mk([])]),
+                _ => Signature::mk([], [WaySpec::mk([])]),
+            }
+        }
+
+        fn r_countdown_tx → Routine {
+            Routine::mk(
+                sigs(2),
+                0,
+                2,
+                Code::branch(
+                    Code::seq(
+                        Code::call(Call::mk(0, [Origin::reg(0)]), [1]),
+                        Code::seq(
+                            // Self-recursive Heather-to-Heather call!
+                            Code::call(Call::mk(2, [Origin::reg(1)]), []),
+                            Code::exit(0, []),
+                        ),
+                    ),
+                    Code::seq(
+                        Code::call(Call::mk(1, [Origin::reg(0)]), []),
+                        Code::exit(0, []),
+                    ),
+                ),
+            )
+        }
+
+        fn r_run_tx_session → Routine {
+            Routine::mk(
+                sigs(3),
+                0,
+                1,
+                Code::seq(
+                    Code::op(Op::mint(0, TAG_TX)),
+                    Code::seq(
+                        Code::call(Call::mk(2, [Origin::reg(0)]), []),
+                        Code::exit(0, []),
+                    ),
+                ),
+            )
+        }
+
+        fn prog_tx → Prog {
+            Prog::mk(
+                sigs,
+                λ id => match id {
+                    2 => Some(r_countdown_tx),
+                    3 => Some(r_run_tx_session),
+                    _ => None,
+                },
+            )
+        }
+
+        theorem countdown_passes: check_routine(sigs, r_countdown_tx) = RoutineResult::passed { Refl() }
+
+        theorem session_passes: check_routine(sigs, r_run_tx_session) = RoutineResult::passed { Refl() }
+
+        theorem prog_tx_checked: ProgChecked(prog_tx) {
+            λ id r h => match id generalizing (h) {
+                0 => Option::none_ne_some(h),
+                1 => Option::none_ne_some(h),
+                2 => {
+                    have er: r_countdown_tx = r := Option::some_inj(h);
+                    rw(-er);
+                    ⟨Refl(), countdown_passes⟩
+                },
+                3 => {
+                    have er: r_run_tx_session = r := Option::some_inj(h);
+                    rw(-er);
+                    ⟨Refl(), session_passes⟩
+                },
+                _ + 4 => Option::none_ne_some(h),
+            }
+        }
+
+        // Whole-program soundness instantiated at Tier 0 (`Tickets::pcm`) for ANY recursion depth `depth`:
+        // only leaf routines 0 and 1 (`step_tx`/`finish_tx`) are in `LeafCS`; recursive Heather calls
+        // to `countdown_tx` are discharged automatically!
+        theorem tx_session_tickets_sound(
+            LeafCS: CallSpec<Tickets>(Tickets::join, Tickets::Valid, Tickets::pcm), depth: ℕ, e0: Env<Tickets>,
+            init_unit: ∀ i < r_run_tx_session.reg_bound, slot_at(start_slots(r_run_tx_session), i) = Slot::plain → e0.regs(i) ≈ Tickets::empty(),
+            init_valid: Tickets::Valid(whole(Tickets::join, Tickets::empty(), r_run_tx_session.reg_bound, r_run_tx_session.locals, e0)),
+            out: Outcome<Tickets>,
+            run: Runs(
+                Tickets::pcm,
+                prog_tx.sigs,
+                ComposeProof::prog_call_spec(Tickets::pcm, prog_tx, prog_tx_checked, LeafCS, depth),
+                r_run_tx_session.reg_bound,
+                r_run_tx_session.locals,
+                r_run_tx_session.body,
+            )(e0, out),
+        ): ∃ way: ℕ, ∃ ret_regs: List<ℕ>, ∃ e_end: Env<Tickets>,
+            (out = Outcome::exited(way, ret_regs, e_end))
+                ∧ CleanExit(Tickets::join, Tickets::Valid, Tickets::pcm, r_run_tx_session.reg_bound, r_run_tx_session.locals, r_run_tx_session.sig, way, ret_regs, e_end)
+        {
+            ComposeProof::program_resource_sound(
+                Tickets::pcm,
+                prog_tx,
+                prog_tx_checked,
+                LeafCS,
+                depth,
+                3,
+                r_run_tx_session,
+                Refl(),
+                e0,
+                init_unit,
+                init_valid,
+                out,
+                run,
+            )
+        }
+    }
+}

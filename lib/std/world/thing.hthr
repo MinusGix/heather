@@ -16,6 +16,8 @@ namespace Linux {
         read(file: BitVec(64), room: ℕ),
         // A file with this name, to read it. The name is looked up in the folder that the program is in.
         open(name: List<BitVec(8)>),
+        // A file with this name, to write it (creating or truncating it, mode 0o666).
+        open_write(name: List<BitVec(8)>),
         close(file: BitVec(64)),
         // What this clock says. The answer is in the buffer: 8 bytes of seconds and 8 of nanoseconds.
         time(clock: BitVec(64)),
@@ -99,6 +101,18 @@ namespace Thing {
             [a, ..rest] => {
                 self.answers := rest;
                 a
+            },
+        }
+    }
+
+    // An empty stream answers zero. Otherwise the call consumes one reply.
+    theorem progress(thing: Thing, r: Linux::Request):
+        ask(thing, r).fst.word = BitVec::of_nat(0) ∨ ask(thing, r).snd.answers.len() < thing.answers.len()
+    {
+        match thing {
+            Thing::mk(answers, asked) => match answers {
+                [] => Inl(Refl()),
+                [_, ..rest] => Inr(le_refl(Succ(rest.len()))),
             },
         }
     }

@@ -100,15 +100,35 @@ impl LspClient {
         }
     }
 
-    fn diagnostics(&mut self, uri: &str) -> Vec<Value> {
+    fn diagnostic_report(&mut self, uri: &str) -> Value {
         loop {
-            let msg = match self.notifications.pop_front() {
+            let mut msg = match self.notifications.pop_front() {
                 Some(m) => m,
                 None => self.receive(),
             };
             if msg["method"] == "textDocument/publishDiagnostics" && msg["params"]["uri"] == uri {
-                return msg["params"]["diagnostics"].as_array().unwrap().clone();
+                return msg["params"].take();
             }
+        }
+    }
+
+    fn diagnostics(&mut self, uri: &str) -> Vec<Value> {
+        self.diagnostic_report(uri)["diagnostics"].as_array().unwrap().clone()
+    }
+
+    fn diagnostics_for(&mut self, uri: &str, version: i64) -> Vec<Value> {
+        loop {
+            let params = self.diagnostic_report(uri);
+            let diags = params["diagnostics"].as_array().unwrap();
+            // A supervisor timeout reports just the interrupted declaration.
+            // The replacement worker checks the rest and names the version.
+            if params.get("version").is_none() {
+                assert_eq!(diags.len(), 1, "{params}");
+                assert!(diags[0]["message"].as_str().unwrap().contains("time limit"), "{params}");
+                continue
+            }
+            assert_eq!(params["version"], json!(version), "{params}");
+            return diags.clone();
         }
     }
 
@@ -359,6 +379,10 @@ fn unsaved_typing_and_unsaved_imported_overlay() {
     let helper_disk = "fn val() -> Nat { 7 }\n";
     let main_disk = "import helper;\nfn use_val() -> Nat { val() }\n";
     fs::write(&helper_path, helper_disk).unwrap();
+    // Make the disk copy old enough to trust its timestamp on a second
+    // read. It must never stand for the unsaved text after the close.
+    fs::File::options().write(true).open(&helper_path).unwrap()
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(60)).unwrap();
     fs::write(&main_path, main_disk).unwrap();
 
     let helper_uri = uri_of(&helper_path);
@@ -543,12 +567,7 @@ theorem after_slow: 1 == 2 { Refl() }
 
     let mut client = LspClient::start(&["--timeout-secs", "0.15"]);
     client.open(&uri, src);
-    let mut diags = client.diagnostics(&uri);
-    // The kernel can't be interrupted. On a busy machine it takes so long that the
-    // server starts its worker again, and first reports the slow one alone. A
-    // question is answered when the rest is checked too.
-    client.request(2, "textDocument/hover", at(&uri, 0, 4));
-    if client.notifications.iter().any(|m| m["method"] == "textDocument/publishDiagnostics") { diags = client.diagnostics(&uri); }
+    let diags = client.diagnostics_for(&uri, 1);
     assert_eq!(diags.len(), 2, "{diags:#?}");
     assert!(diags[0]["message"].as_str().unwrap().contains("time limit"), "{diags:#?}");
     assert!(diags[1]["message"].as_str().unwrap().contains("Refl()"), "{diags:#?}");
@@ -1371,7 +1390,7 @@ fn an_edit_elsewhere_goes_first_and_the_slow_file_is_finished_after_it() {
     assert_eq!(msg["params"]["uri"], json!(other_uri), "the slow file came first: {msg}");
     assert_eq!(msg["params"]["version"], json!(2));
     assert!(waited < Duration::from_secs(1), "{waited:?}");
-    let diags = client.diagnostics(&slow_uri);
+    let diags = client.diagnostics_for(&slow_uri, 1);
     let lines: Vec<_> = diags.iter().map(|d| d["range"]["start"]["line"].as_u64().unwrap()).collect();
     assert_eq!(lines.last(), Some(&5), "{diags:#?}");
     client.shutdown();

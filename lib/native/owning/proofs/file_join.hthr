@@ -1,0 +1,130 @@
+// Joining two executions. The continuation sees the earlier places kept
+// for it and the freshly returned values. Its own caller can only refer
+// to places that were already present before the first execution.
+import self::file_flow;
+
+namespace Native::Owning::InFiles {
+    theorem one_old(us: Ty, n: ℕ, now: FileNow, x: ℕ, lt: x < n):
+        Member(x, come_one(us, n, now).ours) → Member(x, now.ours)
+    {
+        rw(come_one);
+        match is_erased_ty(us) {
+            true => add_older(n, now.ours, true, x, lt),
+            false => match is_ch_block(us) {
+                true => add_older(n, now.ours, true, x, lt),
+                false => λ m => m,
+            },
+        }
+    }
+
+    theorem come_old(us: List<Ty>):
+        (n: ℕ) → (now: FileNow) → (x: ℕ) → x < n → Member(x, come(us)(n, now).ours) → Member(x, now.ours)
+    {
+        match us {
+            [] => λ _ _ _ _ m => m,
+            [u, ..us] with (ih) => λ n now x lt m =>
+                one_old(u, n, now, x, lt, ih(Succ(n), come_one(u, n, now), x, by omega, m)),
+        }
+    }
+
+    theorem behind_weight(
+        { d, e: Disk }, { pre: Streams → Streams }, { a: Shapes }, now: FileNow, { n: ℕ }, { keeps: List<ℕ> },
+        { xs: List<Atom> }, { us: List<Ty> },
+        f: Flow(d, e, pre, a, now.ours, keeps, xs),
+        low: Below(now.ours, n),
+        eq: kinds(xs) = us,
+        i: ℕ,
+    ): weight(put_shapes(xs)(n, a), behind(now, keeps, n, us).ours, i) = count(xs, i) + weight(a, keeps, i) {
+        rw(eq.symm);
+        come_weight(i, xs, a, n, behind_disk(now, keeps), λ x m => low(x, f.kept(x, m)))
+    }
+
+    theorem behind_fits(
+        { d, e: Disk }, { pre: Streams → Streams }, { a: Shapes }, now: FileNow, { n: ℕ }, { keeps: List<ℕ> },
+        { xs: List<Atom> }, { us: List<Ty> },
+        f: Flow(d, e, pre, a, now.ours, keeps, xs),
+        low: Below(now.ours, n),
+        fit: Fits(a, now.ours),
+        eq: kinds(xs) = us,
+    ): Fits(put_shapes(xs)(n, a), behind(now, keeps, n, us).ours) {
+        λ i => {
+            have same_ := behind_weight(now, f, low, eq, i);
+            have le := f.budget(i);
+            have bound := fit(i);
+            by omega
+        }
+    }
+
+    theorem join_flow(
+        { d, e, g: Disk }, { pre, next: Streams → Streams }, { a: Shapes }, now: FileNow, { n: ℕ },
+        { keeps, final_: List<ℕ> }, { xs, ys: List<Atom> }, { us: List<Ty> },
+        low: Below(now.ours, n),
+        old: Below(final_, n),
+        eq: kinds(xs) = us,
+        f: Flow(d, e, pre, a, now.ours, keeps, xs),
+        r: Flow(e, g, next, put_shapes(xs)(n, a), behind(now, keeps, n, us).ours, final_, ys),
+    ): Flow(d, g, λ s => pre(next(s)), a, now.ours, final_, ys) {
+        have kept: Within(final_, keeps) := λ x m =>
+            come_old(us, n, behind_disk(now, keeps), x, old(x, m), r.kept(x, m));
+        let older := put_older(xs, n, a);
+        Flow::mk(
+            Travel::both(d, e, g, pre, next, f.path, r.path),
+            λ x m => f.kept(x, kept(x, m)),
+            λ i => {
+                have start := behind_weight(now, f, low, eq, i);
+                have end_ := old_weight(older, i, final_, old);
+                have first := f.budget(i);
+                have second := r.budget(i);
+                by omega
+            },
+            λ i h s => {
+                have one: weight(a, now.ours, i) = 0 ∨ 0 < weight(a, keeps, i) := match h {
+                    Inl(z) => Inl(z),
+                    Inr(p) => Inr(subset_weight(a, i, keeps, final_, kept, p)),
+                };
+                let b := put_shapes(xs)(n, a);
+                let all := behind(now, keeps, n, us).ours;
+                have two: weight(b, all, i) = 0 ∨ 0 < weight(b, final_, i) := match h {
+                    Inl(z) => {
+                        have start: weight(b, all, i) = count(xs, i) + weight(a, keeps, i) :=
+                            behind_weight(now, f, low, eq, i);
+                        have le := f.budget(i);
+                        Inl(by omega)
+                    },
+                    Inr(p) => Inr({ rw(old_weight(older, i, final_, old)); p }),
+                };
+                Eq::trans(f.frame(i, one, next(s)), r.frame(i, two, s))
+            },
+        )
+    }
+
+    theorem join_exit(
+        { d, e, g: Disk }, { pre, next: Streams → Streams }, { a: Shapes }, now: FileNow, { n: ℕ }, { keeps: List<ℕ> },
+        { xs, ys: List<Atom> }, { us: List<Ty> }, { ls: List<List<ℕ>> }, { j: ℕ },
+        low: Below(now.ours, n),
+        labels: Labels(ls, n),
+        eq: kinds(xs) = us,
+        f: Flow(d, e, pre, a, now.ours, keeps, xs),
+        r: Exit(e, g, next, put_shapes(xs)(n, a), behind(now, keeps, n, us).ours, ls, j, ys),
+    ): Exit(d, g, λ s => pre(next(s)), a, now.ours, ls, j, ys) {
+        Exit::mk(r.keeps, r.which, join_flow(now, low, labels(j, r.keeps, r.which), eq, f, r.flow))
+    }
+
+    theorem exit_head(
+        { d, e: Disk }, { pre: Streams → Streams }, { a: Shapes }, { ours, keeps: List<ℕ> }, { xs: List<Atom> },
+        { ls: List<List<ℕ>> },
+        r: Exit(d, e, pre, a, ours, [keeps, ..ls], 0, xs),
+    ): Flow(d, e, pre, a, ours, keeps, xs) {
+        have eq: keeps = r.keeps := Option::some_inj(r.which);
+        rw(eq);
+        r.flow
+    }
+
+    theorem exit_tail(
+        { d, e: Disk }, { pre: Streams → Streams }, { a: Shapes }, { ours, keeps: List<ℕ> }, { xs: List<Atom> },
+        { ls: List<List<ℕ>> }, { j: ℕ },
+        r: Exit(d, e, pre, a, ours, [keeps, ..ls], Succ(j), xs),
+    ): Exit(d, e, pre, a, ours, ls, j, xs) {
+        Exit::mk(r.keeps, r.which, r.flow)
+    }
+}

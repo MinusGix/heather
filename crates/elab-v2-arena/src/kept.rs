@@ -120,6 +120,7 @@ impl Module {
         let unproved = |e: &Error| ["counterexample to ", "omega: unproved"].iter().any(|t| e.message.contains(t));
         if self.kept.borrow().on || original.resource || !unproved(&original) || !has_loop(ast, root)
             || self.library(LOOP, KEPT).is_none() { return Err(original) }
+        let _phase = trace::phase_of("elab", "retry_kept");
         let mut result = Err(original);
         // The editor shows the last try, and nothing of what was only guessed.
         let (noted, span) = (self.info.get_mut().clone(), ast[root].span);
@@ -712,7 +713,7 @@ impl Elab<'_, '_> {
     /// What is true because a loop kept it, about each state in scope and each
     /// one that the goal or a fact mentions, as `f::loop(n).run(start).i`.
     pub(super) fn kept_facts(&mut self, goal: E) -> Result<Vec<(E, E)>> {
-        let (mut out, n) = (vec![], self.ctx.len());
+        let (mut out, n) = (self.while_end_facts(self.ctx.len())?, self.ctx.len());
         if self.module.library(LOOP, KEPT).is_none() { return Ok(out) }
         let (mut todo, mut seen) = (vec![self.a.zonk(goal)?], heather_k1::hash::HashSet::default());
         for i in 0..n {
@@ -733,6 +734,24 @@ impl Elab<'_, '_> {
                 continue
             }
             todo.extend(self.a.get(x).children());
+        }
+        Ok(out)
+    }
+
+    fn while_end_facts(&mut self, outer: usize) -> Result<Vec<(E, E)>> {
+        let mut out = vec![];
+        for i in 0..self.while_facts.len() {
+            let len = self.while_facts[i].0.len();
+            let mut same = len <= outer;
+            for at in 0..len.min(outer) {
+                let (a, b) = (self.while_facts[i].0[at], self.ctx[at].1);
+                same = same && (a == b || self.a.alike(a, b)?);
+            }
+            if same {
+                let up = (outer - len) as u32;
+                let (pr, ty) = (self.while_facts[i].1, self.while_facts[i].2);
+                out.push((self.a.shift(pr, up)?, self.a.shift(ty, up)?));
+            }
         }
         Ok(out)
     }
@@ -761,6 +780,7 @@ impl Elab<'_, '_> {
         }
         if loops.is_empty() { return Ok(None) }
         let mut facts = self.claims_in_scope(d)?;
+        facts.extend(self.while_end_facts(outer)?);
         let before = self.ctx.clone();
         // Each state as a term over those before it.
         let mut states: Vec<E> = vec![];
@@ -967,14 +987,14 @@ impl Elab<'_, '_> {
 
     /// What is known about a state in scope, or what the entry says that has the
     /// proof for a loop around this place. In words for a message: `now.hi <= len(xs)`.
-    pub(super) fn kept_shown(&mut self, at: usize) -> Option<String> {
-        if self.kept_at.iter().any(|k| k.at == at) { return Some(self.format_local(self.ctx[at].1, at)) }
+    pub(super) fn kept_shown(&mut self, msg: &mut super::print::Message, at: usize) -> Option<String> {
+        if self.kept_at.iter().any(|k| k.at == at) { return Some(self.local_in_message(msg, self.ctx[at].1, at)) }
         self.ctx[at].0?;
         let state = self.a.kept_state_type(self.module, self.ctx[at].1)?;
         let (plain, family, x) = (self.a.shift(state.plain, 1).ok()?, self.a.shift(state.family, 1).ok()?, self.a.put(Var(0)).ok()?);
         let now = self.a.put(Global(state.id + NOW, state.levels)).and_then(|f| self.a.apply(f, &[plain, family, x])).ok()?;
         let claim = self.a.put(App(family, now)).ok()?;
-        Some(self.format_plain(claim, at + 1))
+        Some(self.plain_in_message(msg, claim, at + 1))
     }
 }
 

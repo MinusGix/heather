@@ -1,0 +1,158 @@
+// Charging each argument and each live place to the caller's streams. Using
+// remove_one also counts repetitions, including two aliases in the same call.
+import self::file_values;
+
+namespace Native::Owning::InFiles {
+    fn Shapes → Sort { ℕ → Atom }
+
+    fn Member(x: ℕ, xs: List<ℕ>) → Sort {
+        match xs {
+            [] => Empty,
+            [y, .._] with (rest) => (x = y) ∨ rest,
+        }
+    }
+
+    fn Within(xs, ys: List<ℕ>) → Sort { (x: ℕ) → Member(x, xs) → Member(x, ys) }
+
+    fn Below(xs: List<ℕ>, n: ℕ) → Sort { (x: ℕ) → Member(x, xs) → x < n }
+
+    fn Labels(ls: List<List<ℕ>>, n: ℕ) → Sort {
+        (j: ℕ) → (xs: List<ℕ>) → ls.get(j) = Some(xs) → Below(xs, n)
+    }
+
+    fn weight(a: Shapes, xs: List<ℕ>, i: ℕ) → ℕ {
+        match xs {
+            [] => 0,
+            [x, .._] with (rest) => owns(a(x), i) + rest,
+        }
+    }
+
+    fn Fits(a: Shapes, xs: List<ℕ>) → Sort { (i: ℕ) → weight(a, xs, i) <= 1 }
+
+    struct Split(a: Shapes, xs, taken, rest: List<ℕ>) {
+        here: Within(taken, xs),
+        left: Within(rest, xs),
+        sum: (i: ℕ) → weight(a, taken, i) + weight(a, rest, i) = weight(a, xs, i),
+    }
+
+    theorem split_one(a: Shapes, x: ℕ, xs: List<ℕ>):
+        (ys: List<ℕ>) → remove_one(xs, x) = Some(ys) → Split(a, xs, [x], ys)
+    {
+        match xs {
+            [] => λ _ no => Option::none_ne_some(no),
+            [y, ..xs] with (ih) => {
+                rw(remove_one);
+                if same_: y = x {
+                    λ ys is => {
+                        have eq: xs = ys := Option::some_inj(is);
+                        rw(eq.symm, same_);
+                        Split::mk(
+                            λ v h => match h {
+                                Inl(e) => Inl(e),
+                                Inr(no) => false_elim(no),
+                            },
+                            λ _ h => Inr(h),
+                            λ i => { rw(weight); by omega },
+                        )
+                    }
+                } else {
+                    λ ys is => {
+                        let cut := Option::map_split(_, _, _, is);
+                        let old := ih(cut.witness, cut.proof.left);
+                        rw(cut.proof.right.symm);
+                        Split::mk(
+                            λ v h => Inr(old.here(v, h)),
+                            λ v h => match h {
+                                Inl(e) => Inl(e),
+                                Inr(m) => Inr(old.left(v, m)),
+                            },
+                            λ i => {
+                                have s: (owns(a(x), i) + 0) + weight(a, cut.witness, i) = weight(a, xs, i) :=
+                                    old.sum(i);
+                                rw(weight);
+                                by omega
+                            },
+                        )
+                    }
+                }
+            },
+        }
+    }
+
+    theorem split_all(a: Shapes, vs: List<ℕ>): (xs, ys: List<ℕ>) → spend_all(vs)(xs) = Some(ys) → Split(a, xs, vs, ys) {
+        match vs {
+            [] => λ xs ys is => {
+                have eq: xs = ys := Option::some_inj(is);
+                rw(eq.symm);
+                Split::mk(λ _ no => false_elim(no), λ _ h => h, λ i => { rw(weight); by omega })
+            },
+            [v, ..vs] with (ih) => λ xs ys is => {
+                let cut := Option::bind_split(_, _, _, is);
+                let head := split_one(a, v, xs, cut.witness, cut.proof.left);
+                let tail := ih(cut.witness, ys, cut.proof.right);
+                Split::mk(
+                    λ w h => match h {
+                        Inl(e) => head.here(w, Inl(e)),
+                        Inr(m) => head.left(w, tail.here(w, m)),
+                    },
+                    λ w m => head.left(w, tail.left(w, m)),
+                    λ i => {
+                        have h: (owns(a(v), i) + 0) + weight(a, cut.witness, i) = weight(a, xs, i) := head.sum(i);
+                        have t := tail.sum(i);
+                        rw(weight);
+                        by omega
+                    },
+                )
+            },
+        }
+    }
+
+    theorem member_weight(a: Shapes, x, i: ℕ, xs: List<ℕ>): Member(x, xs) → owns(a(x), i) <= weight(a, xs, i) {
+        match xs {
+            [] => λ no => false_elim(no),
+            [y, ..xs] with (ih) => λ h => match h {
+                Inl(e) => { rw(e, weight); by omega },
+                Inr(m) => {
+                    have w := ih(m);
+                    rw(weight);
+                    by omega
+                },
+            },
+        }
+    }
+
+    theorem filtered(xs: List<ℕ>, keep: ℕ → Bool): Within(filter_ours(xs, keep), xs) {
+        match xs {
+            [] => λ _ no => false_elim(no),
+            [x, ..xs] with (ih) => {
+                rw(filter_ours);
+                match keep(x) {
+                    false => λ v m => Inr(ih(v, m)),
+                    true => λ v h => match h {
+                        Inl(e) => Inl(e),
+                        Inr(m) => Inr(ih(v, m)),
+                    },
+                }
+            },
+        }
+    }
+
+    theorem add_label(
+        { ls: List<List<ℕ>> }, { n: ℕ }, { xs: List<ℕ> },
+        h: Labels(ls, n),
+        b: Below(xs, n),
+    ): Labels([xs, ..ls], n) {
+        λ j => match j {
+            0 => λ ys is => {
+                have eq: xs = ys := Option::some_inj(is);
+                rw(eq.symm);
+                b
+            },
+            k + 1 => h(k),
+        }
+    }
+
+    theorem labels_more({ ls: List<List<ℕ>> }, { n, m: ℕ }, h: Labels(ls, n), more: n <= m): Labels(ls, m) {
+        λ j xs is v p => { have lt := h(j, xs, is, v, p); by omega }
+    }
+}

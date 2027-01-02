@@ -119,15 +119,15 @@ pub(super) struct Choice {
 }
 
 /// One routine's `by read` declaration and `register native`.
-fn declaration(c: &Chosen) -> String {
+fn declaration(c: &Chosen, split: bool) -> String {
     let name = decl_name(&c.path);
-    let kind = if c.uses_extern_c { "NativeOn" } else { "Native" };
+    let kind = if split || c.uses_extern_c { "NativeOn" } else { "Native" };
     format!("fn {name}::native → {kind}({}{}) {{ by read }}\n\nregister native {name}::native;\n\n", c.path, if c.called { "()" } else { "" })
 }
 
 /// All declarations in topological order, for standalone `--proof` files (`namespace chosen_routines`).
-pub(super) fn declarations(chosen: &[Chosen]) -> String {
-    chosen.iter().map(declaration).collect()
+pub(super) fn declarations(chosen: &[Chosen], split: bool) -> String {
+    chosen.iter().map(|c| declaration(c, split)).collect()
 }
 
 /// User-compilable libraries that live under `lib/native/` rather than compiler internals.
@@ -138,7 +138,7 @@ fn is_native_user_lib(name: &str) -> bool {
 /// Build one minimal-import, content-addressed virtual module per chosen routine.
 /// Library routines (whose defining module, type modules, bridge imports, and chosen callees are
 /// all library modules) get `library: true` so `k1-modules` caches and shares them in `workspace.library`.
-pub(super) fn units(files: &[files::Source], chosen: &[Chosen]) -> Vec<files::Source> {
+pub(super) fn units(files: &[files::Source], chosen: &[Chosen], split: bool) -> Vec<files::Source> {
     let file_map: HashMap<&str, &files::Source> = files.iter().map(|f| (f.name.as_str(), f)).collect();
     let mut unit_library: HashMap<String, bool> = HashMap::default();
     let mut out = Vec::with_capacity(chosen.len());
@@ -189,7 +189,8 @@ pub(super) fn units(files: &[files::Source], chosen: &[Chosen]) -> Vec<files::So
                 "native::text" => has_text,
                 "native::lines" => has_lines,
                 "native::arguments" => has_args,
-                "native::growing" | "native::room_vec" => has_memory,
+                "native::channels" => split,
+                "native::slots" | "native::growing" | "native::room_vec" => has_memory,
                 s if s.starts_with("native::owning::") => has_memory,
                 _ => false,
             };
@@ -228,7 +229,7 @@ pub(super) fn units(files: &[files::Source], chosen: &[Chosen]) -> Vec<files::So
         });
         unit_library.insert(name.clone(), is_library);
 
-        let mut text = if c.uses_extern_c {
+        let mut text = if split || c.uses_extern_c {
             String::from("import native::native::{ Native, NativeOn };\n")
         } else {
             String::from("import native::native::{ Native };\n")
@@ -237,9 +238,9 @@ pub(super) fn units(files: &[files::Source], chosen: &[Chosen]) -> Vec<files::So
             text += &format!("import {m};\n");
         }
         text += "\n";
-        text += &declaration(c);
+        text += &declaration(c, split);
 
-        out.push(files::Source { path: name.clone().into(), text, name, imports: imps, library: is_library, entry: false, refused: vec![] });
+        out.push(files::Source { path: name.clone().into(), text, name, imports: imps, library: is_library, entry: false, refused: vec![], ..Default::default() });
     }
     out
 }
@@ -304,6 +305,9 @@ pub(super) fn choosing<T>(
                             }
                             q.given.borrow_mut().extend(trial.given_types(i, &splittable_module));
                         }
+                        if q.has_resources {
+                            *q.resource_boundaries.borrow_mut() = resources::discover_boundaries(client, &trial, &found);
+                        }
                         let upfront = upfront_choice(&q, &found, &choice.useless);
                         if !upfront.chosen.is_empty() {
                             return Ok(Probed::Split(upfront, found));
@@ -322,6 +326,7 @@ pub(super) fn choosing<T>(
                     }
                     Ok(Ok(Probed::Split(upfront, found))) => {
                         given.append(&mut q.given.borrow_mut());
+                        base_q.resource_boundaries.borrow_mut().extend(q.resource_boundaries.borrow().iter().cloned());
                         for c in &found {
                             if c.uses_extern_c {
                                 base_q.extern_c_callers.borrow_mut().insert(c.path.clone());
@@ -470,7 +475,7 @@ fn upfront_choice(q: &Questions, discovered: &[ReachableCall], useless: &[String
             if let [only] = &direct[..] {
                 let single_caller = callers_of.get(only).is_some_and(|cs| cs.iter().all(|&caller| caller == exp.as_str()));
                 let modest = fns.at(only).is_some_and(|i| fns.whole_size(i, &[]) <= THIN_CALLEE_SIZE);
-                if single_caller && modest && !q.is_extern_path(only) { skip_thin.insert(*only); }
+                if single_caller && modest && !q.is_extern_path(only) && !q.is_resource_boundary(only) { skip_thin.insert(*only); }
             }
         }
     }
@@ -479,6 +484,10 @@ fn upfront_choice(q: &Questions, discovered: &[ReachableCall], useless: &[String
         if c.module.is_empty() || !c.callable || c.registered || useless.contains(&c.path) || skip_thin.contains(c.path.as_str()) {
             return false;
         }
+        // The open file holds the current disk and page. Restore them
+        // in the caller before the checked release boundary. Passing the
+        // stale disk itself would require two versions of one Linux stream.
+        if c.path == "std::world::disk::StandardDisk::close" { return false }
         // Compiler-generated `for`/`while` loop body helpers are compiled as part of their enclosing function.
         if function(&c.path).ends_with("::loop") { return false }
         if !callers_of.contains_key(c.path.as_str()) { return false }
@@ -536,6 +545,18 @@ fn upfront_choice(q: &Questions, discovered: &[ReachableCall], useless: &[String
             }
         } else if fns.at(&ext.path).is_none_or(|i| !fns.1.contains(&i)) {
             unprobed_externs.push(ext);
+        }
+    }
+
+    // Always select every eligible linear-resource / Option B boundary function so `by read`
+    // emits `Native::Code::call` boundaries for `Native::Resource::Bridge` verification.
+    if !q.resource_boundaries.borrow().is_empty() {
+        for c in discovered {
+            if eligible(c) && q.is_resource_boundary(&c.path) {
+                selected
+                    .entry(c.path.clone())
+                    .or_insert((c, "it is a linear resource boundary".to_owned()));
+            }
         }
     }
 
@@ -822,8 +843,7 @@ impl Functions {
         for file in q.files.iter().filter(|f| {
             splittable_module(&f.name) && (!f.library || is_native_user_lib(&f.name) || extra.contains(f.name.as_str()))
         }) {
-            let ast = parse_file(&file.text);
-            functions(&ast, &ast.roots, "", &mut |id, name| all.push(Function::of(&ast, id, file, &name)));
+            let ast = add_functions(file, &mut all);
             registered.extend(ast.decls.iter().filter_map(|d| match &d.kind.item {
                 Item::Register(_, path) => path.iter().map(|n| ast[n.kind]).collect::<Vec<_>>().join("::").strip_suffix("::native").map(|name| (file.name.clone(), name.to_owned())),
                 _ => None,
@@ -977,6 +997,16 @@ impl Function {
     }
 }
 
+/// A namespace can supply type parameters, as in `namespace RoomVec<A>`.
+/// Read those parameters just as the elaborator does, or a second attempt
+/// at splitting the program can try to compile `pop` without a type.
+fn add_functions<'a>(file: &'a files::Source, all: &mut Vec<Function>) -> Ast<'a> {
+    let mut ast = parse_file(&file.text);
+    ast.splice_sections();
+    functions(&ast, &ast.roots, "", &mut |id, name| all.push(Function::of(&ast, id, file, &name)));
+    ast
+}
+
 /// Every `fn` of a file with its name there.
 fn functions(ast: &Ast<'_>, ids: &[DeclId], scope: &str, found: &mut dyn FnMut(DeclId, String)) {
     for &id in ids {
@@ -990,4 +1020,20 @@ fn functions(ast: &Ast<'_>, ids: &[DeclId], scope: &str, found: &mut dyn FnMut(D
             _ => {}
         }
     }
+}
+
+#[test]
+fn splitting_preserves_types_supplied_by_a_namespace() {
+    let file = files::Source {
+        name: "stack".into(), path: "stack.hthr".into(), imports: vec![],
+        text: "namespace Stack<A> { fn top(x: A) → A { x } fn count(n: u64) → u64 { n } }".into(),
+        library: false, entry: true, refused: vec![], ..Default::default()
+    };
+    let mut all = Vec::new();
+    let ast = add_functions(&file, &mut all);
+    assert!(ast.errors.is_empty());
+    let call = "stack::Stack::top<ReadFile>".to_owned();
+    let fs = Functions(all, HashSet::default(), vec![call.clone()], None);
+    assert_eq!(fs.closed(0), [call]);
+    assert_eq!(fs.closed(1), ["stack::Stack::count"]);
 }

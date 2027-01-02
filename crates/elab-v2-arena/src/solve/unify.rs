@@ -247,22 +247,31 @@ impl Arena {
         result
     }
     pub(crate) fn check_occurs(&mut self, m: MetaId, start: usize) -> Result<()> {
-        while self.stack.len() > start {
-            self.tick(0)?;
-            let e = self.stack.pop().unwrap();
-            if !self.about[e.index()].holes { continue }
-            if let Meta(id) = self.get(e) {
-                ensure(id != m, "occurs check")?;
-                self.stack.extend(self.slots[id.0 as usize].solution);
-            } else {
-                self.stack.extend(self.get(e).children());
+        let mut seen = std::mem::take(&mut self.seen);
+        seen.start();
+        let res = (|| -> Result<()> {
+            while self.stack.len() > start {
+                let e = self.stack.pop().unwrap();
+                if !self.about[e.index()].holes || !seen.insert(e) { continue }
+                self.tick(0)?;
+                if let Meta(id) = self.get(e) {
+                    ensure(id != m, "occurs check")?;
+                    self.stack.extend(self.slots[id.0 as usize].solution);
+                } else {
+                    self.stack.extend(self.get(e).children());
+                }
             }
-        }
-        Ok(())
+            Ok(())
+        })();
+        self.seen = seen;
+        res
     }
     pub(crate) fn same(&mut self, a: ExprId, b: ExprId) -> Result<bool> {
+        if a == b { return Ok(true); }
         let mut todo = vec![(a, b)];
+        let mut seen = HashSet::default();
         while let Some((x, y)) = todo.pop() {
+            if x == y || !seen.insert((x, y)) { continue; }
             self.tick(0)?;
             let (x, y) = (self.get(x), self.get(y));
             if x == y {
@@ -528,7 +537,7 @@ impl Arena {
                         // as the instance of an inner operation.
                         self.rollback(mark);
                         let (a, b) = (self.zonk(a)?, self.zonk(b)?);
-                        if self.about[a.index()].holes || self.about[b.index()].holes { result = self.wait(a, b, [None; 2]); }
+                        if self.about[a.index()].holes || self.about[b.index()].holes { result = self.wait(a, b, WaitFor::Any); }
                     }
                     (self.patient, self.proving) = before;
                     self.waiting[j].scope = std::mem::replace(&mut self.scope, scope);
@@ -820,15 +829,27 @@ impl Arena {
         self.waiting.iter().filter(|eq| eq.active).map(|eq| (eq.scope.clone(), [eq.lhs, eq.rhs])).collect()
     }
 
-    /// Compare these once one of their holes is filled, or once one of the
-    /// `blockers` is, if there are any.
-    pub(crate) fn wait(&mut self, a: ExprId, b: ExprId, blockers: [Option<MetaId>; 2]) -> Result<()> {
+    /// Compare these again when a hole is filled. Repeated uses of an
+    /// operation often ask for the same comparison before anything changes.
+    fn wait(&mut self, a: ExprId, b: ExprId, waiting_for: WaitFor) -> Result<()> {
+        let assigned = self.trail.len();
+        // Bound the search on unrelated equations. A live copy created
+        // under the same assignments already watches the same holes.
+        // Rollback removes the equation together with its watches.
+        if self.waiting.iter().rev().take(8).any(|e| {
+            e.active && e.lhs == a && e.rhs == b && e.assigned == assigned
+                && e.waiting_for == waiting_for && e.proof == self.proving
+                && e.about.is_none() && e.scope == self.scope
+        }) {
+            return Ok(())
+        }
         let equation = self.waiting.len();
         self.waiting.push(Equation {
             about: None,
             scope: self.scope.clone(),
             proof: self.proving,
-            instance: false,
+            assigned,
+            waiting_for,
             lhs: a,
             rhs: b,
             active: true,
@@ -836,26 +857,35 @@ impl Arena {
         // An argument can become a pattern variable before the head
         // itself is assigned, so watch the whole zonked equation.
         let mut todo = vec![];
-        for m in blockers.into_iter().flatten() { todo.push(self.put(Meta(m))?); }
-        if todo.is_empty() { todo.extend([a, b]); }
-        while let Some(x) = todo.pop() {
-            self.tick(0)?;
-            if !self.about[x.index()].holes { continue }
-            let x = self.solved(x);
-            if let Meta(meta) = self.get(x) {
-                let previous = self.slots[meta.0 as usize]
-                    .watch
-                    .replace(self.watches.len());
-                self.watches.push(Watch {
-                    meta,
-                    equation,
-                    previous,
-                });
-            } else {
-                todo.extend(self.get(x).children())
-            }
+        if let WaitFor::Heads(blockers) = waiting_for {
+            for m in blockers.into_iter().flatten() { todo.push(self.put(Meta(m))?); }
+        } else {
+            todo.extend([a, b]);
         }
-        Ok(())
+        let mut seen = std::mem::take(&mut self.seen);
+        seen.start();
+        let res = (|| -> Result<()> {
+            while let Some(x) = todo.pop() {
+                if !self.about[x.index()].holes || !seen.insert(x) { continue }
+                self.tick(0)?;
+                let x = self.solved(x);
+                if let Meta(meta) = self.get(x) {
+                    let previous = self.slots[meta.0 as usize]
+                        .watch
+                        .replace(self.watches.len());
+                    self.watches.push(Watch {
+                        meta,
+                        equation,
+                        previous,
+                    });
+                } else {
+                    todo.extend(self.get(x).children())
+                }
+            }
+            Ok(())
+        })();
+        self.seen = seen;
+        res
     }
     /// Whether a term in head normal form waits for a variable, and so doesn't
     /// show which value it is.
@@ -957,8 +987,7 @@ impl Arena {
             && differ(self.head_of(a), self.head_of(b))
         {
             ensure(!self.trying, crate::calls::UNDECIDED)?;
-            self.wait(a, b, [None; 2])?;
-            self.waiting.last_mut().unwrap().instance = true;
+            self.wait(a, b, WaitFor::Instance)?;
             return Ok(None);
         }
         // A hole takes a call as written below, so don't compute it first.
@@ -996,8 +1025,7 @@ impl Arena {
             let (b2, wb) = self.settle(module, b, d)?;
             if wa.is_some() != wb.is_some() && differ(self.head_of(a2), self.head_of(b2)) {
                 ensure(!self.trying, crate::calls::UNDECIDED)?;
-                self.wait(a2, b2, [None; 2])?;
-                self.waiting.last_mut().unwrap().instance = true;
+                self.wait(a2, b2, WaitFor::Instance)?;
                 return Ok(None);
             }
         }
@@ -1054,7 +1082,7 @@ impl Arena {
             ensure(defer, "non-pattern")?;
             // Calls are easiest to compare as they were written.
             let (a, b) = (self.zonk(original.0)?, self.zonk(original.1)?);
-            self.wait(a, b, blockers)?;
+            self.wait(a, b, if blocked { WaitFor::Heads(blockers) } else { WaitFor::Any })?;
             return Ok(None);
         }
         // Comparing the arguments of a recursion with those of a value can't help.
@@ -1065,7 +1093,7 @@ impl Arena {
                     ensure(!self.trying, crate::calls::UNDECIDED)?;
                     ensure(defer, "non-pattern")?;
                     let (a, b) = (self.zonk(original.0)?, self.zonk(original.1)?);
-                    self.wait(a, b, [None; 2])?;
+                    self.wait(a, b, WaitFor::Any)?;
                     return Ok(None);
                 }
                 // Nothing else fills the holes, so compute as far as it goes without them.
@@ -1108,6 +1136,22 @@ impl Arena {
                 let (head, before) = self.head_args(f);
                 self.compare_argument(module, head, before.len(), (x, y), d, defer).map(|()| None)
             }
+            // When only the right endpoints call the same function,
+            // try its arguments before unfolding the left endpoints. A
+            // failed argument comparison rolls back its assignments.
+            (Id(ta, l, r), Id(tb, x, y)) | (SEq(ta, l, r), SEq(tb, x, y))
+                if self.eager && !self.trying && r != y
+                    && (self.about[l.index()].holes || self.about[x.index()].holes)
+                    && (self.about[r.index()].holes || self.about[y.index()].holes)
+                    && matches!((self.head_of(r), self.head_of(y)), (Global(i, _), Global(j, _)) if i == j)
+                    && matches!((self.head_of(l), self.head_of(x)), (Global(i, _), Global(j, _)) if i != j) =>
+            {
+                self.compare(module, ta, tb, d + 1, defer)?;
+                let agreed = self.agree_by_arguments(module, r, y, d + 1, defer)?;
+                self.compare(module, l, x, d + 1, defer)?;
+                if !agreed { self.compare(module, r, y, d + 1, defer)?; }
+                Ok(None)
+            }
             (x, y) if x.tag() == y.tag() && x.children().len() != 0 => {
                 for (a, b) in x.children().zip(y.children()) { self.compare(module, a, b, d + 1, defer)?; }
                 Ok(None)
@@ -1121,3 +1165,73 @@ impl Arena {
     }
 }
 
+#[test]
+fn repeated_comparisons_wait_together() -> Result<()> {
+    let module = Module::default();
+    let mut a = Arena::default();
+    a.reset();
+    a.levels.raise(crate::GAS as usize);
+    let (nat, zero, one) = (a.put(Nat)?, a.put(Zero)?, a.put(Lit(1))?);
+    let x = a.fresh(&[], nat)?;
+    // Ordinary equations and those that already carry a site for a
+    // diagnostic remain separate. So do different scopes and proofs.
+    a.wait(x, zero, WaitFor::Any)?;
+    a.wait(x, zero, WaitFor::Instance)?;
+    a.note_waiting(1, || Awaited {
+        span: crate::Span { start: 0, end: 1 }, expected: zero, found: x, ctx: vec![],
+    });
+    a.wait(x, zero, WaitFor::Instance)?;
+    a.scope.push(nat);
+    a.wait(x, zero, WaitFor::Instance)?;
+    a.scope.pop();
+    a.proving = true;
+    a.wait(x, zero, WaitFor::Instance)?;
+    a.proving = false;
+    assert_eq!(a.open_count(), 5);
+    let watches = a.watches.len();
+    for _ in 0..20 { a.wait(x, zero, WaitFor::Instance)?; }
+    assert_eq!(a.watches.len(), watches);
+    assert_eq!(a.open_other(), 1);
+    assert_eq!(a.open_count(), 5);
+    // A wrong assignment wakes the equation and fails. Undoing it
+    // restores the watch, so a correct assignment settles everything.
+    assert!(a.attempt(&module, x, one, false).is_err());
+    assert_eq!(a.unsolved(x)?, 1);
+    assert_eq!(a.open_count(), 5);
+    a.attempt(&module, x, zero, false)?;
+    assert_eq!(a.open_count(), 0);
+    a.wait(x, zero, WaitFor::Instance)?;
+    assert_eq!(a.open_count(), 1);
+    a.match_waiting(&module)?;
+    assert_eq!(a.open_count(), 0);
+    Ok(())
+}
+
+#[test]
+fn an_equation_watches_the_holes_it_asked_for() -> Result<()> {
+    let module = Module::default();
+    let mut a = Arena::default();
+    a.reset();
+    a.levels.raise(crate::GAS as usize);
+    let (nat, zero) = (a.put(Nat)?, a.put(Zero)?);
+    let x = a.fresh(&[], nat)?;
+    let y = a.fresh(&[], nat)?;
+    let (Meta(i), Meta(j)) = (a.get(x), a.get(y)) else { unreachable!() };
+    let first = a.mark();
+    for _ in 0..2 {
+        a.wait(x, y, WaitFor::Any)?;
+        a.wait(x, y, WaitFor::Heads([Some(i), None]))?;
+        a.wait(x, y, WaitFor::Heads([None, Some(j)]))?;
+        a.wait(y, x, WaitFor::Any)?;
+    }
+    assert_eq!((a.open_count(), a.watches.len()), (4, 6));
+    a.rollback(first);
+    assert_eq!((a.open_count(), a.watches.len()), (0, 0));
+    a.wait(x, zero, WaitFor::Any)?;
+    a.attempt(&module, y, zero, false)?;
+    a.wait(x, zero, WaitFor::Any)?;
+    assert_eq!(a.open_count(), 2);
+    a.attempt(&module, x, zero, false)?;
+    assert_eq!(a.open_count(), 0);
+    Ok(())
+}

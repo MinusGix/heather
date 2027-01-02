@@ -15,9 +15,9 @@ use value::{Frame, Num, State, T, V, Val, ZERO};
 /// two constructors of its bits, which stand for 0 and 1 in that order.
 #[derive(Clone, Copy, Debug)]
 pub(in crate::arena) struct WordType {
-    nil: u32,
-    cons: u32,
-    bit: u32,
+    pub(super) nil: u32,
+    pub(super) cons: u32,
+    pub(super) bit: u32,
     /// The conversion from numbers, for writing words down.
     pub(in crate::arena) of_nat: Option<u32>,
 }
@@ -49,16 +49,16 @@ pub(in crate::arena) enum WordOp {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Word {
-    family: u32,
-    width: u32,
-    bits: Num,
+    pub(super) family: u32,
+    pub(super) width: u32,
+    pub(super) bits: Num,
 }
 /// What an operation needs to know about an argument.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Want { Number, Word, Bit }
 /// Longer words stay as they are written. Opening one bit by bit copies it
 /// each time.
-const MAX_WIDTH: u32 = 1 << 14;
+pub(super) const MAX_WIDTH: u32 = 1 << 14;
 
 impl WordOp {
     pub fn arity(self) -> usize {

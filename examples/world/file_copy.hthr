@@ -1,0 +1,42 @@
+// A streaming copy from the first path to the second. Use distinct files.
+// Opening the destination truncates it. Two different paths might still
+// name the same file. A later read or write error can leave a partial copy.
+import std::std;
+import std::world::split_disk;
+import std::world::copy;
+
+fn same_name(a, b: Text) → Bool {
+    if same: a.len() = b.len() {
+        for i in a.len() {
+            have fits: i < b.len() := by omega;
+            if a[i] ≠ b[i] {
+                return false;
+            }
+        }
+        true
+    } else {
+        false
+    }
+}
+
+fn copy_named(disk: &mut SplitDisk, from, to: Text) → Result<Unit, Error> {
+    if same_name(from, to) {
+        return Err(Error::no_sense);
+    }
+    let mut src := disk.open_buffered(from)?;
+    defer disk.close_buffered(src);
+    let mut dst := disk.open_write(to)?;
+    // Release both handles even if the copy fails. If it succeeds, report
+    // errors that the filesystem delayed until close.
+    let sent := copy(&mut src, &mut dst);
+    let closed := disk.close_write(dst);
+    sent.map_err(CopyError::why)?;
+    closed
+}
+
+fn main(args: List<Text>, disk: &mut SplitDisk) → Result<Unit, Error> {
+    match args {
+        [from, to] => copy_named(&mut disk, from, to),
+        _ => Err(Error::no_sense),
+    }
+}

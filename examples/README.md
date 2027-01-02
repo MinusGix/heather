@@ -22,13 +22,15 @@ target/release/heather check examples/first-steps/sums.hthr
 | [`records_and_sets.hthr`](first-steps/records_and_sets.hthr) | Records, custom `Order`/`Compare`, `SortedVec`, `BitSet`, `Show`, and `test theorem` |
 | [`sum.hthr`](first-steps/sum.hthr), [`main.c`](first-steps/main.c) | A function built to an object and called from C |
 
-[`world`](world) has programs that read files, print and ask, each with the theorem that
-its user would want. They use [`std::world`](../lib/std/world), which is explained in
+[`world`](world) has programs that read files, print and ask. They use [`std::world`](../lib/std/world), which is explained in
 [the outside world](../docs/language/outside-world-design.md).
 
 | File | Shows |
 |---|---|
 | [`cat.hthr`](world/cat.hthr) | Files one after the other, where one may be missing |
+| [`file_copy.hthr`](world/file_copy.hthr) | Stream a file into another with `copy(&mut src, &mut dst)` and check the final close. The destination is truncated, so use distinct files |
+| [`reverse_files.hthr`](world/reverse_files.hthr) | Open all paths, grow a `RoomVec<ReadFile>`, then print the files in reverse order. `defer disk.close_reads(files)` closes remaining handles on error |
+| [`paste_files.hthr`](world/paste_files.hthr) | Interleave lines from independently open files in argument order, including empty columns. Each line must fit the scratch page |
 | [`hgrep.hthr`](world/hgrep.hthr) | The lines with a word in them, of a file larger than memory, and what each exit status promises |
 | [`hlex.hthr`](world/hlex.hthr) | How many tokens of Heather a file has, of a file larger than memory, proved against [`lib/heather/syntax`](../lib/heather/syntax/lexer.hthr) (nesting, `u64` overflow, and exit status) and compiled to a native binary |
 | [`wc.hthr`](world/wc.hthr) | Lines, words and bytes, wherever the input is cut into pieces |
@@ -37,6 +39,20 @@ its user would want. They use [`std::world`](../lib/std/world), which is explain
 | [`timed.hthr`](world/timed.hthr) | How long the copying took, and that the number is about the copying |
 | [`world/shop.hthr`](world/shop.hthr) | Confirms orders, and has each one in its log before |
 | [`unheard.hthr`](world/unheard.hthr) | Refused: it writes, and nobody would hear that something went wrong |
+
+To try the streaming copy on x86-64 Linux, run these commands from the repository root.
+The new directory keeps both the executable and the copy away from the original.
+
+```sh
+d=$(mktemp -d target/copy.XXXXXXXX) && \
+  target/release/heather build examples/world/file_copy.hthr --out "$d/file_copy" --cache target/k1-cache && \
+  "$d/file_copy" examples/world/file_copy.hthr "$d/example.hthr" && \
+  cmp examples/world/file_copy.hthr "$d/example.hthr"
+```
+
+`cmp` prints nothing if the bytes match. Opening a destination for writing truncates it.
+Use distinct files. A link can point back to the source even when the names differ,
+and an error after opening the destination can leave a partial copy.
 
 [`mathematics/matrices.hthr`](mathematics/matrices.hthr) computes with matrices: the prices behind two bills, a parabola through three points,
 the weather in the long run, flights, and a puzzle with nine lights. [What the library has](../lib/std/linear/README.md) is listed there.

@@ -97,7 +97,7 @@ namespace Native {
     }
 
     theorem given_regs(c: Given): of_regs(c.convention()) {
-        Given::each(λ c => of_regs(c.convention()), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), c)
+        Given::each(λ c => of_regs(c.convention()), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), c)
     }
 
     // ## Pure-world behavior of hand-written routines
@@ -107,7 +107,9 @@ namespace Native {
             write(to) => to.lent(),
             receive => Lent::input,
             open => Lent::disk,
+            open_write => Lent::disk,
             fetch => Lent::disk,
+            write_file => Lent::disk,
             close => Lent::disk,
             more => Lent::memory,
         }
@@ -118,7 +120,9 @@ namespace Native {
             write(_) => [],
             receive => [Maybe::mk([first_own], [])],
             open => [],
+            open_write => [],
             fetch => [Maybe::mk([first_own], [])],
+            write_file => [],
             close => [],
             more => [],
         }
@@ -129,7 +133,9 @@ namespace Native {
             write(_) => Refl(),
             receive => Refl(),
             open => Refl(),
+            open_write => Refl(),
             fetch => Refl(),
+            write_file => Refl(),
             close => Refl(),
             more => Refl(),
         }
@@ -153,7 +159,9 @@ namespace Native {
             write(to) => not_in_head(to.lent().area(), [], j.area(), no),
             receive => not_in_head(Lent::input.area(), [first_own], j.area(), no),
             open => not_in_head(Lent::disk.area(), [], j.area(), no),
+            open_write => not_in_head(Lent::disk.area(), [], j.area(), no),
             fetch => not_in_head(Lent::disk.area(), [first_own], j.area(), no),
+            write_file => not_in_head(Lent::disk.area(), [], j.area(), no),
             close => not_in_head(Lent::disk.area(), [], j.area(), no),
             more => not_in_head(Lent::memory.area(), [], j.area(), no),
         }
@@ -167,7 +175,9 @@ namespace Native {
             write(_) => ((), (vw.fst, ())),
             receive => ((), (vw.fst, ((), ()))),
             open => ((), (vw.fst, ())),
+            open_write => ((), (vw.fst, ())),
             fetch => ((), (vw.fst, ((), ()))),
+            write_file => ((), (vw.fst, ())),
             close => ((), (vw.fst, ())),
             more => ((), (vw.fst, ())),
         }
@@ -188,8 +198,12 @@ namespace Native {
             receive =>
                 ((), (cong_fn(λ (t: Thing) => Thing::ask(t, LinuxCall::receive.request()(vs)).snd, vw.fst), ((), ()))),
             open => ((), (cong_fn(λ (t: Thing) => Thing::ask(t, LinuxCall::open.request()(vs)).snd, vw.fst), ())),
+            open_write =>
+                ((), (cong_fn(λ (t: Thing) => Thing::ask(t, LinuxCall::open_write.request()(vs)).snd, vw.fst), ())),
             fetch =>
                 ((), (cong_fn(λ (t: Thing) => Thing::ask(t, LinuxCall::fetch.request()(vs)).snd, vw.fst), ((), ()))),
+            write_file =>
+                ((), (cong_fn(λ (t: Thing) => Thing::ask(t, LinuxCall::write_file.request()(vs)).snd, vw.fst), ())),
             close =>
                 ((), (cong_fn(λ (t: Thing) => Thing::ask(t, LinuxCall::close.request()(vs)).snd, vw.fst), ())),
             more => ((), (cong_fn(λ (t: Thing) => Thing::ask(t, LinuxCall::more.request()(vs)).snd, vw.fst), ())),
@@ -216,7 +230,9 @@ namespace Native {
                     write(_) => Refl(),
                     receive => Refl(),
                     open => Refl(),
+                    open_write => Refl(),
                     fetch => Refl(),
+                    write_file => Refl(),
                     close => Refl(),
                     more => Refl(),
                 };
@@ -239,7 +255,9 @@ namespace Native {
                     write(_) => Refl(),
                     receive => Refl(),
                     open => Refl(),
+                    open_write => Refl(),
                     fetch => Refl(),
+                    write_file => Refl(),
                     close => Refl(),
                     more => Refl(),
                 };
@@ -297,7 +315,7 @@ namespace Native {
         h: own.Holds(la, c.bytes()),
     ): Low(la) {
         let first := λ (c: Given) => own.Holds(la, c.bytes()) → Low(la);
-        Given::each(first, λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), c)(h)
+        Given::each(first, λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), c)(h)
     }
 
     theorem WorldReturned::same_summary(

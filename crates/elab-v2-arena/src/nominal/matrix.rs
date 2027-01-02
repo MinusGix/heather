@@ -136,7 +136,9 @@ impl Elab<'_, '_> {
                     scopes.entry(p.kind.name.kind).or_default().push(self.ast[*body].span);
                 },
                 X::Block(stmts, _) => for &stmt in stmts {
-                    match self.ast[stmt].kind {
+                    let mut cur = stmt;
+                    while let s::Stmt::Defer(inner) = self.ast[cur].kind { cur = inner; }
+                    match self.ast[cur].kind {
                         s::Stmt::Bind { name, value, .. } => scopes.entry(name.kind).or_default()
                             .push(Span { start: self.ast[value].span.end, end: node.span.end }),
                         s::Stmt::For { capture, body, .. } => scopes.entry(capture.kind).or_default()
@@ -308,6 +310,19 @@ impl Elab<'_, '_> {
 
     /// A function without the arguments that it doesn't use.
     pub(crate) fn without_unused(&mut self, x: E, used: &[bool]) -> Result<E> {
+        // Remove a run of unused hypotheses in one walk of the rest of
+        // the arm. As for one unused hypothesis, Nat stands in for it
+        // in any remaining domains. Keep the single substitution cached.
+        if used.starts_with(&[false, false]) {
+            let count = used.iter().take_while(|&&b| !b).count();
+            let mut body = x;
+            for _ in 0..count {
+                let Lam(_, inside) = self.a.get(body) else { return Err("expected generalized arm".into()) };
+                body = inside;
+            }
+            let body = self.without_unused(body, &used[count..])?;
+            return self.a.instantiate(body, &vec![E::NAT; count])
+        }
         let [first, rest @ ..] = used else { return Ok(x) };
         let Lam(dom, body) = self.a.get(x) else { return Err("expected generalized arm".into()) };
         let body = self.without_unused(body, rest)?;

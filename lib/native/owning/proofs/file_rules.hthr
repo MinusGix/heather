@@ -1,0 +1,31 @@
+// Reserve only the eight source signatures that this pass handles.
+// In the result the Linux calls can use the ordinary built-in semantics.
+import self::file_open;
+import self::file_close;
+import self::file_fetch;
+import self::file_extract;
+
+namespace Native::Owning::InFiles {
+    struct Reserved(p: Program) {
+        open: p(ChannelCall::open_routine) = None,
+        open_write: p(ChannelCall::open_write_routine) = None,
+        read: p(ChannelCall::read_routine) = None,
+        write: p(ChannelCall::write_routine) = None,
+        close: p(ChannelCall::close_routine) = None,
+        allocate: p(ChannelCall::take_ch_block_routine) = None,
+        store: p(ChannelCall::write_ch_block_routine) = None,
+        extract: p(ChannelCall::take_ch_slot_routine) = None,
+    }
+
+    theorem handlers_right(p, q: Program, reserved: Reserved(p), free: Free(q)): Rules(p, q, handlers) {
+        ((channel_bound(p, ChannelCall::open, reserved.open, Refl(), Refl(), Refl()), open_right(q, free)),
+            ((channel_bound(p, ChannelCall::open_write, reserved.open_write, Refl(), Refl(), Refl()), open_write_right(q, free)),
+                ((channel_bound(p, ChannelCall::read, reserved.read, Refl(), Refl(), Refl()), read_right(q, free)),
+                    ((channel_bound(p, ChannelCall::write, reserved.write, Refl(), Refl(), Refl()), write_right(q, free)),
+                        ((channel_bound(p, ChannelCall::close, reserved.close, Refl(), Refl(), Refl()), close_right(q, free)),
+                            ((channel_bound(p, ChannelCall::take_ch_block, reserved.allocate, Refl(), Refl(), Refl()), allocate_right(q)),
+                                ((channel_bound(p, ChannelCall::write_ch_block, reserved.store, Refl(), Refl(), Refl()), store_right(q)),
+                                    ((channel_bound(p, ChannelCall::take_ch_slot, reserved.extract, Refl(), Refl(), Refl()), extract_right(q)),
+                                        ()))))))))
+    }
+}

@@ -12,7 +12,7 @@ use words::{Want, Word, WordOp};
 pub(super) struct V(u32);
 /// A delayed term.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) struct T(u32);
+pub(super) struct T(pub(super) u32);
 /// An environment. Its newest entry stands for `Var(0)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct N(u32);
@@ -46,10 +46,28 @@ pub(super) enum Val {
 
 /// How to compute a thunk. Kept after evaluation for writing terms back.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Src {
+pub(super) enum Src {
     Term(E, N),
     Node(Tag, [T; 4]),
     Done,
+}
+
+enum QuoteTask {
+    Thunk(T),
+    Val(V),
+    Sub(E, N, u32),
+    Finish(QuoteFinish),
+}
+
+enum QuoteFinish {
+    MemoThunk(T),
+    MemoSub(E, N, u32),
+    Node(Tag),
+    App(usize),
+    Bind(Tag),
+    Plus(Num),
+    Shift(u32),
+    SubNode(Tag, [u32; 4]),
 }
 #[derive(Clone, Copy, Debug)]
 struct Thunk {
@@ -123,7 +141,7 @@ pub(super) enum State {
 }
 use State::*;
 
-const NONE: T = T(u32::MAX);
+pub(super) const NONE: T = T(u32::MAX);
 const PAD: [T; 4] = [NONE; 4];
 /// Bound the memory of one declaration, counted in table rows.
 const MAX_CELLS: usize = 1 << 26;
@@ -223,6 +241,13 @@ pub(super) struct Values {
     val_keys: HashMap<V, u32>,
     pub(super) unfolded: HashMap<T, T>,
     pub(super) stuck_proj: HashSet<T>,
+    pub(super) in_vm_eval: bool,
+    pub(super) in_vm_recheck: bool,
+    pub(super) recheck_same: HashSet<(T, T)>,
+    pub(super) recheck_same_vals: HashSet<(V, V)>,
+    pub(super) vm_bailed: HashSet<E>,
+    pub(super) vm_thunk_bailed: HashSet<T>,
+    pub(super) vm_rt: vm::VmRuntime,
 }
 
 impl Values {
@@ -249,6 +274,10 @@ impl Values {
     }
     pub fn val(&self, v: V) -> Val { self.vals[v.0 as usize] }
     pub fn levels(&self, ls: Ls) -> &[u32] { &self.lists[ls as usize] }
+    pub(super) fn thunk_src(&self, t: T) -> Src { self.thunks[t.0 as usize].src }
+    pub(super) fn env_ls(&self, n: N) -> Ls { self.envs[n.0 as usize].ls }
+
+    pub(super) fn fresh_thunk_from_src(&mut self, src: Src) -> Result<T> { self.thunk(src, None) }
     pub fn value(&mut self, v: Val) -> Result<V> {
         self.room()?;
         self.vals.push(v);
@@ -277,6 +306,47 @@ impl Values {
         let (i, n) = (word(self.big.len())?, Arc::<[u64]>::from(n));
         self.big_ids.insert(n.clone(), i);
         self.big.push(n);
+        Ok(Num::Big(i))
+    }
+    pub fn number_slice(&mut self, mut n: &[u64]) -> Result<Num> {
+        while let [rest @ .., 0] = n {
+            n = rest;
+        }
+        match *n {
+            [] => return Ok(ZERO),
+            [w] => return Ok(Num::Small(w)),
+            _ => {}
+        }
+        if n.len() > MAX_WORDS { return Err(Error::Overflow); }
+        if let Some(&i) = self.big_ids.get(n) { return Ok(Num::Big(i)); }
+        self.big_words += n.len();
+        self.room()?;
+        let (i, arc) = (word(self.big.len())?, Arc::<[u64]>::from(n));
+        self.big_ids.insert(arc.clone(), i);
+        self.big.push(arc);
+        Ok(Num::Big(i))
+    }
+    pub(super) fn number_from_vm_heap(&mut self, off: usize) -> Result<Num> {
+        let len = self.vm_rt.heap[off] as usize;
+        let mut n = &self.vm_rt.heap[off + 1..off + 1 + len];
+        while let [rest @ .., 0] = n {
+            n = rest;
+        }
+        match *n {
+            [] => return Ok(ZERO),
+            [w] => return Ok(Num::Small(w)),
+            _ => {}
+        }
+        if n.len() > MAX_WORDS { return Err(Error::Overflow); }
+        if let Some(&i) = self.big_ids.get(n) { return Ok(Num::Big(i)); }
+        let words_len = n.len();
+        if self.vals.len() + self.thunks.len() + self.envs.len() + self.keys.len() + self.big_words + words_len > MAX_CELLS {
+            return Err(Error::Overflow);
+        }
+        self.big_words += words_len;
+        let (i, arc) = (word(self.big.len())?, Arc::<[u64]>::from(n));
+        self.big_ids.insert(arc.clone(), i);
+        self.big.push(arc);
         Ok(Num::Big(i))
     }
     pub fn words(&self, n: Num) -> Vec<u64> {
@@ -314,6 +384,23 @@ impl Values {
     pub fn known(&self, t: T) -> Option<V> { self.thunks[t.0 as usize].val }
     /// Record a value found through an unfolded copy.
     pub fn settle(&mut self, t: T, v: V) { self.thunks[t.0 as usize].val.get_or_insert(v); }
+    pub(super) fn has_closed(&self, e: E, ls: Ls) -> bool { self.closed.contains_key(&(e, ls)) }
+    /// Look up an already-evaluated closed term `(e, ls)` in the transaction cache.
+    pub(super) fn closed_known(&self, e: E, ls: Ls) -> Option<T> {
+        let &t = self.closed.get(&(e, ls))?;
+        self.known(t).is_some().then_some(t)
+    }
+    /// Record an evaluated closed term `(e, ls) -> v` in the transaction cache.
+    pub(super) fn settle_closed(&mut self, e: E, ls: Ls, v: V) -> Result<()> {
+        if let Some(&t) = self.closed.get(&(e, ls)) {
+            self.settle(t, v);
+            return Ok(());
+        }
+        let root = self.root(ls);
+        let t = self.thunk(Src::Term(e, root), Some(v))?;
+        self.closed.insert((e, ls), t);
+        Ok(())
+    }
     /// Delay a former whose operands are already delayed.
     pub fn node(&mut self, tag: Tag, xs: &[T]) -> Result<T> {
         let mut row = PAD;
@@ -346,7 +433,7 @@ impl Values {
         }
         Ok(n)
     }
-    fn lookup(&self, mut n: N, mut i: u32) -> Result<T> {
+    pub(super) fn lookup(&self, mut n: N, mut i: u32) -> Result<T> {
         loop {
             let e = self.envs[n.0 as usize];
             if e.t == NONE { return Err(Error::Unbound(i)); }
@@ -407,7 +494,7 @@ impl Arena {
         self.parts(e, Var).is_some_and(|[x, ..]| x.0 == i)
     }
     // Recognize the step of addition: λ _ ih. Succ ih.
-    fn succ_step(&self, step: E) -> bool {
+    pub(super) fn succ_step(&self, step: E) -> bool {
         self.parts(step, Lam)
             .and_then(|[_, ih, ..]| self.parts(ih, Lam))
             .and_then(|[_, body, ..]| self.parts(body, Succ))
@@ -429,7 +516,7 @@ impl Arena {
     // Recognize a step that adds a loop-invariant term on every iteration:
     //   λ _ ih. add c ih   or   λ _ ih. ElimNat _ ih (λ _ ih'. Succ ih') c
     // where `add` is syntactic addition and `c` mentions neither binder.
-    fn add_step(&self, step: E) -> Option<E> {
+    pub(super) fn add_step(&self, step: E) -> Option<E> {
         let lam = |e| self.parts(e, Lam).map(|[_, body, ..]| body);
         let body = lam(step).and_then(lam)?;
         let c = if let Some([_, base, inner, target]) = self.parts(body, ElimNat) {
@@ -450,7 +537,7 @@ impl Arena {
     //   λ k ih m. ElimNat M z (λ j _. ih j) m
     // While both numbers are positive only `ih j` survives, whatever the
     // base z is. No unfolding or conversion.
-    fn paired_step(&self, step: E) -> bool {
+    pub(super) fn paired_step(&self, step: E) -> bool {
         let lam = |e| self.parts(e, Lam).map(|[_, body, ..]| body);
         lam(step).and_then(lam).and_then(lam)
             .and_then(|body| self.parts(body, ElimNat))
@@ -467,7 +554,7 @@ impl Checker<'_> {
         self.f.charge(i as usize / 16)?;
         self.vm.lookup(n, i)
     }
-    fn level_in(&mut self, l: u32, ls: Ls) -> Result<u32> {
+    pub(super) fn level_in(&mut self, l: u32, ls: Ls) -> Result<u32> {
         if ls == 0 || self.db.levels[l as usize].const_only() {
             return Ok(l);
         }
@@ -528,12 +615,22 @@ impl Checker<'_> {
     pub(super) fn force(&mut self, t: T) -> Result<V> {
         match self.vm.known(t) {
             Some(v) => Ok(v),
-            None => self.run(Force(t), vec![]),
+            None => {
+                if let Some(v) = self.try_vm_force(t, false)? {
+                    return Ok(v);
+                }
+                self.run(Force(t), vec![])
+            }
         }
     }
 
     /// Force a term and sum any chained `Val::Plus` / `Succ` layers into a single literal.
     pub(super) fn force_nat(&mut self, t: T) -> Result<V> {
+        if self.vm.known(t).is_none()
+            && let Some(v) = self.try_vm_force(t, true)?
+        {
+            return Ok(v);
+        }
         self.run(Force(t), vec![Frame::Total(t, ZERO, t)])
     }
 
@@ -1319,13 +1416,13 @@ impl Checker<'_> {
             _ => Ok(None),
         }
     }
-    fn telescope(&mut self, ls: Ls, xs: &[T]) -> Result<N> {
+    pub(super) fn telescope(&mut self, ls: Ls, xs: &[T]) -> Result<N> {
         xs.iter().try_fold(self.vm.root(ls), |env, &x| self.vm.extend(env, x))
     }
 
     /// λ xs. builder (indices xs) (child xs), for each recursive field of a
     /// constructor, or for a recursive projection of a corecursor.
-    fn templates(&mut self, id: u32) -> Result<Arc<[Option<E>]>> {
+    pub(super) fn templates(&mut self, id: u32) -> Result<Arc<[Option<E>]>> {
         if let Some(t) = self.vm.templates.get(&id) { return Ok(t.clone()); }
         let mut out = vec![];
         match self.db.kinds.get(&id) {
@@ -1493,112 +1590,187 @@ impl Checker<'_> {
 
     /// Write a value back as a term in the current context, without
     /// evaluating anything inside it.
-    pub(super) fn quote(&mut self, v: V) -> Result<E> { self.quote_value(v, &mut HashMap::default()) }
-    pub(super) fn quote_delayed(&mut self, t: T) -> Result<E> { self.quote_thunk(t, &mut HashMap::default()) }
+    pub(super) fn quote(&mut self, v: V) -> Result<E> { self.quote_root(QuoteTask::Val(v)) }
+    pub(super) fn quote_delayed(&mut self, t: T) -> Result<E> { self.quote_root(QuoteTask::Thunk(t)) }
 
-    fn quote_thunk(&mut self, t: T, memo: &mut HashMap<T, E>) -> Result<E> {
-        if let Some(&e) = memo.get(&t) { return Ok(e); }
-        self.f.enter()?;
-        self.f.tick()?;
-        let Thunk { src, val, .. } = self.vm.thunks[t.0 as usize];
-        let e = match src {
-            Src::Term(e, env) => self.substitute(e, env, 0, memo, &mut HashMap::default())?,
-            Src::Node(tag, xs) => self.quote_node(tag, xs, memo)?,
-            Src::Done => self.quote_value(val.ok_or(Error::InvalidBlock)?, memo)?,
-        };
-        self.f.leave();
-        memo.insert(t, e);
-        Ok(e)
-    }
-    fn quote_node(&mut self, tag: Tag, xs: [T; 4], memo: &mut HashMap<T, E>) -> Result<E> {
-        let mut out = [E(0); 4];
-        for (y, &x) in out.iter_mut().zip(&xs[..tag.arity()]) {
-            *y = self.quote_thunk(x, memo)?;
-        }
-        self.db.make(tag, &out[..tag.arity()])
-    }
-    fn quote_value(&mut self, v: V, memo: &mut HashMap<T, E>) -> Result<E> {
-        self.f.tick()?;
-        match self.vm.val(v) {
-            Val::Var(v) => {
-                // Only context variables may leave the evaluator.
-                let i = self.vm.ctx.binary_search_by_key(&v, |l| l.var).map_err(|_| Error::Unbound(v))?;
-                self.db.var(word(self.vm.ctx.len() - 1 - i)?)
-            }
-            Val::Const(id, ls) => {
-                let args = self.vm.lists[ls as usize].clone();
-                self.db.push(Const, [id, 0, 0, 0], &args)
-            }
-            Val::App { .. } => {
-                let (head, xs) = self.vm.spine(v);
-                let mut e = self.quote_value(head, memo)?;
-                for x in xs {
-                    let x = self.quote_thunk(x, memo)?;
-                    e = self.db.make(App, &[e, x])?;
+    /// Iterative readback so deep values (such as 4096-byte pages built by the
+    /// bytecode VM as `Src::Done` chains) neither overflow the Rust stack nor
+    /// trip `Fuel::enter`. Still charges `self.f.tick()` per node and bounds
+    /// the worklist by `MAX_FRAMES`.
+    fn quote_root(&mut self, root: QuoteTask) -> Result<E> {
+        let mut memo: HashMap<T, E> = HashMap::default();
+        let mut done: HashMap<(E, N, u32), E> = HashMap::default();
+        let mut tasks = vec![root];
+        let mut out: Vec<E> = Vec::new();
+        while let Some(task) = tasks.pop() {
+            if tasks.len() > MAX_FRAMES { return Err(Error::Depth); }
+            match task {
+                QuoteTask::Thunk(t) => {
+                    if let Some(&e) = memo.get(&t) {
+                        out.push(e);
+                        continue;
+                    }
+                    self.f.tick()?;
+                    tasks.push(QuoteTask::Finish(QuoteFinish::MemoThunk(t)));
+                    let Thunk { src, val, .. } = self.vm.thunks[t.0 as usize];
+                    match src {
+                        Src::Term(e, env) => tasks.push(QuoteTask::Sub(e, env, 0)),
+                        Src::Node(tag, xs) => {
+                            tasks.push(QuoteTask::Finish(QuoteFinish::Node(tag)));
+                            for &x in xs[..tag.arity()].iter().rev() {
+                                tasks.push(QuoteTask::Thunk(x));
+                            }
+                        }
+                        Src::Done => tasks.push(QuoteTask::Val(val.ok_or(Error::InvalidBlock)?)),
+                    }
                 }
-                Ok(e)
-            }
-            Val::Bind { tag, dom, body, env } => {
-                let dom = self.quote_thunk(dom, memo)?;
-                let body = self.substitute(body, env, 1, memo, &mut HashMap::default())?;
-                self.db.make(tag, &[dom, body])
-            }
-            Val::Atom(Nat | Zero, _) => {
-                let Val::Atom(tag, _) = self.vm.val(v) else { unreachable!() };
-                self.db.make(tag, &[])
-            }
-            Val::Atom(tag, l) => self.db.at_level(tag, l),
-            Val::Lit(n) => self.db.number(&self.vm.words(n)),
-            // Show one successor, and keep the rest as a sum.
-            Val::Plus(n, x) => {
-                let x = self.quote_thunk(x, memo)?;
-                let n = self.minus(n, ONE)?;
-                let x = if n == ZERO { x } else {
-                    let n = self.db.number(&self.vm.words(n))?;
-                    self.db.sum(n, x)?
-                };
-                self.db.make(Succ, &[x])
-            }
-            Val::Node(tag, xs) => self.quote_node(tag, xs, memo),
-            Val::Word(w) => self.quote_word(w),
-        }
-    }
-    /// Replace the variables of `e` at or above `cut` by their entries.
-    fn substitute(
-        &mut self, e: E, env: N, cut: u32, memo: &mut HashMap<T, E>, done: &mut HashMap<(E, u32), E>,
-    ) -> Result<E> {
-        let ls = self.vm.envs[env.0 as usize].ls;
-        let mut n = self.db.node(e);
-        if ls == 0 && (n.loose_bvars <= cut || env == self.vm.env()) { return Ok(e); }
-        if let Some(&r) = done.get(&(e, cut)) { return Ok(r); }
-        self.f.enter()?;
-        self.f.tick()?;
-        let r = match n.tag {
-            Var if n.operands[0] < cut => e,
-            Var => {
-                let t = self.entry(env, n.operands[0] - cut)?;
-                let x = self.quote_thunk(t, memo)?;
-                self.db.shift_metered(x, cut, 0, &mut self.f)?
-            }
-            Const => {
-                let args = self.db.arguments(n).to_vec();
-                let args = args.into_iter().map(|l| self.level_in(l, ls)).collect::<Result<Vec<_>>>()?;
-                self.db.push(Const, [n.operands[0], 0, 0, 0], &args)?
-            }
-            Sort | Unit | Triv | Empty | SEmpty => {
-                let l = self.level_in(n.operands[0], ls)?;
-                self.db.at_level(n.tag, LevelId(l))?
-            }
-            tag => {
-                for (i, x) in n.operands[..tag.arity()].iter_mut().enumerate() {
-                    *x = self.substitute(E(*x), env, cut + tag.binds(i), memo, done)?.0;
+                QuoteTask::Val(v) => {
+                    self.f.tick()?;
+                    match self.vm.val(v) {
+                        Val::Var(v) => {
+                            // Only context variables may leave the evaluator.
+                            let i = self.vm.ctx.binary_search_by_key(&v, |l| l.var).map_err(|_| Error::Unbound(v))?;
+                            out.push(self.db.var(word(self.vm.ctx.len() - 1 - i)?)?);
+                        }
+                        Val::Const(id, ls) => {
+                            let args = self.vm.lists[ls as usize].clone();
+                            out.push(self.db.push(Const, [id, 0, 0, 0], &args)?);
+                        }
+                        Val::App { .. } => {
+                            let (head, xs) = self.vm.spine(v);
+                            tasks.push(QuoteTask::Finish(QuoteFinish::App(xs.len())));
+                            for x in xs.into_iter().rev() {
+                                tasks.push(QuoteTask::Thunk(x));
+                            }
+                            tasks.push(QuoteTask::Val(head));
+                        }
+                        Val::Bind { tag, dom, body, env } => {
+                            tasks.push(QuoteTask::Finish(QuoteFinish::Bind(tag)));
+                            tasks.push(QuoteTask::Sub(body, env, 1));
+                            tasks.push(QuoteTask::Thunk(dom));
+                        }
+                        Val::Atom(Nat | Zero, _) => {
+                            let Val::Atom(tag, _) = self.vm.val(v) else { unreachable!() };
+                            out.push(self.db.make(tag, &[])?);
+                        }
+                        Val::Atom(tag, l) => out.push(self.db.at_level(tag, l)?),
+                        Val::Lit(n) => out.push(self.db.number(&self.vm.words(n))?),
+                        // Show one successor, and keep the rest as a sum.
+                        Val::Plus(n, x) => {
+                            tasks.push(QuoteTask::Finish(QuoteFinish::Plus(n)));
+                            tasks.push(QuoteTask::Thunk(x));
+                        }
+                        Val::Node(tag, xs) => {
+                            tasks.push(QuoteTask::Finish(QuoteFinish::Node(tag)));
+                            for &x in xs[..tag.arity()].iter().rev() {
+                                tasks.push(QuoteTask::Thunk(x));
+                            }
+                        }
+                        Val::Word(w) => out.push(self.quote_word(w)?),
+                    }
                 }
-                self.db.push(tag, n.operands, &[])?
+                QuoteTask::Sub(e, env, cut) => {
+                    let ls = self.vm.envs[env.0 as usize].ls;
+                    let n = self.db.node(e);
+                    if ls == 0 && (n.loose_bvars <= cut || env == self.vm.env()) {
+                        out.push(e);
+                        continue;
+                    }
+                    if let Some(&r) = done.get(&(e, env, cut)) {
+                        out.push(r);
+                        continue;
+                    }
+                    self.f.tick()?;
+                    match n.tag {
+                        Var if n.operands[0] < cut => {
+                            done.insert((e, env, cut), e);
+                            out.push(e);
+                        }
+                        Var => {
+                            let t = self.entry(env, n.operands[0] - cut)?;
+                            tasks.push(QuoteTask::Finish(QuoteFinish::MemoSub(e, env, cut)));
+                            tasks.push(QuoteTask::Finish(QuoteFinish::Shift(cut)));
+                            tasks.push(QuoteTask::Thunk(t));
+                        }
+                        Const => {
+                            let args = self.db.arguments(n).to_vec();
+                            let args = args.into_iter().map(|l| self.level_in(l, ls)).collect::<Result<Vec<_>>>()?;
+                            let r = self.db.push(Const, [n.operands[0], 0, 0, 0], &args)?;
+                            done.insert((e, env, cut), r);
+                            out.push(r);
+                        }
+                        Sort | Unit | Triv | Empty | SEmpty => {
+                            let l = self.level_in(n.operands[0], ls)?;
+                            let r = self.db.at_level(n.tag, LevelId(l))?;
+                            done.insert((e, env, cut), r);
+                            out.push(r);
+                        }
+                        tag => {
+                            tasks.push(QuoteTask::Finish(QuoteFinish::MemoSub(e, env, cut)));
+                            tasks.push(QuoteTask::Finish(QuoteFinish::SubNode(tag, n.operands)));
+                            for (i, &x) in n.operands[..tag.arity()].iter().enumerate().rev() {
+                                tasks.push(QuoteTask::Sub(E(x), env, cut + tag.binds(i)));
+                            }
+                        }
+                    }
+                }
+                QuoteTask::Finish(fin) => match fin {
+                    QuoteFinish::MemoThunk(t) => {
+                        let e = *out.last().ok_or(Error::InvalidBlock)?;
+                        memo.insert(t, e);
+                    }
+                    QuoteFinish::MemoSub(e, env, cut) => {
+                        let r = *out.last().ok_or(Error::InvalidBlock)?;
+                        done.insert((e, env, cut), r);
+                    }
+                    QuoteFinish::Node(tag) => {
+                        let arity = tag.arity();
+                        let start = out.len() - arity;
+                        let e = self.db.make(tag, &out[start..])?;
+                        out.truncate(start);
+                        out.push(e);
+                    }
+                    QuoteFinish::App(argc) => {
+                        let start = out.len() - argc;
+                        let mut e = out[start - 1];
+                        for &x in &out[start..] {
+                            e = self.db.make(App, &[e, x])?;
+                        }
+                        out.truncate(start - 1);
+                        out.push(e);
+                    }
+                    QuoteFinish::Bind(tag) => {
+                        let body = out.pop().ok_or(Error::InvalidBlock)?;
+                        let dom = out.pop().ok_or(Error::InvalidBlock)?;
+                        out.push(self.db.make(tag, &[dom, body])?);
+                    }
+                    QuoteFinish::Plus(n) => {
+                        let x = out.pop().ok_or(Error::InvalidBlock)?;
+                        let n = self.minus(n, ONE)?;
+                        let x = if n == ZERO { x } else {
+                            let n = self.db.number(&self.vm.words(n))?;
+                            self.db.sum(n, x)?
+                        };
+                        out.push(self.db.make(Succ, &[x])?);
+                    }
+                    QuoteFinish::Shift(cut) => {
+                        let x = out.pop().ok_or(Error::InvalidBlock)?;
+                        out.push(self.db.shift_metered(x, cut, 0, &mut self.f)?);
+                    }
+                    QuoteFinish::SubNode(tag, mut ops) => {
+                        let arity = tag.arity();
+                        let start = out.len() - arity;
+                        for (dst, &src) in ops[..arity].iter_mut().zip(&out[start..]) {
+                            *dst = src.0;
+                        }
+                        out.truncate(start);
+                        out.push(self.db.push(tag, ops, &[])?);
+                    }
+                },
             }
-        };
-        self.f.leave();
-        done.insert((e, cut), r);
-        Ok(r)
+        }
+        debug_assert_eq!(out.len(), 1);
+        out.pop().ok_or(Error::InvalidBlock)
     }
 
     /// Enter a binder whose domain is a term in the current context.

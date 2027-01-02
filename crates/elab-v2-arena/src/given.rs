@@ -49,6 +49,9 @@ struct NativeRegs {
     equations: HashMap<u32, Vec<NativeEq>>,
 }
 
+/// Parts of one item that the native reader can put in a slot.
+enum SlotPart { Word(u64), Channel }
+
 impl Module {
     /// The generic functions that the functions in `f` call, with their types as one writes them.
     /// Only functions in modules of which `program` says so are looked into.
@@ -461,6 +464,7 @@ impl Module {
         if !fam.eta || fam.co { return None }
         let params_len = fam.params.len();
         if args.len() <= params_len { return None }
+        let is_pair = self.global_name(family).rsplit("::").next() == Some("Pair");
         let ctor = fam.first_constructor();
         let mut recv = args[params_len].clone();
         let mut fuel = Fuel::new(200_000);
@@ -480,6 +484,16 @@ impl Module {
                     return Some(out);
                 }
                 Node::Const(cid, clevels) => {
+                    // Never unfold `&mut` / Option B runtime functions or `Pair`-returning calls
+                    // through a projection (doing so skips them in the call graph and inlines
+                    // linear resource boundaries like `RoomVec::push` and `ReadFile::read_line`).
+                    if is_pair
+                        || self.lends.contains_key(cid)
+                        || self.resource_sigs.contains_key(cid)
+                        || self.is_linear_family(family)
+                    {
+                        return None;
+                    }
                     if let Some(&Some(body)) = self.definitions.get(*cid as usize) {
                         let Ok(mut next) = fuel.levels(&self.db.borrow().export(body).ok()?, clevels) else { return None };
                         let mut applied = 0;
@@ -548,7 +562,7 @@ impl Module {
             let name = self.global_name(*cid);
             if matches!(name.as_str(), "Operator::Order::le" | "Operator::Order::lt") { return true }
             let short = name.rsplit("::").next().unwrap_or(&name);
-            if matches!(short, "And" | "Or" | "Iff" | "Not" | "Exists" | "Eq" | "False" | "True" | "Le" | "Lt") {
+            if matches!(short, "And" | "Or" | "Iff" | "Not" | "Exists" | "Eq" | "False" | "True" | "Le" | "Lt" | "IsTrue" | "Written") {
                 return true;
             }
             let next = self.unfold_type_once(&cur);
@@ -577,7 +591,9 @@ impl Module {
         let (head, _) = unfolded.spine();
         matches!(&**head, Node::Const(hid, _) if {
             let n = self.global_name(*hid);
-            matches!(n.as_str(), "Loop" | "Loop::Loop" | "std::core::loop::Loop")
+            let short = n.rsplit("::").next().unwrap_or(&n);
+            matches!(short, "Loop" | "RoomVec" | "Slots")
+                || self.families.get(hid).is_some_and(|f| f.linear)
         })
     }
 
@@ -766,6 +782,11 @@ impl Module {
                 let Node::Const(cid, levels) = &**head else { return false };
                 let name = self.global_name(*cid);
                 let short = name.rsplit("::").next().unwrap_or(&name);
+                if self.is_library(*cid, "std::world::channel", "FilePool")
+                    || self.is_library(*cid, "std::world::channel", "FileChannel")
+                {
+                    return true;
+                }
                 match short {
                     "Bool" | "Unit" | "Thing" | "Linux" | "Space" => return true,
                     "Lanes" => return false,
@@ -775,10 +796,16 @@ impl Module {
                     "List" => {
                         return args.first().is_some_and(|elem| {
                             let elem = self.unfold_type(elem, 8);
+                            if self.machine_width(&elem).is_some() {
+                                return true;
+                            }
                             let (eh, eargs) = elem.spine();
-                            matches!(&**eh, Node::Const(eid, _) if self.global_name(*eid).rsplit("::").next() == Some("BitVec"))
-                                && eargs.first().is_some_and(|w| matches!(nat_value(&self.unfold_type(w, 4)), Some(8 | 16 | 32 | 64)))
+                            matches!(&**eh, Node::Const(eid, _) if self.global_name(*eid).rsplit("::").next() == Some("Option"))
+                                && eargs.first().is_some_and(|inner| self.is_slot_item(inner, depth))
                         });
+                    }
+                    "Slots" => {
+                        return args.first().is_some_and(|elem| self.is_slot_item(elem, depth));
                     }
                     _ => {}
                 }
@@ -815,6 +842,64 @@ impl Module {
                 true
             }
         }
+    }
+
+    fn machine_width(&self, ty: &Expr) -> Option<u64> {
+        let (head, args) = ty.spine();
+        let Node::Const(id, _) = &**head else { return None };
+        if self.global_name(*id).rsplit("::").next() != Some("BitVec") { return None }
+        nat_value(&self.unfold_type(args.first()?, 4)).filter(|w| matches!(w, 8 | 16 | 32 | 64))
+    }
+
+    /// Match the layouts of `word_struct` and `ch_struct` in the reader. A
+    /// channel moves with its descriptor but takes no space in the block.
+    fn is_slot_item(&self, ty: &Expr, depth: usize) -> bool {
+        let mut parts = vec![];
+        self.slot_parts(ty, depth, &mut parts)
+            && matches!(parts.as_slice(), [SlotPart::Word(_)] | [SlotPart::Word(64), SlotPart::Channel])
+    }
+
+    fn slot_parts(&self, ty: &Expr, depth: usize, parts: &mut Vec<SlotPart>) -> bool {
+        let ty = self.unfold_type(ty, 8);
+        if let Some(w) = self.machine_width(&ty) {
+            parts.push(SlotPart::Word(w));
+            return parts.len() <= 2;
+        }
+        if matches!(&*ty, Node::Const(id, _) if self.is_library(*id, "std::world::channel", "FileChannel")) {
+            parts.push(SlotPart::Channel);
+            return parts.len() <= 2;
+        }
+        if depth == 0 {
+            return false;
+        }
+        let (head, args) = ty.spine();
+        let Node::Const(cid, levels) = &**head else { return false };
+        let Some(fam) = self.families.get(cid) else { return false };
+        if !fam.eta || fam.class || fam.indices != 0 {
+            return false;
+        }
+        let Some(ctors) = fam.plain_constructors() else { return false };
+        let [ctor] = ctors.as_slice() else { return false };
+        let Ok(cty_id) = self.db.borrow().decl_type(*ctor) else { return false };
+        let Ok(raw_cty) = self.db.borrow().export(cty_id) else { return false };
+        let mut fuel = Fuel::new(200_000);
+        let Ok(mut cty) = fuel.levels(&raw_cty, levels) else { return false };
+        for arg in args.iter().take(fam.params.len()) {
+            let Node::Pi(_, b) = &*cty.clone() else { return false };
+            let Ok(next) = fuel.sub(b, arg) else { return false };
+            cty = next;
+        }
+        let before = parts.len();
+        while let Node::Pi(field_ty, rest) = &*cty.clone() {
+            if !self.is_prop_type(field_ty) {
+                let unfolded = self.unfold_type(field_ty, 8);
+                if !matches!(&*unfolded, Node::Unit(_)) && !self.slot_parts(&unfolded, depth - 1, parts) {
+                    return false;
+                }
+            }
+            cty = rest.clone();
+        }
+        parts.len() > before
     }
 
     fn type_modules(&self, args: &[Expr], kinds: &[bool], own_module: &str) -> Vec<String> {
@@ -860,7 +945,7 @@ impl Module {
         out
     }
 
-    fn in_full(&self, id: u32) -> String { format!("{}::{}", self.origin(id).unwrap_or_default(), self.global_name(id)) }
+    pub(super) fn in_full(&self, id: u32) -> String { format!("{}::{}", self.origin(id).unwrap_or_default(), self.global_name(id)) }
 
     /// A closed type, or a function with its types, as one could write it anywhere, if it is made of names and numbers.
     /// Instances are left out, since they are found.

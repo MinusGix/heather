@@ -1,0 +1,11 @@
+// The disk is in the middle of the lent values, and the exit status
+// shifts its position by one on return.
+import native::owning::files;
+
+namespace Native::Owning::InFiles::Examples {
+    theorem ok_start_files:
+        start_files_code(101, 100, Room::mk(Width::w8, 4096, true, 0), [Lent::output, Lent::disk, Lent::errors], 1, true).is_some() = true
+    {
+        Refl()
+    }
+}

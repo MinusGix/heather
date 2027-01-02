@@ -44,6 +44,14 @@ pub(super) struct Questions {
     pub(super) has_memory: Cell<bool>,
     /// Whether `main` can be a routine that the start of the program calls. A list of arguments can't be passed.
     pub(super) main_fits: Cell<bool>,
+    /// Whether any splittable module may contain linear types or Option B annotations (hint to load `native::resource::asked`).
+    pub(super) has_resources: bool,
+    /// Reachable base function paths pinned as linear-resource / Option B call boundaries (from `Client::resource_summary`).
+    pub(super) resource_boundaries: RefCell<HashSet<String>>,
+    /// Kernel-checked `Native::Resource::Bridge` proof declarations spliced into `proof.hthr`.
+    pub(super) resource_proof: RefCell<String>,
+    /// Resource-verification summary for `--contract` and `--note` when resources were checked.
+    pub(super) resource_doc: RefCell<Option<resources::ResourceContractDoc>>,
 }
 
 /// Whether a module can be named in an `import`. A file called `by` or `a b` can't.
@@ -235,14 +243,15 @@ fn resolve_externs(files: &[files::Source], exports: &[String], specs: &[ExternS
 }
 
 fn attach_choice(files: &mut Vec<files::Source>, base_imports: &[String], guards: bool, has_extern_c: bool, choice: &Choice) -> String {
+    let split = with_files::requested(base_imports);
     let mut imports = base_imports.to_vec();
     if !choice.chosen.is_empty() {
-        for unit in routines::units(files, &choice.chosen) {
+        for unit in routines::units(files, &choice.chosen, split) {
             imports.push(unit.name.clone());
             files.push(unit);
         }
     }
-    let native_imp = if has_extern_c {
+    let native_imp = if has_extern_c || split {
         "import native::native::{ Native, NativeOn };\n"
     } else {
         "import native::native::{ Native };\n"
@@ -256,7 +265,7 @@ fn attach_choice(files: &mut Vec<files::Source>, base_imports: &[String], guards
     };
     let head = format!("{native_imp}{guard_imp}{}", imports.iter().map(|m| format!("import {m};\n")).collect::<String>());
     imports.splice(0..0, [&["native::native"][..], if guards { &["native::guard"] } else { &[] }].concat().iter().map(|name| (*name).to_owned()));
-    files.push(files::Source { path: QUESTIONS.into(), text: head.clone(), name: QUESTIONS.into(), imports, library: false, entry: false, refused: vec![] });
+    files.push(files::Source { path: QUESTIONS.into(), text: head.clone(), name: QUESTIONS.into(), imports, library: false, entry: false, refused: vec![], ..Default::default() });
     head
 }
 
@@ -301,25 +310,23 @@ impl Questions {
     pub(super) fn new(roots: &files::Roots, exports: &[Export<'_>], extern_specs: &[ExternSpec<'_>], keep_proof: bool, more: &[&[&str]], without: Option<&str>, choice: &Choice, allow_extern_c: bool) -> Result<Self, String> {
         let mut more_list: Vec<&[&str]> = more.to_vec();
         let locate_mod = |module: &[&str]| roots.locate(module).ok_or_else(|| format!("there is no module `{}`{}", module.join("::"), roots.no_module(module)));
-        let mut modules: Vec<PathBuf> = LIBRARY.iter().chain(&more_list).map(|m| locate_mod(m)).collect::<Result<_, _>>()?;
+        let modules: Vec<PathBuf> = LIBRARY.iter().chain(&more_list).map(|m| locate_mod(m)).collect::<Result<_, _>>()?;
         let mut entries: Vec<&Path> = exports.iter().map(|e| e.entry.as_path()).collect();
         entries.sort();
         entries.dedup();
         let own = entries.len();
-        let mut all_entries: Vec<PathBuf> = entries.iter().map(|p| p.to_path_buf()).collect();
-        all_entries.extend(modules.iter().cloned());
-        let mut files = {
-            let refs: Vec<&Path> = all_entries.iter().map(PathBuf::as_path).collect();
-            files::discover_all(&refs, roots.clone())?
-        };
-        if allow_extern_c && !more_list.contains(&COMPOSE) && !discover_extern_cs(&files).is_empty() {
-            let compose_path = locate_mod(COMPOSE)?;
+        entries.extend(modules.iter().map(PathBuf::as_path));
+        let mut search = files::Search::start(&entries, roots.clone())?;
+        if allow_extern_c && !more_list.contains(&COMPOSE) && !discover_extern_cs(search.files()).is_empty() {
+            search = search.with_entry(&locate_mod(COMPOSE)?)?;
             more_list.push(COMPOSE);
-            modules.push(compose_path.clone());
-            all_entries.push(compose_path);
-            let refs: Vec<&Path> = all_entries.iter().map(PathBuf::as_path).collect();
-            files = files::discover_all(&refs, roots.clone())?;
         }
+        let has_resources = resources::has_resources_hint(search.files());
+        if has_resources && !more_list.contains(&RESOURCE) {
+            search = search.with_entry(&locate_mod(RESOURCE)?)?;
+            more_list.push(RESOURCE);
+        }
+        let mut files = search.into_files();
         // The proof imports these, so each needs a name that can be written. A file
         // outside the import root has none, and nothing else imports it.
         let (mut own_names, mut unnamed) = (Vec::new(), Vec::new());
@@ -361,7 +368,13 @@ impl Questions {
         let guards = more_list.contains(&OBJECT[0]);
         let has_extern_c = allow_extern_c && !extern_c_decls.is_empty();
         let head = attach_choice(&mut files, &base_imports, guards, has_extern_c, choice);
-        Ok(Self { files, base_count, base_imports, guards, allow_extern_c, extern_c_decls, extern_c_callers: RefCell::default(), modules, unnamed, head, natives: RefCell::default(), rules: rules(without), compiler, exports: exports_full, externs, choice: choice.clone(), has_memory: Cell::new(false), main_fits: Cell::new(false), opened: Cell::new(false), stuck: RefCell::new(None), given: RefCell::default() })
+        Ok(Self { files, base_count, base_imports, guards, allow_extern_c, extern_c_decls, extern_c_callers: RefCell::default(), modules, unnamed, head, natives: RefCell::default(), rules: rules(without), compiler, exports: exports_full, externs, choice: choice.clone(), has_memory: Cell::new(false), main_fits: Cell::new(false), opened: Cell::new(false), stuck: RefCell::new(None), given: RefCell::default(), has_resources, resource_boundaries: RefCell::default(), resource_proof: RefCell::default(), resource_doc: RefCell::default() })
+    }
+
+    /// Whether `path` was discovered as a linear-resource / Option B call boundary.
+    pub(super) fn is_resource_boundary(&self, path: &str) -> bool {
+        let boundaries = self.resource_boundaries.borrow();
+        !boundaries.is_empty() && (boundaries.contains(path) || boundaries.contains(resources::base_fn_path(path)))
     }
 
     /// Build a copy with a different routine choice without re-reading base files from disk.
@@ -391,6 +404,10 @@ impl Questions {
             opened: Cell::new(false),
             stuck: RefCell::new(None),
             given: RefCell::default(),
+            has_resources: self.has_resources,
+            resource_boundaries: RefCell::new(self.resource_boundaries.borrow().clone()),
+            resource_proof: RefCell::default(),
+            resource_doc: RefCell::default(),
         }
     }
 
@@ -405,10 +422,13 @@ impl Questions {
         let own = std::env::current_exe().and_then(fs::metadata).ok()?;
         let since = own.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
         let mut all = format!("{wanted}\0{}\0{since:?}\0{}\0{}\0{:?}\0{:?}", own.len(), self.head, self.rules, self.modules, exports.iter().map(|e| e.name).collect::<Vec<_>>()).into_bytes();
-        for (file, text) in self.files.iter().zip(heather_k1_modules::map(&self.files, |f| digest(f.text.as_bytes()))) {
+        if self.files.iter().any(|f| f.cached_hash.get().is_none()) {
+            let _ = heather_k1_modules::map(&self.files, files::Source::text_hash);
+        }
+        for file in &self.files {
             all.extend(file.name.as_bytes());
             all.push(0);
-            all.extend(text);
+            all.extend(file.text_hash());
         }
         Some(digest(&all))
     }
@@ -418,7 +438,7 @@ impl Questions {
     /// Independent of `--proof`, output paths, and emitted bytes.
     pub(super) fn source_receipt(&self, exports: &[Export<'_>], spec: &str) -> String {
         use std::fmt::Write as _;
-        let mut sources: Vec<(&str, &str)> = self
+        let mut sources: Vec<(&str, &files::Source)> = self
             .files
             .iter()
             .filter(|f| (!f.library || f.entry) && f.name != QUESTIONS && !f.name.starts_with(routines::UNIT_PREFIX))
@@ -428,7 +448,7 @@ impl Questions {
                     .iter()
                     .find(|(m, _)| m == &f.name)
                     .map_or(f.name.as_str(), |(_, stem)| stem.as_str());
-                (label, f.text.as_str())
+                (label, f)
             })
             .collect();
         sources.sort_by_key(|(label, _)| *label);
@@ -438,10 +458,10 @@ impl Questions {
             data.push(0);
         }
         data.push(0);
-        for (label, text) in sources {
+        for (label, file) in sources {
             data.extend(label.as_bytes());
             data.push(0);
-            data.extend(digest(text.as_bytes()));
+            data.extend(file.text_hash());
         }
         let hash = digest(&data);
         let mut out = String::from("heather-source-v1:sha256:");
@@ -475,6 +495,7 @@ impl Questions {
     /// Open all base (compiler + library + user) modules once, serializing first-time
     /// checking of the compiler across concurrent `heather build` processes.
     pub(super) fn open_base<'a>(&'a self, workspace: &Workspace) -> Result<heather_k1_modules::Opened<'a>, String> {
+        let opening = trace::phase("open the library");
         let shared = self.shared_library_files();
         if heather_k1_modules::unchecked(workspace.caches(), &shared) > 0 {
             // Coordinate concurrent first builds so only one checks the compiler while the rest wait.
@@ -484,15 +505,12 @@ impl Questions {
                 eprintln!("Checking the compiler, which is a part of the library, before its first use. This takes a minute or more, once.");
             }
             if remaining > 0 {
-                let opening = trace::phase("open the library");
                 match workspace.check(&shared, false)? {
                     Ok(_) => {}
                     Err(found) => return Err(found.without(QUESTIONS).report()),
                 }
-                drop(opening);
             }
         }
-        let opening = trace::phase("open the library");
         let base = self.base_files();
         let opened = match workspace.open_checked(base)? {
             Ok(opened) => opened,
@@ -513,7 +531,7 @@ impl Questions {
         answer: impl FnOnce(&Client<'_>) -> io::Result<T>,
     ) -> Result<Result<T, Vec<String>>, String> {
         let extra = &self.files[self.base_count..];
-        let opening = trace::phase("open the library");
+        let opening = trace::phase("open choosing round");
         let extended = match workspace.extend_checked(base, extra) {
             Ok(Ok(extended)) => extended,
             Ok(Err(found)) => {
@@ -551,7 +569,7 @@ impl Questions {
                 }
             }
         }
-        let chosen = format!("{extra_imports}\n// These functions have routines of their own, since all in one would be too much for a proof, or they call themselves.\nnamespace {} {{\n{}}}\n", routines::MODULE, routines::declarations(&self.choice.chosen));
+        let chosen = format!("{extra_imports}\n// These functions have routines of their own, since all in one would be too much for a proof, or they call themselves.\nnamespace {} {{\n{}}}\n", routines::MODULE, routines::declarations(&self.choice.chosen, with_files::requested(&self.base_imports)));
         let mut inserted = false;
         for c in &self.choice.chosen {
             let unit = routines::unit_module(&c.path);

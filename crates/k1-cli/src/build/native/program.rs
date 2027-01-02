@@ -17,7 +17,7 @@ const OUT_ROOM: usize = 4096 + 16;
 
 /// What a program can lend its `main`.
 #[derive(Clone, Copy, PartialEq)]
-pub(super) enum Lent { Input, Output, Errors, Disk, Lines, Memory }
+pub(super) enum Lent { Input, Output, Errors, Disk, SplitDisk, Lines, Memory }
 
 impl Lent {
     /// What a parameter is lent, as in `out: &mut Output`. An input can also be any `R: Read`, a disk any `D: Files<R>`,
@@ -31,20 +31,21 @@ impl Lent {
             let lines = || text.split_once('<').and_then(|(_, file)| class(file.trim_end_matches('>'))).is_some_and(|c| c.0 == "WholeLines");
             return match name_of_class { "Read" => Some(Self::Input), "Files" => Some(if lines() { Self::Lines } else { Self::Disk }), "Write" if name == "errors" => Some(Self::Errors), "Write" => Some(Self::Output), _ => None }
         }
-        [Self::Input, Self::Output, Self::Errors, Self::Disk, Self::Lines, Self::Memory].into_iter().find(|k| short(ty) == k.names().0)
+        [Self::Input, Self::Output, Self::Errors, Self::Disk, Self::SplitDisk, Self::Lines, Self::Memory].into_iter().find(|k| short(ty) == k.names().0)
     }
     /// Its type, and what Heather calls it elsewhere.
     fn names(self) -> (&'static str, &'static str) {
-        match self { Self::Input => ("Input<File<StandardInput>>", "input"), Self::Output => ("Output", "output"), Self::Errors => ("Errors", "errors"), Self::Disk => ("StandardDisk", "disk"), Self::Lines => ("LineDisk", "disk"), Self::Memory => ("Growing", "memory") }
+        match self { Self::Input => ("Input<File<StandardInput>>", "input"), Self::Output => ("Output", "output"), Self::Errors => ("Errors", "errors"), Self::Disk => ("StandardDisk", "disk"), Self::SplitDisk => ("SplitDisk", "disk"), Self::Lines => ("LineDisk", "disk"), Self::Memory => ("Growing", "memory") }
     }
-    /// Whether it needs a page. A program has one.
-    fn has_page(self) -> bool { matches!(self, Self::Input | Self::Disk | Self::Lines) }
+    /// Each program has one input page, shared by these entry point choices.
+    fn has_page(self) -> bool { matches!(self, Self::Input | Self::Disk | Self::SplitDisk | Self::Lines) }
     /// The type of what the routine gets. There is no page in it yet, and in the memory no word.
     fn raw(self) -> String {
-        match self { Self::Input => "Native::Unread".into(), Self::Disk | Self::Lines => "std::world::disk::LinuxDisk".into(), Self::Memory => "std::memory::space::Space".into(), _ => format!("std::world::output::{}", self.names().0) }
+        match self { Self::Input => "Native::Unread".into(), Self::Disk | Self::Lines => "std::world::disk::LinuxDisk".into(), Self::SplitDisk => "std::world::channel::FilePool".into(), Self::Memory => "std::memory::space::Space".into(), _ => format!("std::world::output::{}", self.names().0) }
     }
     pub(super) fn written(self) -> String { format!("Native::Lent::{}", self.names().1) }
     fn given(self) -> String {
+        if self == Self::SplitDisk { return "Native::Owning::InFiles::initial_pool(Native::Owning::InFiles::disk_of(o), s)".into() }
         let thing = format!("o.thing(x86::Thread::Proceeds::About::{})", self.names().1);
         if self == Self::Memory { format!("{}::mk(Nil, {thing})", self.raw()) } else { format!("{}::mk({thing})", self.raw()) }
     }
@@ -69,15 +70,19 @@ fn is_arguments(param: &str) -> bool { param.split_once(": ").is_some_and(|(_, t
 /// If it is `quiet`, it says no status, and a program that needs one says 0.
 /// With `paged`, its output is any `W: Write` and has a page in front, which is sent at the end. That can fail, so such a
 /// program has a status and can tell an error, whatever `main` returns. `gives` says that this is a `u8`.
-pub(super) struct Shape { pub args: Option<usize>, pub lent: Vec<Lent>, own: usize, status: bool, quiet: bool, fails: Option<&'static str>, failed: bool, in_bytes: bool, paged: bool, gives: bool }
+pub(super) struct Shape { pub args: Option<usize>, pub lent: Vec<Lent>, own: usize, pub status: bool, quiet: bool, fails: Option<&'static str>, failed: bool, in_bytes: bool, paged: bool, gives: bool }
 
 impl Shape {
+    /// The disk keeps a separate page for names so a buffered reader
+    /// can stay open while its destination is being created.
+    fn split(&self) -> bool { self.lent.contains(&Lent::SplitDisk) }
+
     /// Whether its input or its files have a page.
     fn reads(&self) -> bool { self.lent.iter().any(|k| k.has_page()) }
     /// The first room of a program is for that page, or for the one of its output.
     fn page(&self) -> usize { if self.lent.contains(&Lent::Lines) { LINES_PAGE } else if self.reads() { PAGE } else if self.paged { OUT_ROOM } else { 0 } }
-    /// And if both have one, the second room is for the output. The address of the stack comes first in it.
-    fn behind(&self) -> usize { if self.reads() && self.paged { OUT_ROOM + 8 } else { 0 } }
+    /// The second room holds the stack address, then either the name page or the output page.
+    fn behind(&self) -> usize { if self.split() || self.reads() && self.paged { OUT_ROOM + 8 } else { 0 } }
     /// The same as Heather writes it.
     pub(super) fn room(&self) -> String {
         match (self.page(), self.asks_words()) { (0, false) => "Native::Room::none".into(), (count, words) => format!("Native::Room::mk(Native::Width::w8, {count}, {words}, {})", self.behind()) }
@@ -85,12 +90,12 @@ impl Shape {
     /// Whether it can tell an error, with its name in front.
     fn tells(&self) -> bool { self.fails.is_some() || self.paged }
     /// Whether it needs something that it was started with: its arguments, or its name for an `Err`.
-    fn asks_words(&self) -> bool { self.args.is_some() || self.tells() }
+    fn asks_words(&self) -> bool { self.args.is_some() || self.tells() || self.split() }
     /// Whether Linux starts a function of its own, and not `main`.
     fn is_wrapped(&self) -> bool { self.quiet || self.own < self.lent.len() || self.page() > 0 || self.asks_words() || self.in_bytes || self.lent.contains(&Lent::Memory) }
     /// What `started` gets in front of all that `main` is lent.
     fn first(&self, page: &str, out_page: &str, name: &str, args: &str) -> String {
-        [(self.reads(), page), (self.paged, out_page), (self.tells(), name), (self.args.is_some(), args)].into_iter().filter(|x| x.0).map(|x| format!("{}, ", x.1)).collect()
+        [(self.reads(), page), (self.paged || self.split(), out_page), (self.tells(), name), (self.args.is_some(), args)].into_iter().filter(|x| x.0).map(|x| format!("{}, ", x.1)).collect()
     }
 
     /// The type of what comes back from `main`.
@@ -110,6 +115,7 @@ impl Shape {
         let owned: String = self.lent.iter().map(|k| match k {
             Lent::Input => "        let mut input := std::world::read::Input::new(std::world::linux::File { raw: std::world::input::StandardInput { thing: input.thing, page: page } });\n".into(),
             Lent::Disk => "        let mut disk := std::world::disk::StandardDisk::new(disk, page);\n".into(),
+            Lent::SplitDisk => "        let mut disk := std::world::split_disk::SplitDisk::new(disk, out_page, page);\n".into(),
             Lent::Lines => "        let mut disk := std::world::line_disk::LineDisk::new(disk, page);\n".into(),
             Lent::Memory => "        let mut memory := native::growing::begun(memory, none);\n".into(),
             Lent::Output if self.paged => "        let mut output := std::world::paged::Paged::new(output, out_page);\n".into(),
@@ -123,6 +129,7 @@ impl Shape {
         back.extend(self.lent.iter().map(|k| match k {
             Lent::Input => "Native::Unread { thing: input.inner.raw.thing }".into(),
             Lent::Disk => "disk.raw".into(),
+            Lent::SplitDisk => "disk.pool".into(),
             Lent::Lines => "disk.inner.raw".into(),
             Lent::Memory => "memory.space".into(),
             Lent::Errors if self.in_bytes => "errors.inner".into(),
@@ -149,7 +156,7 @@ impl Shape {
         if !self.asks_words() { return (started, "started".into()) }
         if self.behind() > 0 {
             let words = "Native::stack_from(behind), stack";
-            return (format!("{started}    // The name and the arguments are on the stack. The address of that is in front of the output's page.
+            return (format!("{started}    // The stack address comes first in the second room.
     fn start({}) → {result} {{ started({}{names}) }}\n\n",
                 list("page: List<u8>, behind: List<u8>, stack: List<u8>, ".into()), self.first("page", "Native::out_page(behind)", &format!("Arguments::name({words})"), &format!("arguments({words})"))), "start".into())
         }
@@ -167,7 +174,7 @@ impl Shape {
         let back: String = (0..count).map(|i| {
             let at = match (i, i + 1 == count) { (_, true) => format!("after{}", ".snd".repeat(i)), _ => format!("after{}.fst", ".snd".repeat(i)) };
             let lent = i.checked_sub(usize::from(self.status)).map(|i| self.lent[i]);
-            format!("({at}{}, ", if matches!(lent, None | Some(Lent::Memory)) { "" } else { ".thing" })
+            format!("({at}{}, ", if matches!(lent, None | Some(Lent::Memory | Lent::SplitDisk)) { "" } else { ".thing" })
         }).collect();
         format!("{back}(){}", ")".repeat(count))
     }
@@ -207,6 +214,26 @@ pub(crate) struct Options {
 /// The file, optional rendered system contract, and the proof about it.
 pub(crate) struct Program { pub file: Vec<u8>, pub contract: String, pub proof: String }
 
+/// The same source entry point and options apply through both lowering passes.
+#[derive(Clone, Copy)]
+pub(super) struct Build<'a, 'b> {
+    pub questions: &'a Questions,
+    pub client: &'a Client<'b>,
+    pub main: &'a Export<'a>,
+    pub shape: &'a Shape,
+    pub options: Options,
+}
+
+impl Build<'_, '_> {
+    pub(super) fn finish(self, code: &Code, emitted: Emitted, proof: String) -> io::Result<Program> {
+        let exports = std::slice::from_ref(self.main);
+        ask(self.client, "check the proof", &proof).map_err(|e| code.unproved(self.questions, exports, &e))?;
+        let contract = String::from_utf8(emitted.contract.unwrap_or_default())
+            .map_err(|_| io::Error::other("the contract the compiler made isn't text"))?;
+        Ok(Program { file: emitted.file, contract, proof: self.questions.alone(proof) })
+    }
+}
+
 /// Raw kernel-emitted outputs for a standalone executable prior to proof checking.
 pub(super) struct Emitted {
     pub file: Vec<u8>,
@@ -234,10 +261,20 @@ pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_
     // A `main` that isn't lent the memory doesn't wait for the proofs about it.
     let source = std::fs::read_to_string(&main.entry).unwrap_or_default();
     let blocks = with_memory::has_blocks(roots, main);
+    // A helper or comment mentioning SplitDisk must not switch the whole
+    // program to NativeOn. Use the same parameter test as main_shape.
+    let split = source.contains("SplitDisk") && {
+        let ast = parse_file(&source);
+        function(&ast, main.name).is_some_and(|id| {
+            let (_, params) = source_of(&source, &ast, id);
+            params.iter().any(|(_, param)| Lent::of(param, &params) == Some(Lent::SplitDisk))
+        })
+    };
     let modules: Vec<_> = PROGRAM
         .into_iter()
         .chain(source.contains("Growing").then_some(MEMORY))
         .chain(["WholeLines", "LineDisk"].iter().any(|name| source.contains(name)).then_some(LINES).into_iter().flatten())
+        .chain(split.then_some(with_files::FILES).into_iter().flatten())
         .chain(with_memory::MEMORY.into_iter().filter(|_| blocks))
         .chain((options.want_contract || options.note).then_some(CONTRACT))
         .chain(options.note.then_some(NOTE))
@@ -264,15 +301,31 @@ pub(super) fn emit_program(
     let pie = options.pie;
     let mut extra = String::new();
     let receipt = options.note.then(|| questions.source_receipt(exports, &format!("executable {:?} {pie}", options.stack)));
+    let res_doc = questions.resource_doc.borrow();
+    if let Some(doc) = res_doc.as_ref()
+        && (options.want_contract || options.note)
+    {
+        extra += &format!("    fn resource_doc → Native::Contract::ResourceDoc {{ {} }}\n", doc.written());
+    }
     if options.want_contract {
-        extra += &format!("    fn contract_outcome → Nat {{ Native::Contract::standalone_contract_outcome(whole, {pie}, {stack}) }}\n");
+        if res_doc.is_some() {
+            extra += &format!("    fn contract_outcome → Nat {{ Native::Contract::standalone_contract_with_resources_outcome(whole, {pie}, {stack}, resource_doc) }}\n");
+        } else {
+            extra += &format!("    fn contract_outcome → Nat {{ Native::Contract::standalone_contract_outcome(whole, {pie}, {stack}) }}\n");
+        }
     }
     if let Some(receipt) = &receipt {
+        let note_expr = if res_doc.is_some() {
+            format!("Native::Contract::standalone_note_payload_with_resources(whole, {pie}, {stack}, resource_doc)")
+        } else {
+            format!("Native::Contract::standalone_note_payload(whole, {pie}, {stack})")
+        };
         extra += &format!(
-            "    fn note_payload_val → List<u8> {{ Native::Contract::standalone_note_payload(whole, {pie}, {stack}) }}\n    fn note_payload_outcome → Nat {{ Native::answer(note_payload_val) }}\n    fn notes_val → List<Elf::Note> {{ Native::Contract::heather_notes(note_payload_val, Some({})) }}\n",
+            "    fn note_payload_val → List<u8> {{ {note_expr} }}\n    fn note_payload_outcome → Nat {{ Native::answer(note_payload_val) }}\n    fn notes_val → List<Elf::Note> {{ Native::Contract::heather_notes(note_payload_val, Some({})) }}\n",
             text_literal(receipt),
         );
     }
+    drop(res_doc);
     let outcome = match (options.pie, options.note) {
         (false, false) => "whole.outcome()",
         (true, false) => "whole.pie_outcome()",
@@ -299,22 +352,46 @@ pub(super) fn emit_program(
 /// Render the pinned `contract`, `note_payload`, `notes`, `file`, `passes`, and `made` section
 /// of a standalone executable's `proof.hthr`. When `--contract` and `--note` are both omitted,
 /// this matches the pre-existing proof text byte-for-byte.
-pub(super) fn proof_tail(emitted: &Emitted, options: Options, promised: bool) -> String {
+pub(super) fn proof_tail(questions: &Questions, emitted: &Emitted, options: Options, promised: bool) -> String {
     let pie = options.pie;
     let stack = options.stack.written();
+    let res_doc = questions.resource_doc.borrow();
     let mut out = String::new();
-    if let Some(contract) = &emitted.contract {
+    if let Some(doc) = res_doc.as_ref()
+        && (emitted.contract.is_some() || emitted.note_payload.is_some())
+    {
         out += &format!(
-            "    // The system contract, rendered from `whole`.\n    fn contract → List<u8> {{ {} }}\n\n    theorem contract_right: Native::Contract::is_standalone_contract(whole, {pie}, {stack}, contract) = true {{ chain(Refl(), Refl()) }}\n\n    theorem contract_is: Native::Contract::render_standalone_contract(whole, {pie}, {stack}) = contract {{ Native::Contract::standalone_contract_is(whole, {pie}, {stack}, contract, contract_right) }}\n\n",
-            literal(contract),
+            "    // Summary of whole-program resource verification and trusted `register resource_primitive` leaves.\n    fn resource_doc → Native::Contract::ResourceDoc {{ {} }}\n\n",
+            doc.written(),
         );
+    }
+    if let Some(contract) = &emitted.contract {
+        if res_doc.is_some() {
+            out += &format!(
+                "    // The system contract, rendered from `whole` and `resource_doc`.\n    fn contract → List<u8> {{ {} }}\n\n    theorem contract_right: Native::Contract::is_standalone_contract_with_resources(whole, {pie}, {stack}, resource_doc, contract) = true {{ chain(Refl(), Refl()) }}\n\n    theorem contract_is: Native::Contract::render_standalone_contract_with_resources(whole, {pie}, {stack}, resource_doc) = contract {{ Native::Contract::standalone_contract_with_resources_is(whole, {pie}, {stack}, resource_doc, contract, contract_right) }}\n\n",
+                literal(contract),
+            );
+        } else {
+            out += &format!(
+                "    // The system contract, rendered from `whole`.\n    fn contract → List<u8> {{ {} }}\n\n    theorem contract_right: Native::Contract::is_standalone_contract(whole, {pie}, {stack}, contract) = true {{ chain(Refl(), Refl()) }}\n\n    theorem contract_is: Native::Contract::render_standalone_contract(whole, {pie}, {stack}) = contract {{ Native::Contract::standalone_contract_is(whole, {pie}, {stack}, contract, contract_right) }}\n\n",
+                literal(contract),
+            );
+        }
     }
     if let (Some(note_payload), Some(receipt)) = (&emitted.note_payload, &emitted.receipt) {
-        out += &format!(
-            "    // The compact ELF note contract payload and pre-emission source receipt embedded in page 0.\n    fn note_payload → List<u8> {{ {} }}\n\n    theorem note_payload_right: Native::Contract::is_standalone_note(whole, {pie}, {stack}, note_payload) = true {{ chain(Refl(), Refl()) }}\n\n    theorem note_payload_is: Native::Contract::standalone_note_payload(whole, {pie}, {stack}) = note_payload {{ Native::Contract::standalone_note_is(whole, {pie}, {stack}, note_payload, note_payload_right) }}\n\n    fn notes → List<Elf::Note> {{ Native::Contract::heather_notes(note_payload, Some({})) }}\n\n",
-            literal(note_payload), text_literal(receipt),
-        );
+        if res_doc.is_some() {
+            out += &format!(
+                "    // The compact ELF note contract payload and pre-emission source receipt embedded in page 0.\n    fn note_payload → List<u8> {{ {} }}\n\n    theorem note_payload_right: Native::Contract::is_standalone_note_with_resources(whole, {pie}, {stack}, resource_doc, note_payload) = true {{ chain(Refl(), Refl()) }}\n\n    theorem note_payload_is: Native::Contract::standalone_note_payload_with_resources(whole, {pie}, {stack}, resource_doc) = note_payload {{ Native::Contract::standalone_note_with_resources_is(whole, {pie}, {stack}, resource_doc, note_payload, note_payload_right) }}\n\n    fn notes → List<Elf::Note> {{ Native::Contract::heather_notes(note_payload, Some({})) }}\n\n",
+                literal(note_payload), text_literal(receipt),
+            );
+        } else {
+            out += &format!(
+                "    // The compact ELF note contract payload and pre-emission source receipt embedded in page 0.\n    fn note_payload → List<u8> {{ {} }}\n\n    theorem note_payload_right: Native::Contract::is_standalone_note(whole, {pie}, {stack}, note_payload) = true {{ chain(Refl(), Refl()) }}\n\n    theorem note_payload_is: Native::Contract::standalone_note_payload(whole, {pie}, {stack}) = note_payload {{ Native::Contract::standalone_note_is(whole, {pie}, {stack}, note_payload, note_payload_right) }}\n\n    fn notes → List<Elf::Note> {{ Native::Contract::heather_notes(note_payload, Some({})) }}\n\n",
+                literal(note_payload), text_literal(receipt),
+            );
+        }
     }
+    drop(res_doc);
     let (spec_arg, spec_call, comment) = if promised {
         ("promise", "promise, keeps", "Whoever starts the file gets something that keeps the promise.")
     } else {
@@ -362,14 +439,43 @@ fn anew(workspace: &Workspace, main: &Export<'_>, questions: &dyn Fn(&Choice) ->
         let (mut function, shape) = questions.main(client, main, &questions.modules[0], &mut code, blocks)?;
         // A `main` that calls itself has native code of its own already.
         let known = natives(&function, &code);
-        if *questions.natives.borrow() != known { questions.begin(client, known)?; }
-        if blocks && let Some(program) = with_memory::make(questions, client, main, &mut function, &shape, &mut code, options)? { return Ok(program) }
+        let mut begin_trial = if *questions.natives.borrow() != known {
+            Some(questions.begin(client, known)?)
+        } else {
+            None
+        };
+        if questions.has_resources {
+            let mut owned;
+            let trial = match begin_trial.as_mut() {
+                Some(t) => t,
+                None => {
+                    owned = ask(client, "inspect linear resources", &questions.question(""))?;
+                    &mut owned
+                }
+            };
+            resources::check(questions, client, exports, std::slice::from_ref(&function), &code, trial)?;
+        }
+        let build = Build { questions, client, main, shape: &shape, options };
+        if let Some(disk_at) = shape.lent.iter().position(|k| *k == Lent::SplitDisk) {
+            return with_files::make(build, &mut function, &mut code, disk_at, blocks)
+        }
+        if blocks && let Some(program) = with_memory::make(build, &mut function, &mut code, None)? { return Ok(program) }
         let functions = [function];
         questions.compile_all(client, exports, &functions, &mut code).map_err(|e| {
             let e = e.to_string();
-            // The page of the disk goes with an opened file, and so does what Linux will answer.
-            let open = shape.lent.iter().any(|k| matches!(k, Lent::Disk | Lent::Lines)) && e.contains("a buffer as it was before it changed");
-            io::Error::other(if open { format!("{e}.\nAre two files open at once, or is one not closed? `disk.close(file)` gives the disk back what the file took with it") } else { e })
+            // StandardDisk lends its page to the reader and holds an empty
+            // constant in its place. Trying another open before the first
+            // close can therefore fail the check on writes to constants.
+            let busy = shape.lent.contains(&Lent::Disk) && e.contains("it writes to a table of constants")
+                && questions.resource_doc.borrow().as_ref().is_some_and(|doc|
+                    doc.primitives.iter().any(|p| p == "std::world::disk::StandardDisk::open"));
+            let old = shape.lent.iter().any(|k| matches!(k, Lent::Disk | Lent::Lines))
+                && e.contains("a buffer as it was before it changed");
+            io::Error::other(if busy {
+                format!("{e}.\nIf one file is already open, `StandardDisk` has lent it the page. Use `disk.close(file)` before the next open, or use `SplitDisk` for several files.")
+            } else if old {
+                format!("{e}.\nAre two files open at once, or is one not closed? `disk.close(file)` gives the disk back what the file took with it")
+            } else { e })
         })?;
         let [function] = &functions;
         let names: Vec<_> = shape.lent.iter().map(|k| k.written()).collect();
@@ -387,12 +493,7 @@ fn anew(workspace: &Workspace, main: &Export<'_>, questions: &dyn Fn(&Choice) ->
     }}\n\n", routines(&code), shape.room(), names.join(", "), shape.status, options.stack.written(), rules = questions.rules);
         let emitted = emit_program(questions, client, main, &definitions, options)?;
         let proof = proof(questions, &format!("{}{definitions}", questions.natives.borrow()), function, &shape, &code, &emitted, options);
-        ask(client, "check the proof", &proof).map_err(|e| code.unproved(questions, exports, &e))?;
-        let contract = match emitted.contract {
-            Some(bytes) => String::from_utf8(bytes).map_err(|_| io::Error::other("the contract the compiler made isn't text"))?,
-            None => String::new(),
-        };
-        Ok(Program { file: emitted.file, contract, proof: questions.alone(proof) })
+        build.finish(&code, emitted, proof)
     })
 }
 
@@ -409,11 +510,15 @@ impl Questions {
                 continue
             }
             let Some(k) = Lent::of(text, &params) else {
-                return Err(refuse(&format!("a program has nothing to pass for `{text}`. It has `args: List<Text>`, and it can lend `input: &mut Input<File<StandardInput>>`, `disk: &mut StandardDisk`, `out: &mut Output`, `errors: &mut Errors` and `memory: &mut Growing`")))
+                return Err(refuse(&format!("a program has nothing to pass for `{text}`. It has `args: List<Text>`, and it can lend `input: &mut Input<File<StandardInput>>`, `disk: &mut StandardDisk`, `disk: &mut SplitDisk`, `out: &mut Output`, `errors: &mut Errors` and `memory: &mut Growing`")))
             };
             if lent.contains(&k) { return Err(refuse(&format!("it takes `&mut {}` twice, and a program has one", k.names().0))) }
-            // Rooms for more than one page: issues/executables-without-a-linker.md.
-            if k.has_page() && lent.iter().any(|k: &Lent| k.has_page()) { return Err(refuse("it takes an input and a disk. Each needs memory for what comes, and a program has one page so far")) }
+            if k.has_page() && lent.iter().any(|k: &Lent| k.has_page()) {
+                if k != Lent::Input && !lent.contains(&Lent::Input) {
+                    return Err(refuse("it takes two disks. A program can borrow the disk once. Use one `SplitDisk` to open several files"))
+                }
+                return Err(refuse("it takes an input and a disk. Both need the program's one input page"))
+            }
             lent.push(k);
         }
         let result = signature.rsplit_once(')').map_or(&signature[..], |(_, rest)| rest);
@@ -426,8 +531,9 @@ impl Questions {
             Some(ty) => return Err(refuse(&format!("it returns `{ty}`. A program can return its exit status, a `u8`, or a `Result<Unit, Error>` or `Result<u8, Error>`"))),
         };
         let own = lent.len();
-        // A page in front of an output of any kind.
-        let paged = params.iter().any(|p| !p.1.ends_with("&mut Output") && Lent::of(&p.1, &params) == Some(Lent::Output));
+        // A split disk needs the second page for names, leaving an
+        // unbuffered Output even for a generic writer.
+        let paged = !lent.contains(&Lent::SplitDisk) && params.iter().any(|p| !p.1.ends_with("&mut Output") && Lent::of(&p.1, &params) == Some(Lent::Output));
         // A program that needs memory can run out of it, and says so.
         if (fails.is_some() || blocks || paged) && !lent.contains(&Lent::Errors) { lent.push(Lent::Errors) }
         let failed = self.settings(export, module, fails.is_some() || paged)?;
@@ -447,12 +553,23 @@ impl Questions {
         let (before, path) = shape.starts(&path, &signature);
         let term = if before.is_empty() { asked(&path, &signature) } else { path.clone() };
         let said = |e: io::Error| e.to_string().replace(&format!("{module}::"), "");
-        let mut trial = self.begin(client, native_of("main", &before, &term, "by read")).map_err(|e| refuse(&self.unread(client, module, &before, &term, said(e))))?;
+        let is_on = shape.lent.contains(&Lent::SplitDisk);
+        let native = if is_on {
+            format!("{before}    fn main::native → NativeOn({term}) {{ by read }}\n\n")
+        } else {
+            native_of("main", &before, &term, "by read")
+        };
+        let mut trial = self.begin(client, native).map_err(|e| refuse(&self.unread(client, module, &before, &term, said(e))))?;
         let last = trial.len() - 1;
         self.learn(&trial, last);
-        let calls = code.callees(&mut trial, last, NEEDS).ok_or_else(|| refuse("the reader's answer isn't code"))?;
+        let calls = if is_on {
+            let body = trial.body(last).ok_or_else(|| refuse("the reader's answer isn't code"))?.clone();
+            with_files::callees(&mut trial, code, &body).map_err(|e| refuse(&e))?
+        } else {
+            code.callees(&mut trial, last, NEEDS).ok_or_else(|| refuse("the reader's answer isn't code"))?
+        };
         let number = trial.body(last).and_then(number);
-        let main = Compiled { name: "main", before, after: String::new(), path, signature, params: vec![], ways: vec![], number, remarks: vec![], is_on: false, calls, direct_needs: vec![], guard: None, separate: None, answer: Answer::default() };
+        let main = Compiled { name: "main", before, after: String::new(), path, signature, params: vec![], ways: vec![], number, remarks: vec![], is_on, calls, direct_needs: vec![], guard: None, separate: None, answer: Answer::default() };
         Ok((main, shape))
     }
 }
@@ -494,7 +611,12 @@ pub(super) fn said_of(main: &Compiled<'_>, shape: &Shape, whole: &str, name: &st
     let wrapped = shape.is_wrapped();
     let started_with = |page: &str, out_page: &str, name: &str, args: &str| if wrapped { call("started", shape.first(page, out_page, name, args)) } else { call(&main.path, String::new()) };
     let started = |page: &str, out_page: &str, words: &str| started_with(page, out_page, &format!("Arguments::first({words})"), &format!("Arguments::rest({words})"));
-    let runs = format!("Native::runs(main::native, program, Native::link(main::native, program, Refl(), {}))", linked(&main.calls));
+    let split = shape.lent.contains(&Lent::SplitDisk);
+    let runs = if split {
+        format!("Native::runs_on(main::native, Native::channel_foreign_env, program, Native::link_on(main::native, Native::channel_foreign, program, Refl(), {}))", linked(&main.calls))
+    } else {
+        format!("Native::runs(main::native, program, Native::link(main::native, program, Refl(), {}))", linked(&main.calls))
+    };
     // What the routine gets: the pages, and where its words are.
     let two = shape.behind() > 0;
     let (mut first, mut passed) = (String::new(), vec![]);
@@ -538,10 +660,25 @@ pub(super) fn said_of(main: &Compiled<'_>, shape: &Shape, whole: &str, name: &st
     if shape.asks_words() { step(started(page, blank, "words"), at("words: List<List<u8>>", started(page, blank, "words"), "m.has")) }
     let says = started(page, blank, "words");
     let last = steps.len() - 1;
+    let inputs = if split { "program, o, m, s" } else { "o, m" };
     let steps: String = steps.iter().enumerate().map(|(i, (now, why))| {
         let why = if i == 0 { why.clone() } else { why.replace(", _)", &format!(", given_{})", i - 1)) };
-        format!("            have given_{i}: {whole}.Gives(o, m, {now}, {name}_back) := {why};\n")
+        format!("            have given_{i}: {whole}.Gives({inputs}, {now}, {name}_back) := {why};\n")
     }).collect();
+    if split {
+        return format!("
+    fn {name}_back(after: {}) → Native::Vals({whole}.back()) {{ {} }}
+
+    // The source main for every assignment of replies to the control and file streams.
+    fn {name} → {whole}.Main() {{ λ words o s => {name}_back({says}) }}
+
+    theorem {does}: {whole}.Does(program, {name}) {{
+        λ o words m s => {{
+{steps}            given_{last}
+        }}
+    }}
+", shape.result(), shape.back())
+    }
     format!("
     // How the things of the program are after `main`, from what it gives back. The status comes first.
     fn {name}_back(after: {}) → Native::Vals(Native::back_types({whole}.status, {whole}.lent)) {{ {} }}
@@ -560,12 +697,13 @@ pub(super) fn said_of(main: &Compiled<'_>, shape: &Shape, whole: &str, name: &st
 /// The module that says what the file is.
 fn proof(questions: &Questions, definitions: &str, main: &Compiled<'_>, shape: &Shape, code: &Code, emitted: &Emitted, options: Options) -> String {
     let (each, made) = made(code, true);
-    let tail = proof_tail(emitted, options, false);
+    let tail = proof_tail(questions, emitted, options, false);
+    let res_proof = questions.resource_proof.borrow();
     format!("// `heather build` wrote this together with a program. It says what that file is, and
 // `heather check` proves it again.
 {}
 namespace Proof {{
-{definitions}    fn program → Native::Program {{ Native::program_of(whole.parts) }}
+{definitions}{res_proof}    fn program → Native::Program {{ Native::program_of(whole.parts) }}
 {}{}
     // The compiler makes this code.
 {each}    // `whole.code` is `all.compiled()`. Said by itself, nothing begins to work out what the tests give.

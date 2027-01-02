@@ -253,4 +253,65 @@ namespace Native::Owning::InHeap {
             carry(λ (d: Raw) => Ends(D, d, t, GoodEnd(A, now, t, s.who, s.bs, ls, outs, Native::Goes(A.does_, outs, ts, q)(e), Asks(A.does_, A.asks, outs, ts, q)(e))), _, _, code, ends_as(run, loop_from_value(ts.size, fits)))
         }
     }
+
+    // # Clearing
+
+    theorem clear_right<X>(
+        { C: HeapCode }, { D: Does }, A: Around::<X>(C, D), wide: Width, outs: Ways, ts: Scope,
+        xs: Native::Places(ts, [block_ty(wide), index()]), rest: Code(outs, ts.push(block_ty(wide))),
+        b: RightFor(A, outs, ts.push(block_ty(wide)), rest),
+    ):
+        RightAt(A, outs, ts, Code::set(outs, ts, Native::Op::owning(Op::clear_block(wide)), xs, rest), set_step(A, outs, ts, Native::Op::owning(Op::clear_block(wide)), xs, rest))
+    {
+        λ ls long now d is e t m s fits gets => {
+            let o := Native::Op::owning(Op::clear_block(wide));
+            let now1 := at_value(ts.size, now);
+            let s1 := at_step(s, ts.size);
+            let v := xs.fst.n;
+            let slots := Native::look(e, xs.fst);
+            let i := Native::look(e, xs.snd.fst);
+            let fine := is_fine(A.does_, A.asks, outs, ts, o, xs, rest, e, λ _ no => no, gets);
+            let can := if_done(is);
+            let f := with_found_ok(_, _, d, can.snd);
+            let h := hand_on_ok([v])(_, _, d, f.went);
+            let on1 := h.on;
+            let first := find_first(s1, v, wide, slots, look_held(e, xs.fst), _, f.ns, f.found);
+            let second :=
+                find_next(s1, xs.snd.fst.n, _, look_held(e, xs.snd.fst), Refl(), [], first.rest, first.more);
+            have ns: f.ns = [first.start, first.size, second.n, ..second.rest] :=
+                first.is_.trans(cong_fn(λ (r: List<ℕ>) => [first.start, first.size, ..r], second.is_));
+            let gone := on1.gone(v, one_here(v));
+            let on := place(C, A.plans, A.mine, outs, ts.push(native::op::Native::gives(o)), rest)(ls);
+            let next :=
+                λ (n: ℕ, ns: List<ℕ>) => now_with(h.after, h.after.size, h.after.heap, [n, ..h.after.ours], put_at(h.after.places, n, Where::block(Places::at_or(ns, 0)(0), Places::at_or(ns, 0)(1), wide)));
+            let went1 := carry(λ (ns: List<ℕ>) => on(next(ts.size, ns)) = Out::ok(d), _, _, ns, h.went);
+            let went :=
+                carry(λ (n: ℕ) => on(next(n, [first.start, first.size])) = Out::ok(d), _, _, env_size(e).symm, went1);
+            let own :=
+                ours_is(s1, v, wide, slots, look_held(e, xs.fst), gone.snd, first.start, first.size, wide, first.placed);
+            have others: (u: ℕ) → (u = v → Empty) → SameFor(now1, h.after, u) := λ u other => {
+                let no := one_else(v, u, other);
+                SameFor::mk(cong_fn(λ (p: ℕ → Where) => p(u), on1.places), λ free => on1.spent(u, no).symm.trans(free), on1.others(u, no), cong_fn(λ (xs: List<ℕ>) => Places::has(xs, u), on1.lent))
+            };
+            let lost :=
+                λ (y: Value) (has_: e.vals.get(v) = Some(y)) => lost_ours(s1, v, first.start, first.size, wide, first.placed, gone.snd, h.after, cong_fn(λ (p: ℕ → Where) => p(v), on1.places).trans(first.placed), gone.fst, cong_fn(λ (xs: List<ℕ>) => Places::has(xs, v), on1.lent), y, has_);
+            let w :=
+                clear_one(C, A.K.is_, A.was, A.given, wide, v, e.vals.size, s1.who, s1.bs, s1.tidy, m, s1.holds, own.at_, own.n, i, slots, own.lies, own.named, own.once, fine);
+            let s2 :=
+                block_new(s1, h.after, v, others, on1.things, on1.lent, λ u mine => ours_before(on1, u, mine), lost, own.at_, own.n, wide, _, m, w.to, w.lies, w.named, w.from, t, λ _ _ is => is, h.after.size, s1.size.trans(on1.size.symm), h.after.heap, carry(λ (hp: List<ℕ>) => vals_at(t, hp) = Some(A.K.is_.moving(m)), _, _, on1.heap.symm, s1.heap), cong_fn(λ (hp: List<ℕ>) => hp.len(), on1.heap).trans(s1.heap_long), first.start, first.size, own.begins, own.places);
+            let stayed := stayed_changed(_, s1, v, m, w.to, w.from, λ c u new_ below => not_new(e.vals.size, u, new_, below), λ u below mine => {
+                let m1 := still_ours(e.vals.size, h.after.ours, u, below, mine);
+                (
+                    λ is => {
+                        let y := value_there(e.vals, v, carry(λ (u: ℕ) => u < e.vals.size, _, _, is, below));
+                        impossible_tf(m1.snd.symm.trans(cong_fn(Places::has(h.after.ours), is).trans(lost(y.witness, y.proof).ours)))
+                    },
+                    ours_before(on1, u, m1.snd),
+                )
+            });
+            let run :=
+                after_op(A, outs, ts, o, xs, rest, b, ls, long, now1, e, t, m, s1, fits, gets, fine, λ _ no => false_elim(no), next(e.vals.size, [first.start, first.size]), d, went, t, m, λ _ _ is => is, s2, stayed);
+            ends_as(run, loop_from_value(ts.size, fits))
+        }
+    }
 }

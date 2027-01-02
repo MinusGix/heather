@@ -223,8 +223,23 @@ pub enum Aux {
 }
 
 impl Within {
+    /// Constant ID of an installed auxiliary replay lemma.
+    #[inline]
+    pub fn aux_id(&self, law: Aux) -> k1::Result<u32> {
+        self.lt.checked_add(law as u32).ok_or(k1::Error::Overflow)
+    }
+
+    /// Constant ID of the path from the sealed product back to the real `mul`.
+    #[inline]
+    pub fn path_id(&self) -> u32 {
+        match *self.path {
+            Const(id, _) => id,
+            _ => unreachable!("Within::path is always a monomorphic constant"),
+        }
+    }
+
     pub fn aux(&self, law: Aux) -> k1::Result<Expr> {
-        Ok(c(self.lt.checked_add(law as u32).ok_or(k1::Error::Overflow)?))
+        Ok(c(self.aux_id(law)?))
     }
 
     /// Transport a proof of `ty` about the sealed product to one about the real `mul`.

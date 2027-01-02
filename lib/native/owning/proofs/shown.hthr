@@ -21,6 +21,8 @@ namespace Native::Owning::Outline {
                     look => v,
                     owners => None,
                     block(_) => None,
+                    disk_pool => None,
+                    channel => None,
                 },
                 _ => None,
             },
@@ -74,6 +76,8 @@ namespace Native::Owning::Outline {
                 look => λ p c => c == as_cell(p),
                 owners => λ _ _ => Unit,
                 block(_) => λ _ _ => Unit,
+                disk_pool => λ _ _ => Unit,
+                channel => λ _ _ => Unit,
             },
         }
     }

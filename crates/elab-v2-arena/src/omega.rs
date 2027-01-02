@@ -13,6 +13,8 @@ pub(super) struct State {
     pub staged: Option<std::cell::RefCell<k1_arena::Arena>>,
     /// Lazily exported `k1::Entry` views keyed by slot ID.
     pub entries: std::cell::RefCell<HashMap<u32, Arc<k::Entry>>>,
+    /// Parsed `@[omega]` rules keyed by slot ID.
+    pub omega_rules: std::cell::RefCell<HashMap<u32, Arc<tactics::facts::Rule>>>,
     /// Installed built-in `Nat` arithmetic prelude (`#nat/0`).
     pub omega: Option<NatPrelude>,
     pub decreases: Option<decreases::Support>,
@@ -38,10 +40,11 @@ impl From<k::Error> for Box<Error> {
 impl State {
     /// The same declarations and lemmas, without what was built from them.
     fn copy(&self) -> Self {
-        let Self { staged, entries: _, omega, decreases, ring, pending, dispatching, assumptions: _ } = self;
+        let Self { staged, entries: _, omega_rules: _, omega, decreases, ring, pending, dispatching, assumptions: _ } = self;
         Self {
             staged: staged.as_ref().map(|db| db.borrow().copy().into()),
             entries: Default::default(),
+            omega_rules: Default::default(),
             omega: omega.clone(),
             decreases: *decreases,
             ring: ring.clone(),
@@ -226,6 +229,9 @@ impl KernelEnv for Module {
     fn def_eq(&self, univ_params: u16, a: &k::Expr, b: &k::Expr, fuel: u64) -> k::Result<bool> {
         self.active_db().borrow_mut().agree(univ_params, &[], a, b, &mut k::Fuel::new(fuel))
     }
+    fn def_eq_in(&self, univ_params: u16, ctx: &[k::Expr], a: &k::Expr, b: &k::Expr, fuel: u64) -> k::Result<bool> {
+        self.active_db().borrow_mut().agree(univ_params, ctx, a, b, &mut k::Fuel::new(fuel))
+    }
 }
 
 impl Module {
@@ -301,6 +307,7 @@ impl Module {
             scope: self.scope.clone(),
             defaults: self.defaults.clone(),
             lends: self.lends.clone(),
+            resource_sigs: self.resource_sigs.clone(),
             called: self.called.clone(),
             warnings: Default::default(),
             equations: self.equations.clone(),
@@ -513,7 +520,9 @@ impl Module {
 
     /// A slot was filled after later ones. Cached tactic views must drop it.
     pub(super) fn arrived_late(&mut self, slot: u32) {
-        self.late.push(slot);
+        if self.sealed_db.is_some() {
+            self.late.push(slot);
+        }
         if let Some(state) = &mut self.tactics {
             state.entries.get_mut().remove(&slot);
             state.assumptions.take();
@@ -788,6 +797,8 @@ pub(super) struct Atoms<'a> {
     fuel: k::Fuel,
     /// Cached classification for `pred` (1) and `sub` (2) constants.
     pred_kind: heather_k1::hash::HashMap<u32, u8>,
+    /// Cached bitmask of transitively proof-irrelevant parameter positions per `Def`.
+    irrel_masks: std::cell::RefCell<heather_k1::hash::HashMap<u32, u64>>,
     /// Each reduced term, and how it was first written.
     found: Vec<(k::Expr, k::Expr)>,
 }
@@ -871,7 +882,7 @@ const FIRST: u32 = u32::MAX;
 
 impl<'a> Atoms<'a> {
     pub fn new(env: &'a dyn KernelEnv, laws: &'a NatPrelude, universes: u16, ctx: &'a [k::Expr]) -> Self {
-        Self { env, laws, universes, ctx, fuel: k::Fuel::new(GAS), pred_kind: Default::default(), found: vec![] }
+        Self { env, laws, universes, ctx, fuel: k::Fuel::new(GAS), pred_kind: Default::default(), irrel_masks: Default::default(), found: vec![] }
     }
 
     pub fn relation(&mut self, t: &k::Expr) -> k::Result<k::Expr> {
@@ -940,17 +951,17 @@ impl<'a> Atoms<'a> {
         let head = t.spine().0;
         self.found.iter().position(|(r, _)| {
             if !expr_eq_dag(r.spine().0, head) { return false }
-            let mut fuel = k::Fuel::new(SHORT);
+            let mut fuel = k::Fuel::new(4_000);
             let mut saw_squash = false;
-            match def_eq_dag(self.env, r, t, &mut fuel, &mut saw_squash) {
+            match def_eq_dag(self.env, r, t, &mut fuel, &mut saw_squash, false, Some(&mut *self.irrel_masks.borrow_mut())) {
                 Ok(true) => return true,
                 Ok(false) if !saw_squash => return false,
-                Err(k::Error::Fuel | k::Error::Depth) if !saw_squash => return false,
+                Err(k::Error::Fuel | k::Error::Depth) => return false,
                 _ => {}
             }
             let scope = super::tactics::needed_scope(self.ctx, &[r, t]);
             let close = |x: &k::Expr| scope.iter().rev().fold(x.clone(), |b, a| k::Node::Lam(a.clone(), b).expr());
-            self.env.def_eq(self.universes, &close(r), &close(t), 100_000) == Ok(true)
+            self.env.def_eq(self.universes, &close(r), &close(t), SHORT) == Ok(true)
         })
     }
 
@@ -1075,3 +1086,306 @@ pub(super) fn predecessors_with(
     }
     go(t, env, fuel, pred_kind, &mut Default::default())
 }
+
+#[allow(clippy::boxed_local)]
+fn map_solve_err(e: Box<Error>) -> heather_k1_omega::OmegaError {
+    if e.message.contains("overflow") {
+        heather_k1_omega::OmegaError::Overflow
+    } else if e.is_resource_error() {
+        heather_k1_omega::OmegaError::Fuel
+    } else {
+        heather_k1_omega::OmegaError::Kernel(k::Error::Mismatch)
+    }
+}
+
+fn replace_const_local(
+    arena: &mut solve::Arena,
+    id: solve::ExprId,
+    target: u32,
+    with: solve::ExprId,
+    memo: &mut HashMap<solve::ExprId, solve::ExprId>,
+) -> Result<solve::ExprId> {
+    if let Some(&hit) = memo.get(&id) {
+        return Ok(hit);
+    }
+    arena.tick(0)?;
+    let orig = arena.get(id);
+    let out = match orig {
+        solve::Node::Global(i, _) | solve::Node::Rec(i, _) if i == target => with,
+        n => {
+            let mapped = n.map(|child, _| replace_const_local(arena, child, target, with, memo))?;
+            if mapped == orig { id } else { arena.put(mapped)? }
+        }
+    };
+    memo.insert(id, out);
+    Ok(out)
+}
+
+fn abstract_const_under_j_local(
+    arena: &mut solve::Arena,
+    id: solve::ExprId,
+    target: u32,
+    depth: u32,
+    memo: &mut HashMap<(solve::ExprId, u32), solve::ExprId>,
+) -> Result<solve::ExprId> {
+    if let Some(&hit) = memo.get(&(id, depth)) {
+        return Ok(hit);
+    }
+    arena.tick(0)?;
+    let orig = arena.get(id);
+    let out = match orig {
+        solve::Node::Global(i, _) | solve::Node::Rec(i, _) if i == target => {
+            arena.put(solve::Node::Var(depth.checked_add(1).ok_or("index overflow")?))?
+        }
+        n => {
+            let mapped = n.map(|child, bind| {
+                abstract_const_under_j_local(arena, child, target, depth + bind, memo)
+            })?;
+            if mapped == orig { id } else { arena.put(mapped)? }
+        }
+    };
+    memo.insert((id, depth), out);
+    Ok(out)
+}
+
+impl heather_k1_omega::TermArena for solve::Arena {
+    type Id = solve::ExprId;
+
+    #[inline]
+    fn view(&self, id: solve::ExprId) -> heather_k1_omega::TermView<solve::ExprId> {
+        use heather_k1_omega::TermView;
+        use solve::Node;
+        match self.get(id) {
+            Node::Nat => TermView::Nat,
+            Node::Zero => TermView::Zero,
+            Node::Succ(x) => TermView::Succ(x),
+            Node::Lit(k) => TermView::NatLit(k),
+            Node::Big(i) => match self.big[i as usize][..] {
+                [lo, hi] => TermView::NatBig128(u128::from(lo) | (u128::from(hi) << 64)),
+                _ => TermView::Other,
+            },
+            Node::Var(i) => TermView::Var(i),
+            Node::Global(i, 0) => TermView::Const0(i),
+            Node::Empty(l) if self.levels.is_zero(l) => TermView::Empty0,
+            Node::Id(a, b, c) => TermView::Id(a, b, c),
+            Node::Refl(a, b) => TermView::Refl(a, b),
+            Node::Pi(a, b) => TermView::Pi(a, b),
+            Node::Lam(a, b) => TermView::Lam(a, b),
+            Node::App(a, b) => TermView::App(a, b),
+            Node::Pair(a, b, c) => TermView::Pair(a, b, c),
+            Node::Fst(a) => TermView::Fst(a),
+            Node::Snd(a) => TermView::Snd(a),
+            Node::ElimNat(a, b, c, d) => TermView::ElimNat(a, b, c, d),
+            _ => TermView::Other,
+        }
+    }
+
+    #[inline]
+    fn nat(&mut self) -> heather_k1_omega::Result<solve::ExprId> {
+        Ok(solve::ExprId::NAT)
+    }
+    #[inline]
+    fn zero(&mut self) -> heather_k1_omega::Result<solve::ExprId> {
+        self.put(solve::Node::Zero).map_err(map_solve_err)
+    }
+    #[inline]
+    fn succ(&mut self, x: solve::ExprId) -> heather_k1_omega::Result<solve::ExprId> {
+        self.put(solve::Node::Succ(x)).map_err(map_solve_err)
+    }
+    #[inline]
+    fn nat_lit(&mut self, k: u64) -> heather_k1_omega::Result<solve::ExprId> {
+        self.put(solve::Node::Lit(k)).map_err(map_solve_err)
+    }
+    #[inline]
+    fn nat_big128(&mut self, k: u128) -> heather_k1_omega::Result<solve::ExprId> {
+        let node = if k <= u128::from(u64::MAX) {
+            solve::Node::Lit(k as u64)
+        } else {
+            self.number(vec![k as u64, (k >> 64) as u64]).map_err(map_solve_err)?
+        };
+        self.put(node).map_err(map_solve_err)
+    }
+    #[inline]
+    fn var(&mut self, i: u32) -> heather_k1_omega::Result<solve::ExprId> {
+        self.put(solve::Node::Var(i)).map_err(map_solve_err)
+    }
+    #[inline]
+    fn const0(&mut self, id: u32) -> heather_k1_omega::Result<solve::ExprId> {
+        self.put(solve::Node::Global(id, 0)).map_err(map_solve_err)
+    }
+    #[inline]
+    fn empty0(&mut self) -> heather_k1_omega::Result<solve::ExprId> {
+        self.put(solve::Node::Empty(0)).map_err(map_solve_err)
+    }
+    #[inline]
+    fn id_ty(
+        &mut self,
+        ty: solve::ExprId,
+        a: solve::ExprId,
+        b: solve::ExprId,
+    ) -> heather_k1_omega::Result<solve::ExprId> {
+        self.put(solve::Node::Id(ty, a, b)).map_err(map_solve_err)
+    }
+    #[inline]
+    fn refl(
+        &mut self,
+        ty: solve::ExprId,
+        x: solve::ExprId,
+    ) -> heather_k1_omega::Result<solve::ExprId> {
+        self.put(solve::Node::Refl(ty, x)).map_err(map_solve_err)
+    }
+    #[inline]
+    fn pi(
+        &mut self,
+        a: solve::ExprId,
+        b: solve::ExprId,
+    ) -> heather_k1_omega::Result<solve::ExprId> {
+        self.put(solve::Node::Pi(a, b)).map_err(map_solve_err)
+    }
+    #[inline]
+    fn lam(
+        &mut self,
+        a: solve::ExprId,
+        b: solve::ExprId,
+    ) -> heather_k1_omega::Result<solve::ExprId> {
+        self.put(solve::Node::Lam(a, b)).map_err(map_solve_err)
+    }
+    #[inline]
+    fn app(
+        &mut self,
+        f: solve::ExprId,
+        x: solve::ExprId,
+    ) -> heather_k1_omega::Result<solve::ExprId> {
+        self.put(solve::Node::App(f, x)).map_err(map_solve_err)
+    }
+    #[inline]
+    fn j(
+        &mut self,
+        fam: solve::ExprId,
+        base: solve::ExprId,
+        eq: solve::ExprId,
+    ) -> heather_k1_omega::Result<solve::ExprId> {
+        self.put(solve::Node::J(fam, base, eq)).map_err(map_solve_err)
+    }
+    #[inline]
+    fn elim_nat(
+        &mut self,
+        m: solve::ExprId,
+        base: solve::ExprId,
+        step: solve::ExprId,
+        x: solve::ExprId,
+    ) -> heather_k1_omega::Result<solve::ExprId> {
+        self.put(solve::Node::ElimNat(m, base, step, x)).map_err(map_solve_err)
+    }
+
+    fn shift(
+        &mut self,
+        id: solve::ExprId,
+        by: u32,
+        cut: u32,
+        fuel: &mut k::Fuel,
+    ) -> heather_k1_omega::Result<solve::ExprId> {
+        if by == 0 || self.about[id.index()].loose <= cut {
+            return Ok(id);
+        }
+        fuel.tick()?;
+        self.shift_at(id, by, cut).map_err(map_solve_err)
+    }
+
+    fn subst(
+        &mut self,
+        id: solve::ExprId,
+        arg: solve::ExprId,
+        fuel: &mut k::Fuel,
+    ) -> heather_k1_omega::Result<solve::ExprId> {
+        if self.about[id.index()].loose == 0 {
+            return Ok(id);
+        }
+        fuel.tick()?;
+        self.sub(id, arg).map_err(map_solve_err)
+    }
+
+    fn replace(
+        &mut self,
+        id: solve::ExprId,
+        args: &[solve::ExprId],
+        depth: u32,
+        fuel: &mut k::Fuel,
+    ) -> heather_k1_omega::Result<solve::ExprId> {
+        if args.is_empty() || self.about[id.index()].loose <= depth {
+            return Ok(id);
+        }
+        fuel.tick()?;
+        self.replace_at(id, args, depth).map_err(map_solve_err)
+    }
+
+    fn replace_const(
+        &mut self,
+        id: solve::ExprId,
+        target: u32,
+        with: solve::ExprId,
+    ) -> heather_k1_omega::Result<solve::ExprId> {
+        replace_const_local(self, id, target, with, &mut HashMap::default()).map_err(map_solve_err)
+    }
+
+    fn abstract_const_under_j(
+        &mut self,
+        id: solve::ExprId,
+        target: u32,
+    ) -> heather_k1_omega::Result<solve::ExprId> {
+        abstract_const_under_j_local(self, id, target, 0, &mut HashMap::default()).map_err(map_solve_err)
+    }
+
+    fn mentions(&self, root: solve::ExprId, found: &mut [bool]) {
+        if found.is_empty() {
+            return;
+        }
+        let about = self.about[root.index()];
+        if about.loose == 0 {
+            return;
+        }
+        if (about.free & (1 << 63)) == 0 {
+            let mut bits = about.free;
+            let limit = found.len().min(63);
+            while bits != 0 {
+                let i = bits.trailing_zeros() as usize;
+                if i >= limit {
+                    break;
+                }
+                found[i] = true;
+                bits &= bits - 1;
+            }
+            return;
+        }
+        let mut seen = heather_k1::hash::HashSet::default();
+        let mut stack = vec![(root, 0u32)];
+        while let Some((x, depth)) = stack.pop() {
+            if self.about[x.index()].loose <= depth {
+                continue;
+            }
+            if !seen.insert((x, depth)) {
+                continue;
+            }
+            match self.get(x) {
+                solve::Node::Var(i) => {
+                    let rel = (i - depth) as usize;
+                    if rel < found.len() {
+                        found[rel] = true;
+                    }
+                }
+                n => {
+                    let _ = n.map(|child, bind| {
+                        stack.push((child, depth + bind));
+                        Ok(child)
+                    });
+                }
+            }
+        }
+    }
+
+    #[inline]
+    fn term_eq(&self, a: solve::ExprId, b: solve::ExprId) -> bool {
+        a == b
+    }
+}
+

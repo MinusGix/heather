@@ -75,6 +75,15 @@ namespace BvTests {
         by bv_decide
     }
 
+    // The small kernel can check the rewriting proofs directly.
+    theorem shift_xor(x, y, k: BitVec(64)):
+        x.bxor(y).shift_left(k.to_nat()) = x.shift_left(k.to_nat()).bxor(y.shift_left(k.to_nat()))
+    {
+        by bv_decide
+    }
+
+    theorem sum_in_reverse(x, y, z: BitVec(8)): x.add(y.add(z)) = z.add(y.add(x)) { by bv_decide }
+
     theorem choose_by_mask(b: Bool, x, y: BitVec(8)): (match b {
         true => x,
         false => y,

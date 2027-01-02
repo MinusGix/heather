@@ -7,6 +7,7 @@ import std::data::list::list::{ drop_zero };
 import std::data::list::loop::{ drop_all };
 import self::each;
 import self::all;
+import self::parts;
 import std::data::list::list;
 
 namespace Native::Spread {
@@ -14,12 +15,33 @@ namespace Native::Spread {
 
     fn Down(c: ℕ, y, x: Bits(128)) → Sort { Bits::zext(c, y) = Bits::zext(c, x >> c) }
 
+    theorem shuffled_lane(which: ℕ, x: Bits(128), j, k: ℕ, inside: j < 4, there: taken_from(which, j) = k):
+        ShuffleOp::apply(BitVec::of_nat(which), x, ShuffleOp::pshufd).lane(32, j) = x.lane(32, k)
+    {
+        have four: 128 / 32 = 4 := std::num::nat::div_mod_unique(32, 4, 0, Refl(), le_of_leb(Refl())).left;
+        have fits: j < 128 / 32 := eq_subst_l(λ (n: ℕ) => j < n, four, inside);
+        x86::Thread::LaneBits::Lanes::of(128, 32, taken(which, x), j, fits).trans(taken_is(which, x, j, k, there))
+    }
+
+    // PSHUFD with control 238 puts lanes 2 and 3 in places 0 and 1.
+    // Change lane widths for any y so the kernel needn't compute the shuffle.
     theorem down64(x: Bits(128)): Down(64, ShuffleOp::apply(BitVec::of_nat(238), x, ShuffleOp::pshufd), x) {
-        by bv_decide
+        have halves: ∀ y: Bits(128), (∀ j < 2, y.lane(32, j) = x.lane(32, 2 + j)) → Down(64, y, x) :=
+            λ y h => by_lanes(32, 2, Refl(), y.lane(64, 0), x.lane(64, 1), λ j less =>
+                Lanes::inner(y, 64, 32, 2, 0, j, Refl(), less).trans(h(j, less).trans(Lanes::inner(x, 64, 32, 2, 1, j, Refl(), less).symm)));
+        have picks: ∀ j < 2, taken_from(238, j) = 2 + j := λ j less => match j {
+            0 => Refl(),
+            j + 1 => match j {
+                0 => Refl(),
+                _ + 1 => false_elim(by omega),
+            },
+        };
+        halves(_, λ j less => shuffled_lane(238, x, j, 2 + j, by omega, picks(j, less)))
     }
 
     theorem down32(x: Bits(128)): Down(32, ShuffleOp::apply(BitVec::of_nat(85), x, ShuffleOp::pshufd), x) {
-        by bv_decide
+        have low: ∀ y: Bits(128), y.lane(32, 0) = x.lane(32, 1) → Down(32, y, x) := λ y h => h;
+        low(_, shuffled_lane(85, x, 0, 1, le_of_leb(Refl()), Refl()))
     }
 
     theorem down16(x: Bits(128)):

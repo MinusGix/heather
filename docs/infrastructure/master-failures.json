@@ -1,128 +1,296 @@
 [
   {
-    "commit": "8f47c229e31014e7cb79ef444e9b673fa21b0dc3",
-    "date": "2026-12-30T01:05:25Z",
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T03:09:24Z",
     "failed": 1,
-    "summary": "scripts/test -p heather-elab-v2-arena --test audit_wave1. 5 passed. prop_inductive_and_prop_struct_scope_controls exposes a private proposition in a public statement."
+    "summary": "scripts/test --release -p heather-k1-cli --test diagnostics a_let_is_computed_once failed in a clean checkout (1 of 1). The kernel runs out of steps on fibonacci in crates/k1-cli/tests/lets.hthr at line 34. See kernel-remembers-values-by-their-variables."
   },
   {
-    "commit": "8f47c229e31014e7cb79ef444e9b673fa21b0dc3",
-    "date": "2026-12-30T03:31:18Z",
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T03:26:34Z",
+    "failed": 1,
+    "summary": "scripts/test --lints failed with Rust 1.100.1 in a clean checkout. Four distinct Clippy warnings in k1-arena/src/calls.rs and k1-cli/src/inspect/elf.rs. See clippy-kernel-calls-and-elf-inspection."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T03:41:25Z",
     "failed": 2,
-    "summary": "scripts/test -p heather-k1-cli --test native_read. 7 passed. a_block_is_used_up_by_a_change reports K1 rejected declaration. long_functions_are_read names f::native#proof/right at the depth limit."
+    "summary": "scripts/test --release -p heather-k1-cli --test blocks -- a_block_lies_in_the_room_that_c_gives small_items_lie_packed_as_in_c failed in a clean checkout (2 of 2). See native-compiler-overflow-on-block-examples."
   },
   {
-    "commit": "8f47c229e31014e7cb79ef444e9b673fa21b0dc3",
-    "date": "2026-12-30T04:11:02Z",
-    "failed": 1,
-    "summary": "scripts/test -p heather-k1-corpus --test std_algebra_tactics. 0 passed. algebra_without_axioms stops at the selected import in std::num::creal."
-  },
-  {
-    "commit": "8f47c229e31014e7cb79ef444e9b673fa21b0dc3",
-    "date": "2026-12-30T04:12:40Z",
-    "failed": 1,
-    "summary": "scripts/test -p heather-k1-corpus --test trait_bounds_and_syntax algebra_bounds. 0 passed. algebra_bounds stops at the same selected import in std::num::creal."
-  },
-  {
-    "commit": "8f47c229e31014e7cb79ef444e9b673fa21b0dc3",
-    "date": "2026-12-30T04:17:43Z",
-    "failed": 1,
-    "summary": "scripts/test -p heather-k1-corpus --test growth. 0 passed. ring, many unknowns, 16 took 657988 small kernel steps against 530250."
-  },
-  {
-    "commit": "8f47c229e31014e7cb79ef444e9b673fa21b0dc3",
-    "date": "2026-12-30T04:33:09Z",
-    "failed": 1,
-    "summary": "scripts/test -p heather-k1-corpus --test k1_in_k1 core_in_order. 0 passed. Cumulative slot counts at bool were 259 and 261."
-  },
-  {
-    "commit": "8f47c229e31014e7cb79ef444e9b673fa21b0dc3",
-    "date": "2026-12-30T04:49:15Z",
-    "failed": 1,
-    "summary": "scripts/test -p heather-k1-cli --test race programs_in_bench_give_the_answers_of_c. 0 passed. kruskal::kruskal_lists needs a buffer as it was before a change or may alias an argument."
-  },
-  {
-    "commit": "5fcd8dd7a60c21f2f86a976e6cc8071cbf961326",
-    "date": "2026-12-30T20:54:33Z",
-    "failed": 1,
-    "summary": "scripts/test --isolate heather-k1-cli executables_with_memory a_program_with_a_vector_gets_memory_by_itself. 0 passed. Building last_first reported four opens of the library. The test allows two."
-  },
-  {
-    "commit": "5fcd8dd7a60c21f2f86a976e6cc8071cbf961326",
-    "date": "2026-12-30T21:16:22Z",
-    "failed": 1,
-    "summary": "scripts/test --lints with Rust 1.100.1. One clippy::collapsible_match in crates/k1-arena/src/calls.rs:70 (repeated in lib test)."
-  },
-  {
-    "commit": "5fcd8dd7a60c21f2f86a976e6cc8071cbf961326",
-    "date": "2026-12-30T23:17:55Z",
-    "failed": 1,
-    "summary": "scripts/test -p heather-k1-corpus --test damage no_randomly_seeded_tables -- --exact. 0 passed. k1-omega/src/dag.rs:4 and lib.rs:47."
-  },
-  {
-    "commit": "ed0f35c885552dd9f7a4975a6ac0986183bea81e",
-    "date": "2026-12-30T22:50:59Z",
-    "failed": 1,
-    "summary": "scripts/test --lints with Rust 1.100.1. One clippy::collapsible_match in crates/k1-arena/src/calls.rs:70 (repeated in lib test)."
-  },
-  {
-    "commit": "ed0f35c885552dd9f7a4975a6ac0986183bea81e",
-    "date": "2026-12-30T23:17:04Z",
-    "failed": 1,
-    "summary": "scripts/test -p heather-k1-corpus --test damage no_randomly_seeded_tables -- --exact. 0 passed. The two k1-omega sites and k1-cli/src/build/native/compile.rs:84."
-  },
-  {
-    "commit": "ed0f35c885552dd9f7a4975a6ac0986183bea81e",
-    "date": "2026-12-30T22:49:03Z",
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T04:10:25Z",
     "failed": 4,
-    "summary": "System V stack residue after a generated extern C u64 wrapper. GCC 14, 15, 16 and Clang 22. All 139120 numerical results correct. Every ordinary _Alignas(16) observation at residue 8. See issues/sysv-caller-stack.md."
+    "summary": "scripts/test --lints with Rust 1.100.1 in a clean checkout. One collapsible_match in k1-arena and three manual_is_multiple_of warnings in the ELF inspector (issues/lint-arena-and-elf.md)."
   },
   {
-    "commit": "ed0f35c885552dd9f7a4975a6ac0986183bea81e",
-    "date": "2026-12-30T22:49:15Z",
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T04:49:16Z",
+    "failed": 2,
+    "summary": "scripts/test on a clean checkout, crates/k1-cli/tests/blocks.rs. The compiler returned Overflow in a_block_lies_in_the_room_that_c_gives and small_items_lie_packed_as_in_c (issues/native-blocks-compiler-overflow.md)."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T05:32:50Z",
+    "failed": 1,
+    "summary": "scripts/test on a clean checkout, crates/k1-cli/tests/contracts.rs. The compiler returned Overflow in with_memory_program_contract_and_note (issues/native-blocks-compiler-overflow.md)."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T05:40:48Z",
+    "failed": 1,
+    "summary": "scripts/test on a clean checkout, crates/k1-cli/tests/cross_arch.rs. The compiler returned Overflow for Elf::Raw::validate_elf64_deep_u64 (issues/native-blocks-compiler-overflow.md)."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T06:00:02Z",
+    "failed": 1,
+    "summary": "scripts/test on a clean checkout, crates/k1-cli/tests/diagnostics.rs. The kernel ran out of steps in a_let_is_computed_once on the Fibonacci proof at lets.hthr:34 (issues/let-table-kernel-steps.md)."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T06:03:50Z",
+    "failed": 1,
+    "summary": "scripts/test on a clean checkout, crates/k1-cli/tests/elf_corpus.rs. Compiling Elf::Raw::validate_elf64_deep_u64 returned Overflow in proved_native_elf64_validator_hillclimbs_corpus_and_live_toolchains (issues/native-blocks-compiler-overflow.md)."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T07:05:22Z",
+    "failed": 1,
+    "summary": "scripts/test --release -p heather-k1-cli --test library the_rest_of_std_in_the_small_kernel failed in a clean checkout (1 of 1). The same 13 std::world proofs exceeded the 5,000,000-step budget as on perf/100x-wave-a. See small-kernel-world-budget."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T07:18:01Z",
+    "failed": 6,
+    "summary": "scripts/test on a clean checkout, crates/k1-cli/tests/executables.rs. Of 17 tests, five returned Overflow when compiling main and a_program_runs_with_empty_argv_argc_zero hit the kernel size limit on count_proof.hthr (issues/native-blocks-compiler-overflow.md)."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T07:41:25Z",
+    "failed": 2,
+    "summary": "scripts/test on a clean checkout, crates/k1-cli/tests/executables_with_files.rs. Two out of three failed compiling hgrep.hthr and cat.hthr with Overflow (issues/native-blocks-compiler-overflow.md)."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T07:42:05Z",
+    "failed": 1,
+    "summary": "Controlled reproduction on a clean checkout, scripts/test-run-test-binaries.py. Delaying the final /proc snapshot by 1.15 s made test_interrupt_stops_what_is_running fail. All eight ordinary runs passed. Fixed on the file branch in 20e8a5d3f."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T07:55:08Z",
+    "failed": 9,
+    "summary": "scripts/test on a clean checkout, crates/k1-cli/tests/executables_with_memory.rs. Nine of 11 tests failed with Overflow, including both grow.hthr builds (issues/native-blocks-compiler-overflow.md)."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T08:05:46Z",
+    "failed": 1,
+    "summary": "scripts/capped target/release/heather check --root lib on the 256-bit case of the bv_decide carries benchmark failed in a clean checkout (1 of 1). The proof of neg(x) == complement(x) + 1 exhausted kernel fuel. See bv-decide-literal-cost."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T08:08:36Z",
+    "failed": 1,
+    "summary": "Focused scripts/test -p heather-k1-cli --test library the_rest_of_std_in_the_small_kernel -- --exact --nocapture. Thirteen unlisted declarations exceeded five million steps, nine in multi_disk and four in open_fd and open_fd_list (issues/small-kernel-repeats-shared-terms.md)."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T08:15:14Z",
+    "failed": 1,
+    "summary": "scripts/capped target/release/heather check --root lib on the 32-arm extension of elab/decreases wf recursion failed in a clean checkout (1 of 1). The last recursive call exhausted omega's budget. See repeated-decrease-below-guards."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T08:17:21Z",
     "failed": 4,
-    "summary": "System V stack residue after a generated extern C Bool wrapper with a return check. Same four compilers, 1024 correct results and 1024 misaligned arrays. See issues/sysv-caller-stack.md."
+    "summary": "scripts/test on a clean checkout, crates/k1-cli/tests/executables_with_resources.rs. Four of six tests reported Overflow in the OpenFd examples, both copy_two.hthr builds, paste.hthr and cat_rev_roomvec.hthr (issues/native-blocks-compiler-overflow.md)."
   },
   {
-    "commit": "ed0f35c885552dd9f7a4975a6ac0986183bea81e",
-    "date": "2026-12-30T23:04:58Z",
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T08:26:14Z",
+    "failed": 1,
+    "summary": "scripts/capped target/release/heather check --root lib on the list search from native-compiler-overflow-on-block-examples failed in a clean checkout (1 of 5). At 18 elements the branch that returns the recursive call exceeded kernel fuel."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T08:47:20Z",
+    "failed": 1,
+    "summary": "scripts/kernel-mutants --list --kind chosen stopped on the obsolete text of the condition in unlike in a clean checkout (1 of 1). See chosen-kernel-mutations-stale."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T08:55:23Z",
+    "failed": 1,
+    "summary": "scripts/test on a clean checkout, crates/k1-cli/tests/extern_c.rs. One of eight failed. The compiler reported Overflow on calc in ext_math.hthr during extern_c_links_and_runs_pure_and_readonly_abi_types (issues/native-blocks-compiler-overflow.md)."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T09:21:50Z",
+    "failed": 2,
+    "summary": "scripts/test on a clean checkout, crates/k1-cli/tests/front_door.rs. Two of 15 failed. documented_commands_work reported Overflow in a callee of sum. working_examples_check exhausted kernel steps on first_found and closed in examples/compiler-sketch/search.hthr (issues/native-blocks-compiler-overflow.md and issues/let-table-kernel-steps.md)."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T11:23:21Z",
+    "failed": 2,
+    "summary": "Full scripts/test on a clean checkout, crates/k1-cli/tests/lsp.rs. Two of 26 failed under load. an_edit_elsewhere_goes_first_and_the_slow_file_is_finished_after_it saw just the timeout for slow0. unsaved_typing_and_unsaved_imported_overlay kept the type error after closing helper.hthr. Both passed together on a serial retry. These two were absent from the published full run."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T11:41:28Z",
+    "failed": 2,
+    "summary": "scripts/capped target/release/heather check --root lib on the two alternating examples from ground-functions-as-arms failed in a clean checkout (2 of 2). Both exhausted the depth limit evaluating the discarded argument."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T11:47:59Z",
+    "failed": 2,
+    "summary": "scripts/capped target/release/heather check --root lib on the list versions of the alternating examples in ground-functions-as-arms failed in a clean checkout (2 of 2) with the same depth limit."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T12:08:58Z",
+    "failed": 1,
+    "summary": "scripts/capped target/release/heather check --root lib on the 64-arm extension of elab/decreases wf recursion failed in a clean checkout (1 of 1). The last call reached the omega limit. See repeated-decrease-below-guards."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T12:48:56Z",
+    "failed": 1,
+    "summary": "scripts/capped target/release/heather check --root lib on the three cases in nested-guard-proof-in-decrease failed for 1 of 3 in a clean checkout. Only the inner test that needed the outer proof failed."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T13:06:40Z",
+    "failed": 2,
+    "summary": "scripts/capped target/release/heather check --root lib on two extensions of elab/decreases wf recursion in a clean checkout (2 of 2). At 96 arms omega hit its limit. At 128 arms the parser refused the nesting before elaboration. See repeated-decrease-below-guards."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T13:45:59Z",
+    "failed": 2,
+    "summary": "scripts/capped target/release/heather check --root lib on pair-field-by-elimination in a clean checkout, 2 of 3 failures. Both a tuple and Pair::mk rejected a field with a type defined by J. The control passed."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T13:46:49Z",
+    "failed": 2,
+    "summary": "scripts/capped target/release/heather check --root lib on pair-field-by-elimination in a clean checkout, 2 of 2 failures. Fields whose types use ElimEmpty and ElimSEmpty both gave expected type."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T14:01:34Z",
+    "failed": 1,
+    "summary": "scripts/capped target/release/heather check --root lib on ground-equalities-in-reverse in a clean checkout (1 of 2). The 64-link input passed. The 128-link draft exceeded the existing limit of 256 parameters."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T14:06:21Z",
+    "failed": 1,
+    "summary": "A full scripts/test run on this clean checkout exited 137 after 88 of 178 commands. Since 35 tests had already failed, the wrapper printed ordinary suite totals and the sentinel classified a partial run as complete. One additional offline runner test exercised the unmodified scripts/test and scripts/sentinel with simulated exits after a failed binary. Both 137 and 143 were misclassified. This reporting problem is separate from the test failures."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T14:47:30Z",
+    "failed": 1,
+    "summary": "scripts/capped target/release/heather replay --fuel 10000000 on ground-shared-sums generated on master (1 of 3). At 12 doublings the small kernel reached the limit. The arena replayed all 895 entries."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T14:49:12Z",
+    "failed": 2,
+    "summary": "scripts/capped target/release/heather replay --fuel 20000000 on ground-shared-sums generated on master (2 of 4). With an extra unused input, 12 and 16 doublings reached the limit. The arena replayed all 896 entries."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T14:52:47Z",
+    "failed": 9,
+    "summary": "scripts/capped target/release/heather replay on a mixed ground-shared-sums file generated on Wave A before folding calls (9 of 908 entries). The small kernel reached 100000000 steps in three inequalities at 16, 24 and 32 doublings."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T14:58:46Z",
+    "failed": 3,
+    "summary": "scripts/capped target/release/heather replay --fuel 5000000 on the division and remainder examples of ground-shared-sums generated on master (3 of 9). The small kernel reached the limit in all three examples at 12 doublings. The arena replayed all 901 entries."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T15:24:48Z",
+    "failed": 3,
+    "summary": "scripts/capped target/release/heather replay --fuel 5000000 on ground-shared-sums with inequality hypotheses generated on master (3 of 6). All three 12-doubling examples reached the limit in the small kernel. The arena replayed all 898 entries."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T16:18:08Z",
+    "failed": 1,
+    "summary": "The new growth probe for variables in a loop failed the small kernel doubling check on master (1 of 1). Going from 16 to 32 u64 variables took 2102724 and 11604030 steps, a factor of 5.5. All four declarations checked at both sizes."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T19:08:31Z",
+    "failed": 2,
+    "summary": "Both examples in ground-after-shallow-rewrite failed with an elaboration depth error (2 of 2). Checked keep and given_after_rewrite in separate files with scripts/capped target/release/heather check --root lib."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T19:13:57Z",
+    "failed": 1,
+    "summary": "scripts/capped target/release/heather replay --fuel 100000000 on the wire file for given_after_rewrite in ground-after-shallow-rewrite from the Wave A base. The small kernel reached the limit in 1 of 894 entries. Replacing up(k) + 1 with Succ(up(k)) checked all 894."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T20:06:03Z",
+    "failed": 7,
+    "summary": "All 7 repeated-doubling proofs in bv-shared-sum reached the small kernel's 5,000,000-step per-proof budget used for std. All passed ordinary checking. The isolated replay used Env::check_metered after checking imported definitions and supplying imported theorem statements."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T21:06:25Z",
+    "failed": 1,
+    "summary": "The unsaved_typing_and_unsaved_imported_overlay sequence against scripts/capped target/release/heather lsp kept the type error after closing the helper. Reproduced in 1 of 2 runs with a newly created file and 1 of 1 with the helper file one minute old. See editor-overlay-stamp."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T21:40:15Z",
     "failed": 4,
-    "summary": "Independent receiver in assembly. All four call paths gave RSP + 8 at residue 8 modulo 16 including both calls with stack arguments. See issues/sysv-caller-stack.md."
+    "summary": "A second heather processor --quick starting from the first run's output wrote duplicate [measured] tables in 4 of 4 profiles. The separate timing assertion passed in all four. See repeated-processor-measurement."
   },
   {
-    "commit": "99090f71e715fc7d8db78a3b6ccf29738470d160",
-    "date": "2026-12-30T23:45:35Z",
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T21:56:18Z",
     "failed": 1,
-    "summary": "scripts/test --lints with Rust 1.100.1. One clippy::collapsible_match in crates/k1-arena/src/calls.rs:70 (repeated in lib test)."
+    "summary": "The small kernel reached the limit on Native::Spread::halves_lanes (1 of 327 entries) in a reduced replay at both 5,000,000 and 100,000,000 steps per declaration. The fast kernel on master rechecked all its remembered results. See native-remembered-memory."
   },
   {
-    "commit": "99090f71e715fc7d8db78a3b6ccf29738470d160",
-    "date": "2026-12-31T00:37:50Z",
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T22:10:29Z",
     "failed": 1,
-    "summary": "scripts/test -p heather-k1-corpus --test damage no_randomly_seeded_tables -- --exact. 0 passed. Only the C import wrapper table at k1-cli/src/build/native/compile.rs:84 remains."
+    "summary": "A nested conjunction with an equality cycle around up(1000000) failed at the elaboration depth limit (1 of 1) with scripts/capped target/release/heather check --root lib. See ground-after-shallow-rewrite."
   },
   {
-    "commit": "99090f71e715fc7d8db78a3b6ccf29738470d160",
-    "date": "2026-12-31T01:19:39Z",
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T22:44:57Z",
     "failed": 1,
-    "summary": "scripts/test --isolate heather-k1-cli executables_with_memory a_program_with_a_vector_gets_memory_by_itself. 0 passed and 10 filtered out. Four opens of the library in the build profile exceed the limit of two at executables_with_memory.rs:124."
+    "summary": "Timed editor probe with the source and byte position from crates/k1-cli/tests/lsp.rs, a_loop_shows_what_it_keeps. Two heather/goal requests to the debug CLI at the default 30 s timeout took 31.273 s and 32.545 s and returned a context missing the loop invariant. The query for the proof completed in 24.694 s and showed the invariant. The suite test itself passed on master. This is an extra probe outside the suite count."
   },
   {
-    "commit": "99090f71e715fc7d8db78a3b6ccf29738470d160",
-    "date": "2026-12-31T02:42:17Z",
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T22:58:42Z",
     "failed": 1,
-    "summary": "scripts/test -p heather-k1-cli --test library the_rest_of_std_in_the_small_kernel -- --exact. 0 passed and 7 filtered out. std::memory::heap::setup::word_stop is the only new unfinished proof at 5000000 steps. 446 of 459 already on the list are unfinished."
+    "summary": "A contradiction involving one_less(x) = up(4096) and up(4096) = y \u2227 y = x reached the small kernel's limit in 1 of 894 entries with scripts/capped target/release/heather replay --fuel 5000000. See ground-after-shallow-rewrite."
   },
   {
-    "commit": "99090f71e715fc7d8db78a3b6ccf29738470d160",
-    "date": "2026-12-31T03:49:48Z",
-    "failed": 1,
-    "summary": "scripts/test -p heather-k1-modules --test read_back native_reads_back -- --exact. 0 passed and 4 filtered out. 9948 of 9950 statements read back. Native::Cli::goes_parse_buffer and Native::Cli::raw_outcome_cons fail in lib/native/cli/runner.hthr."
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T23:23:54Z",
+    "failed": 9,
+    "summary": "All ten complement and subtraction examples in bv-decide-literal-cost checked normally. At 5,000,000 small-kernel steps per proof, 9 of 10 reached the limit on master. Load the imported theorem statements first and check each example with Env::check_metered."
   },
   {
-    "commit": "99090f71e715fc7d8db78a3b6ccf29738470d160",
-    "date": "2026-12-31T03:55:29Z",
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T23:39:16Z",
     "failed": 1,
-    "summary": "scripts/test -p heather-k1-corpus --test growth --test k1_in_k1 stopped after growth. 0 passed. Kernel steps exceed the recorded counts for rw, simp and grind at 16 and ring at 8. Doubling the grind input takes 4.6 times the steps."
+    "summary": "In Runner.test_runner_interrupted_after_a_failure, scripts/test --part race reported a complete suite after a previous test failure and a runner exit of 137. One of three simulated statuses gave the wrong summary. The 101 and 102 cases passed."
   }
 ]

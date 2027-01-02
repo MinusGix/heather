@@ -1,13 +1,31 @@
 use super::*;
 use k1::{Expr, LevelExpr, Node as K};
 
+#[inline]
+fn small_level_slot(l: &LevelExpr) -> Option<usize> {
+    let offs = l.offsets();
+    if offs.is_empty() {
+        let c = l.floor();
+        (c < 4).then_some(c as usize)
+    } else if offs.len() == 1 && l.floor() == 0 && offs[0].1 == 0 && offs[0].0 < 4 {
+        Some(4 + offs[0].0 as usize)
+    } else {
+        None
+    }
+}
+
 impl Arena {
     pub fn intern_level(&mut self, l: &LevelExpr) -> Result<LevelId> {
+        let small = small_level_slot(l);
+        if let Some(slot) = small && let Some(id) = self.small_levels[slot] {
+            return Ok(id);
+        }
         let mut h = k1::hash::Fixed::default();
         l.hash(&mut h);
         let mut key = h.finish();
         while let Some(&id) = self.level_ids.get(&key) {
             if &self.levels[id.0 as usize] == l {
+                if let Some(slot) = small { self.small_levels[slot] = Some(id); }
                 return Ok(id);
             }
             key = key.wrapping_add(1);
@@ -19,6 +37,7 @@ impl Arena {
             .ok_or(Error::Overflow)?;
         self.levels.push(l.clone());
         self.level_ids.insert(key, id);
+        if let Some(slot) = small { self.small_levels[slot] = Some(id); }
         if let Some(log) = &mut self.undo {
             log.push(Probe::Level(key));
         }
@@ -201,8 +220,19 @@ macro_rules! conversions {
                 Ok(ids[&std::ptr::from_ref(&**root)])
             }
             pub fn export(&self, root: ExprId) -> Result<Expr> {
+                self.exporter()(root)
+            }
+
+            /// Export several roots with their common subterms shared.
+            /// The borrow keeps every ID valid for the lifetime of the map.
+            pub fn exporter(&self) -> impl FnMut(ExprId) -> Result<Expr> + '_ {
+                let mut built = HashMap::default();
+                move |root| self.export_with(root, &mut built)
+            }
+
+            fn export_with(&self, root: ExprId, built: &mut HashMap<ExprId, Expr>) -> Result<Expr> {
                 self.validate_ids(&[root])?;
-                let mut built = HashMap::<ExprId, Expr>::default();
+                if let Some(e) = built.get(&root) { return Ok(e.clone()) }
                 let mut stack = vec![root];
                 while let Some(&x) = stack.last() {
                     let n = self.node(x);
@@ -224,7 +254,7 @@ macro_rules! conversions {
                     built.insert(x, k.expr());
                     stack.pop();
                 }
-                Ok(built.remove(&root).unwrap())
+                Ok(built[&root].clone())
             }
         }
     }

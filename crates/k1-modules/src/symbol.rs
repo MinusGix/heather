@@ -106,6 +106,7 @@ impl Symbol {
         Self(label)
     }
 
+    pub fn module_str(self) -> &'static str { &self.0.module }
     pub fn text(self) -> &'static str { &self.0.name }
     pub fn is_helper(self) -> bool { self.0.is_helper }
     pub fn is_lifted(self) -> bool { self.0.is_lifted }
@@ -175,21 +176,68 @@ impl Bits {
     }
 }
 
-/// Where each symbol is in a list that has it once.
+const PAGE_SHIFT: u32 = 6;
+const PAGE_SIZE: usize = 1 << PAGE_SHIFT;
+const PAGE_MASK: usize = PAGE_SIZE - 1;
+
+/// Where each symbol is in a list that has it once, stored in a 2-level 64-entry
+/// page table so sparse modules allocate only populated pages (~8 KB instead of 240 KB).
 #[derive(Default)]
-pub struct Slots(Vec<u32>);
+pub struct Slots {
+    dir: Vec<u32>,
+    pages: Vec<u32>,
+}
 
 impl Slots {
     pub fn of(list: &[Symbol]) -> Self {
-        let mut places = vec![u32::MAX; list.iter().map(|s| s.place as usize + 1).max().unwrap_or(0)];
-        for (i, s) in list.iter().enumerate() { places[s.place as usize] = i as u32; }
-        Self(places)
+        let max_page = list.iter().map(|s| (s.place as usize >> PAGE_SHIFT) + 1).max().unwrap_or(0);
+        if max_page == 0 {
+            return Self::default();
+        }
+        let mut dir = vec![u32::MAX; max_page];
+        let mut pages = Vec::with_capacity(list.len().next_multiple_of(PAGE_SIZE));
+        for (i, s) in list.iter().enumerate() {
+            let place = s.place as usize;
+            let page_idx = place >> PAGE_SHIFT;
+            let base = if dir[page_idx] == u32::MAX {
+                let b = pages.len() as u32;
+                dir[page_idx] = b;
+                pages.resize(pages.len() + PAGE_SIZE, u32::MAX);
+                b
+            } else {
+                dir[page_idx]
+            };
+            pages[base as usize + (place & PAGE_MASK)] = i as u32;
+        }
+        Self { dir, pages }
     }
 
-    pub fn get(&self, s: &Symbol) -> Option<u32> { self.0.get(s.place as usize).copied().filter(|&i| i != u32::MAX) }
+    #[inline]
+    pub fn get(&self, s: &Symbol) -> Option<u32> {
+        let place = s.place as usize;
+        let base = *self.dir.get(place >> PAGE_SHIFT)?;
+        if base == u32::MAX { return None }
+        let slot = self.pages[base as usize + (place & PAGE_MASK)];
+        (slot != u32::MAX).then_some(slot)
+    }
 
     #[cfg(test)]
-    pub fn set(&mut self, s: &Symbol, slot: u32) { self.0[s.place as usize] = slot; }
+    pub fn set(&mut self, s: &Symbol, slot: u32) {
+        let place = s.place as usize;
+        let page_idx = place >> PAGE_SHIFT;
+        if page_idx >= self.dir.len() {
+            self.dir.resize(page_idx + 1, u32::MAX);
+        }
+        let base = if self.dir[page_idx] == u32::MAX {
+            let b = self.pages.len() as u32;
+            self.dir[page_idx] = b;
+            self.pages.resize(self.pages.len() + PAGE_SIZE, u32::MAX);
+            b
+        } else {
+            self.dir[page_idx]
+        };
+        self.pages[base as usize + (place & PAGE_MASK)] = slot;
+    }
 }
 
 /// Some symbols.

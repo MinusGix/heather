@@ -89,6 +89,44 @@ impl Levels {
         Ok(count)
     }
     pub fn expr(&self, id: u32) -> &L { &self.exprs[id as usize] }
+    /// Whether `id` is already known to equal `LevelExpr::zero()` without mutating caches.
+    pub fn is_zero(&self, id: u32) -> bool {
+        if id == 0 {
+            return true;
+        }
+        let l = &self.exprs[id as usize];
+        if l.floor() != 0 {
+            return false;
+        }
+        if l.const_only() {
+            return true;
+        }
+        let mut stack: Vec<u16> = Vec::with_capacity(l.offsets().len());
+        for &(p, k) in l.offsets() {
+            if k != 0 {
+                return false;
+            }
+            stack.push(p);
+        }
+        while let Some(p) = stack.pop() {
+            let Some(slot) = self.slots.get(p as usize) else {
+                return false;
+            };
+            let Some(val) = &slot.value else {
+                return false;
+            };
+            if val.floor() != 0 {
+                return false;
+            }
+            for &(q, k) in val.offsets() {
+                if k != 0 {
+                    return false;
+                }
+                stack.push(q);
+            }
+        }
+        true
+    }
     pub fn args(&self, id: u32) -> &[u32] {
         if id == 0 { &[] } else { &self.lists[id as usize - 1] }
     }
@@ -189,6 +227,10 @@ impl Levels {
     }
     pub fn mark(&self) -> Mark {
         (self.exprs.len(), self.slots.len(), self.trail.len(), self.pending.len(), self.lists.len())
+    }
+    /// Whether any level slot created before `slots_before` was assigned since `trail_before`.
+    pub fn touched_before(&self, slots_before: usize, trail_before: usize) -> bool {
+        self.trail[trail_before..].iter().any(|&m| (m as usize) < slots_before)
     }
     pub fn rollback(&mut self, (n, s, t, q, lists): Mark) {
         for xs in self.lists.drain(lists..) {

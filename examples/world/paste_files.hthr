@@ -1,0 +1,92 @@
+// Paste the named files in argument order until they all end.
+// A file that ends early leaves an empty column. A line, including its
+// newline, must fit in the scratch page.
+import std::std;
+import std::world::read_files;
+import std::world::output;
+
+// Delay tabs until we know that at least one column has a line.
+struct Row {
+    tabs: u64,
+    shown: Bool,
+}
+
+fn show_tabs(out: &mut Output, tabs: u64) → Result<Unit, Error> {
+    for _ in tabs {
+        out.write(b"\t")?;
+    }
+    Ok(())
+}
+
+fn column(row: &mut Row, f: &mut ReadFile, page: &mut Text, out: &mut Output, more: Bool) → Result<Unit, Error> {
+    match f.read_line(&mut page)? {
+        None => {},
+        Some(n) => {
+            show_tabs(&mut out, row.tabs)?;
+            row.tabs := 0;
+            row.shown := true;
+            if fits: n.to_nat() <= page.len() {
+                out.write(page.take(n.to_nat()))?;
+            }
+        },
+    }
+    if more {
+        row.tabs := row.tabs + 1;
+    }
+    Ok(())
+}
+
+// Restore all files to their original order before returning an error.
+fn next_row(files: &mut RoomVec<ReadFile>, page: &mut Text, out: &mut Output) → Result<Bool, Error> {
+    let mut pending := RoomVec::with_room<ReadFile>(files.len);
+    // Reverse the stack so the first argument comes out first.
+    while 0 < files.len decreasing files.len.to_nat() {
+        have h: 0 < files.len := by omega;
+        have shrunk := pop_back_len(files, h);
+        let f := files.pop_back(h);
+        pending.push(f);
+    }
+    let mut row := Row::mk(0, false);
+    let mut result: Result<Unit, Error> := Ok(());
+    while 0 < pending.len decreasing pending.len.to_nat() {
+        have h: 0 < pending.len := by omega;
+        have shrunk := pop_back_len(pending, h);
+        let mut f := pending.pop_back(h);
+        match result {
+            Err(_) => {},
+            Ok(_) => {
+                result := column(&mut row, &mut f, &mut page, &mut out, 0 < pending.len);
+            },
+        }
+        files.push(f);
+    }
+    pending.drop_empty(by omega);
+    result?;
+    if row.shown {
+        show_tabs(&mut out, row.tabs)?;
+        out.write(b"\n")?;
+    }
+    Ok(row.shown)
+}
+
+fn run_paste(files: &mut RoomVec<ReadFile>, page: &mut Text, out: &mut Output, limit: u64) → Result<Unit, Error> {
+    for _ in limit {
+        if ! next_row(&mut files, &mut page, &mut out)? {
+            return Ok(());
+        }
+    }
+    Err(Error::mk(75))
+}
+
+fn main(args: List<Text>, disk: &mut SplitDisk, out: &mut Output) → Result<Unit, Error> {
+    let mut files := RoomVec::new<ReadFile>();
+    // Drain the remaining handles on any error, including a later open.
+    defer disk.close_reads(files);
+    for path in args {
+        let f := disk.open_read(path)?;
+        files.push(f);
+    }
+    // A regular file has fewer bytes than this many rows. Report overflow
+    // for a stream that keeps supplying data until the counter runs out.
+    run_paste(&mut files, &mut disk.page, &mut out, 18446744073709551615)
+}

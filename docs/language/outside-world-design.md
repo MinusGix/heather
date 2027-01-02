@@ -618,10 +618,11 @@ So a program can measure and give up after some time, and its theorem says what 
 - **`Run` wasn't needed** ([question 150](../questions.md), §9).
 - **`Ignore` and `Undisturbed` aren't there**, since no program asked for them.
 
-**What a compiled program gets** is in `output`, `input` and `disk`: `Output`, `Errors`, `StandardInput` and `StandardDisk`, each with what Linux will answer in it. A program can be written for any of them, `R: Read` or `D: Files<R>`, or name them. `StandardDisk::opens_name` is an example of what can be said there: whatever Linux answers, `disk.open(name)` asks it to open `name`, and for nothing else.
+**What a compiled program gets.** `Output`, `Errors`, `StandardInput` and `StandardDisk` each carry what Linux will answer. A program can name them or ask for `R: Read` or `D: Files<R>`. For example, `StandardDisk::opens_name` says that whatever Linux answers, `disk.open(name)` asks it to open `name`, and for nothing else.
+
+For several files at once, [`SplitDisk`](../../lib/std/world/split_disk.hthr) keeps the stream of opens and closes. Each file carries its own stream of reads or writes. [The compiler](../native/compiler-design.md) proves how one Linux disk supplies those streams. A [copy](../../examples/world/file_copy.hthr) borrows both open files at once. A [vector of readers](../../examples/world/reverse_files.hthr) can grow as the program opens files. Both disks return linear handles. A program must close them on the disk that opened them or pass the obligation on.
 
 **What isn't there yet:** adding to a file, reading from the middle, folders, `stat`, the environment, the date, waiting, sockets. Without `stat`, `cat` can't refuse an output that is also one of its inputs, as GNU's does.
-`disk.close(file)` closes a file, and nothing stops a program from forgetting it. That is for the used-once condition (§6).
 
 **The old models** in `lib/std/sys/os/linux` are built around one `Io` world and trees of requests, on the x86 model that `lib/x86` replaced. Worth keeping when that model goes:
 
@@ -760,12 +761,13 @@ A call that Linux starts again by itself, as after a stop and `fg`, counts as on
 
 **4. What each operation of the library becomes:**
 
-| In `linux.hthr` | On x86-64 | |
+| In the library | On x86-64 | |
 | --- | --- | --- |
 | `Send::send(file, t)` | `write` (1) | |
 | `Receive::receive(file)` | `read` (0) into a buffer that is used again | The text is the first `n` bytes, if `n` isn't more than there was room for. Otherwise `Error::impossible` |
 | `Open::close(disk, file)` | `close` (3) | Never a second time, whatever it answers: the number may belong to another file by then |
 | `Open::open(disk, name)` | `openat` (257) with `AT_FDCWD` and `O_RDONLY \| O_CLOEXEC` | The name needs a zero byte at its end. A name with one inside fails without a call |
+| `SplitDisk::open_write(disk, name)` | `openat` (257) with `AT_FDCWD`, `O_WRONLY \| O_CREAT \| O_TRUNC \| O_CLOEXEC` and mode `0o666` | Creates a file subject to the process umask or truncates an existing file |
 | `Rename::create(disk, name)` | `openat` with `O_WRONLY \| O_CREAT \| O_EXCL \| O_CLOEXEC` | A new name in the same folder, and another one if it exists |
 | `Rename::sync(disk, file)` | `fsync` (74) | |
 | `Rename::rename(disk, file, name)` | `close`, then `renameat` (264) | If that fails, `unlinkat` too |
@@ -828,7 +830,7 @@ A write to a pipe that nobody reads any more ends the process with SIGPIPE. For 
 
 - *`terminal` for a program that Linux starts.* `Tty` is one file with one number. A program that writes to 1 and reads from 0 has two things, and the theorem about a run doesn't say in what order two things were asked. If 0 and 1 are to be one thing,
   `Numbers::start` has to say so for such a program ([question 154](../questions.md)). A run has its calls in one row, so nothing is missing from the assumptions.
-- *The other calls of the table in point 4*: `fsync`, `renameat`, `unlinkat` and an `openat` that writes are `Request::other` still, and belong to `process`. `copy` needs them.
+- **Atomic replacement** needs exclusive creation, `fsync`, `renameat` and `unlinkat`. Those calls still fall under `Request::other`. A streaming copy uses `Request::open_write`, which truncates an existing destination. An error can leave a partial file.
 
 ## 15. Many requests at once
 
@@ -1084,7 +1086,7 @@ It is a name like any other, and in the proofs it is the field `failed` of `Prog
 
 ### The page in front of the output
 
-`fn main(out: &mut impl Write)` gets one, and nothing in the program says so. `heather build` empties it at the end.
+`fn main(out: &mut impl Write)` normally gets one, and `heather build` empties it at the end. When `main` takes a `SplitDisk`, the disk uses that page for names and scratch space. Writes to `out` then go directly to Linux.
 
 - **What is proved for `Buffered` holds for it.** [`Paged::same`](../../lib/std/world/paged.hthr): the same answers and the same calls for what is behind it. `flush_same` says it for the end, and `begins` for the start, since a page of zeros is an empty one.
 - **It is two layers.** `Open` has the page, how much of it is used, and what went wrong. The proofs that say something about bytes are about that. `Paged` has only the page, and the two numbers lie behind its first 4,096 bytes. To write is to open it, write and shut it, and `goes_on` says that this makes no difference. *Why:* a program carries what it has in registers through every call and every loop. With five words in place of two, the proof about `hgrep` was too long.

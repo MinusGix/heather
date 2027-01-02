@@ -100,6 +100,7 @@ pub struct Form {
     /// How many of them are generic. Dictionaries for bounds follow those.
     pub generic: usize,
     pub lends: Option<Lends>,
+    pub resources: Option<ResourceSig>,
     pub instance: bool,
     /// Whether it is `priv`.
     pub private: bool,
@@ -145,6 +146,7 @@ struct MemberForm {
     params: Vec<(Mode, String)>,
     class: bool,
     prop: bool,
+    linear: bool,
     /// See [Module::type_sign].
     sign: Option<String>,
     parents: usize,
@@ -178,7 +180,7 @@ impl BlockForm {
                 name: format!("{scope}{own}"),
                 generic: h.params.partition_point(|p| p.kind.generic),
                 params: h.params.iter().map(|p| (p.kind.mode, ast[p.kind.name.kind].to_owned())).collect(),
-                class: nominal::is_class(ast, h), prop: nominal::is_prop(ast, h), sign: Module::notation_of(ast, h), parents: 0, ctors: vec![], projections: vec![], lends: vec![],
+                class: nominal::is_class(ast, h), prop: nominal::is_prop(ast, h), linear: nominal::is_linear(ast, h), sign: Module::notation_of(ast, h), parents: 0, ctors: vec![], projections: vec![], lends: vec![],
                 operators: vec![], hidden: vec![], called: vec![], prop_fields: vec![],
             };
             match item {
@@ -213,6 +215,11 @@ impl BlockForm {
             form
         }).collect();
         Self { members, private: Module::modifier(ast, id) == Some("priv") }
+    }
+
+    /// Names (relative to the defining module) of members declared `linear`.
+    pub fn linear_members(&self) -> impl Iterator<Item = &str> {
+        self.members.iter().filter(|m| m.linear).map(|m| m.name.as_str())
     }
 }
 
@@ -330,7 +337,14 @@ impl Module {
     /// What importers of a declaration have to know besides its form.
     pub fn learned(&self, id: u32) -> std::result::Result<Learned, Error> {
         let params = if self.loops.contains(&id) { self.modes.get(&id) } else { None };
-        let mut learned = Learned { params: params.into_iter().flatten().map(|p| (p.mode, p.label().unwrap_or_default().to_owned())).collect(), defaults: vec![] };
+        let mut learned = Learned {
+            params: params
+                .map_or(&[][..], std::sync::Arc::as_ref)
+                .iter()
+                .map(|p| (p.mode, p.label().unwrap_or_default().to_owned()))
+                .collect(),
+            defaults: vec![],
+        };
         for (i, d) in self.defaults.get(&id).into_iter().flatten().enumerate() {
             let default = if let Some(value) = d.value {
                 LeftOut::Value(self.db.borrow().export(value).map_err(|e| *Error::kernel(e, "default"))?)
@@ -357,6 +371,11 @@ impl Module {
 }
 
 type HeadKey = Box<[instance::Head]>;
+
+/// Cached calling convention (parameter modes and labels) for an imported
+/// term declaration, shared across all importers via `Arc`.
+#[derive(Clone, Debug)]
+pub struct CachedCalling(std::sync::Arc<[Parameter]>);
 
 /// Cached instance head keys in segment-local slot space, remapped on import
 /// without creating a `solve::Arena` or running WHNF reduction again.
@@ -385,6 +404,13 @@ fn remap_key(key: &[instance::Head], map: &mut impl FnMut(u32) -> Option<u32>) -
 }
 
 impl CachedHeadKeys {
+    pub(crate) fn from_keys(whnf: &[instance::Head], surface: Option<&[instance::Head]>) -> Self {
+        Self {
+            whnf: whnf.to_vec().into_boxed_slice(),
+            surface: surface.map(|s| s.to_vec().into_boxed_slice()),
+        }
+    }
+
     pub fn remap(&self, map: &mut impl FnMut(u32) -> Option<u32>) -> Option<Self> {
         let whnf = remap_key(&self.whnf, map)?;
         let surface = match &self.surface {
@@ -396,6 +422,10 @@ impl CachedHeadKeys {
 }
 
 impl CachedParentKeys {
+    pub(crate) fn from_members(members: Box<[Box<[HeadKey]>]>) -> Self {
+        Self { members }
+    }
+
     pub fn remap(&self, map: &mut impl FnMut(u32) -> Option<u32>) -> Option<Self> {
         let members = self.members.iter()
             .map(|parents| parents.iter().map(|k| remap_key(k, map)).collect::<Option<Box<[_]>>>())
@@ -415,6 +445,7 @@ impl Module {
         form: &Form,
         learned: Option<&Learned>,
         cached_keys: Option<&CachedHeadKeys>,
+        cached_calling: Option<&std::sync::OnceLock<CachedCalling>>,
         global: &mut Slots<'_>,
     ) -> Result<()> {
         self.record_params(id..id + 1, arity);
@@ -422,7 +453,15 @@ impl Module {
         self.derivations.insert(id, Checked::Term(CheckedTerm { decl, univ_params: arity }));
         if let Decl::Def(_, body) = decl && !form.opaque { self.unfolds(id, body); }
         let (Decl::Axiom(ty) | Decl::Def(ty, _) | Decl::Theorem(ty, _)) = decl;
-        let modes = self.calling(form, ty);
+        let modes: std::sync::Arc<[Parameter]> = if let Some(cached) = cached_calling.and_then(|c| c.get()) {
+            std::sync::Arc::clone(&cached.0)
+        } else {
+            let computed: std::sync::Arc<[Parameter]> = self.calling(form, ty).into();
+            if let Some(cell) = cached_calling {
+                let _ = cell.set(CachedCalling(std::sync::Arc::clone(&computed)));
+            }
+            computed
+        };
         if form.instance {
             let (whnf_key, surface_key) = if let Some(cached) = cached_keys {
                 (cached.whnf.to_vec(), cached.surface.as_ref().map(|s| s.to_vec()))
@@ -441,6 +480,7 @@ impl Module {
         if form.private { self.private.insert(id); }
         if let Some(symbol) = &form.notation { self.import_notation(symbol, id); }
         if let Some(lends) = &form.lends { self.lends.insert(id, lends.clone()); }
+        if let Some(res) = &form.resources { self.resource_sigs.insert(id, res.clone()); }
         if let Some(called) = form.called { self.called.insert(id, called); }
         if let Some(after) = form.equation { self.equations.insert(id, id + after); }
         Ok(())
@@ -479,7 +519,7 @@ impl Module {
             };
             ctor += decl.ctors.len() as u32;
             members.push(Member {
-                name: f.name.clone(), class: f.class, prop: f.prop, parents, projections: f.projections.clone(),
+                name: f.name.clone(), class: f.class, prop: f.prop, linear: f.linear, parents, projections: f.projections.clone(),
                 modes: params.iter().map(|p| if p.0 == Mode::Inst { Mode::Inst } else { Mode::Explicit }).collect(),
                 labels: params.into_iter().map(|p| p.1).collect(),
                 ctors: f.ctors.iter().zip(&decl.ctors).map(|(f, c)| (f.published.clone(), Shape {
@@ -524,7 +564,7 @@ impl Module {
         let first = range.start;
         self.import_defaults(first, params.iter().map(|p| p.1.as_str()), learned(0), global)?;
         self.register_coind(range, b, Member {
-            name: f.name.clone(), class: false, prop: false, parents: vec![], projections: f.projections.clone(),
+            name: f.name.clone(), class: false, prop: false, linear: false, parents: vec![], projections: f.projections.clone(),
             modes: params.iter().map(|p| if p.0 == Mode::Inst { Mode::Inst } else { Mode::Explicit }).collect(),
             labels: params.into_iter().map(|p| p.1).collect(),
             ctors: vec![], defaults: vec![], field_defaults: vec![], operators: vec![], hidden: vec![], called: vec![],
@@ -544,7 +584,7 @@ impl Module {
             let kernel = trace::phase_of(trace::KERNEL, "imports");
             let id = m.db.get_mut().add_checked(cp, arity, decl, CERTIFICATE_GAS).map_err(|e| Error::kernel(e, "invalid import"))?;
             drop(kernel);
-            m.finish_import_term(id, arity, decl, name, form, learned, None, global)
+            m.finish_import_term(id, arity, decl, name, form, learned, None, None, global)
         }).map_err(|e| *e)
     }
 
@@ -561,6 +601,7 @@ impl Module {
         entry: &k1_arena::CheckedEntry,
         dep_slots: &[u32],
         cached_keys: Option<&CachedHeadKeys>,
+        cached_calling: Option<&std::sync::OnceLock<CachedCalling>>,
         global: &mut Slots<'_>,
     ) -> std::result::Result<bool, Error> {
         let mut applied = false;
@@ -574,7 +615,7 @@ impl Module {
             };
             drop(kernel);
             applied = true;
-            m.finish_import_term(id, arity, decl, name, form, learned, cached_keys, global)
+            m.finish_import_term(id, arity, decl, name, form, learned, cached_keys, cached_calling, global)
         }).map_err(|e| *e)?;
         Ok(applied)
     }
@@ -652,7 +693,17 @@ impl Module {
         &self,
         slot: u32,
     ) -> Option<(k1_arena::CheckedEntry, Vec<u32>, Option<CachedHeadKeys>)> {
-        let (entry, deps) = self.db.borrow().capture_checked_term(slot)?;
+        self.capture_verified_own_term(slot, false)
+    }
+
+    /// Like [`Self::capture_verified_term`], with `as_axiom = true` capturing a
+    /// freshly checked local `Theorem` as its downstream `Decl::Axiom` import entry.
+    pub fn capture_verified_own_term(
+        &self,
+        slot: u32,
+        as_axiom: bool,
+    ) -> Option<(k1_arena::CheckedEntry, Vec<u32>, Option<CachedHeadKeys>)> {
+        let (entry, deps) = self.db.borrow().capture_checked_term_for_import(slot, as_axiom)?;
         let heads = self.imported_head_keys.get(&slot).cloned();
         Some((entry, deps, heads))
     }
@@ -664,11 +715,14 @@ impl Module {
         slot: u32,
         width: usize,
     ) -> Option<(k1_arena::CheckedEntry, Vec<u32>, Option<CachedParentKeys>)> {
-        let idx = self.derivations.pending.binary_search_by_key(&slot, |p| p.0).ok()?;
-        let source = match &self.derivations.pending[idx].1 {
-            Checked::Block(b) => k1_arena::CheckedBlock::Ind(b.clone()),
-            Checked::Coind(b) => k1_arena::CheckedBlock::CoInd(b.clone()),
-            Checked::Term(_) => return None,
+        let source = {
+            let batch = self.derivations.sorted();
+            let idx = batch.binary_search_by_key(&slot, |p| p.0).ok()?;
+            match &batch[idx].1 {
+                Checked::Block(b) => k1_arena::CheckedBlock::Ind(b.clone()),
+                Checked::Coind(b) => k1_arena::CheckedBlock::CoInd(b.clone()),
+                Checked::Term(_) => return None,
+            }
         };
         let end = slot.checked_add(u32::try_from(width).ok()?)?;
         let (entry, deps) = self.db.borrow().capture_checked_block(slot..end, &source)?;

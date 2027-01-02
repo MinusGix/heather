@@ -516,7 +516,10 @@ fn a_main_that_no_program_can_start_is_refused_with_the_reason() {
     let at = Place::new("mains");
     let again = "fn again(out: &mut Output, n: u64) → Unit decreases n.to_nat() { if n = 0 { () } else { let _ := out.send(b\".\"); again(&mut out, n - 1) } }\nfn again::native → Native(again) { by read }\nregister native again::native;\n";
     for (before, main, args, why) in [
-        ("", "fn main(n: u64) {}", &[][..], "a program has nothing to pass for `n: u64`. It has `args: List<Text>`, and it can lend `input: &mut Input<File<StandardInput>>`, `disk: &mut StandardDisk`, `out: &mut Output`, `errors: &mut Errors` and `memory: &mut Growing`"),
+        ("", "fn main(n: u64) {}", &[][..], "a program has nothing to pass for `n: u64`. It has `args: List<Text>`, and it can lend `input: &mut Input<File<StandardInput>>`, `disk: &mut StandardDisk`, `disk: &mut SplitDisk`, `out: &mut Output`, `errors: &mut Errors` and `memory: &mut Growing`"),
+        ("import std::world::split_disk;\n", "fn main(a: &mut SplitDisk, b: &mut SplitDisk) {}", &[], "it takes `&mut SplitDisk` twice"),
+        ("import std::world::split_disk;\nimport std::world::disk;\n", "fn main(a: &mut SplitDisk, b: &mut StandardDisk) {}", &[], "it takes two disks"),
+        ("import std::world::split_disk;\nimport std::world::read;\n", "fn main<R: Read>(a: &mut R, b: &mut SplitDisk) {}", &[], "it takes an input and a disk"),
         ("", "fn main(a: &mut Output, b: &mut Output) { let _ := a.send(b\"a\"); }", &[], "it takes `&mut Output` twice"),
         ("import std::world::text;\n", "fn main(a: List<Text>, b: List<Text>) {}", &[], "it takes a `List<Text>` twice"),
         ("import std::world::read;\n", "fn main<R: Read>(a: &mut R, b: &mut R) { let _ := a.next(); }", &[], "it takes `&mut Input<File<StandardInput>>` twice"),

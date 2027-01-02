@@ -72,9 +72,13 @@ namespace Native {
         receive,
         // The file whose name is in this page, to read it
         open,
+        // The file whose name is in this page, to write it (create/truncate, mode 0o666)
+        open_write,
         // Some bytes of a file that was opened, into a part of a buffer. First the number of the file, then where
         // in the buffer they go and how many may come
         fetch,
+        // Write bytes to a file descriptor opened by the program (`3 <= fd`)
+        write_file,
         close,
         // More memory, behind what the program has
         more,
@@ -117,6 +121,8 @@ namespace Native {
                 fetch => 6,
                 close => 7,
                 more => 8,
+                open_write => 9,
+                write_file => 10,
             }
         }
 
@@ -125,8 +131,10 @@ namespace Native {
                 write(to) => [Ty::thing(to.lent()), Ty::buffer(Width::w8)],
                 receive => [Ty::thing(Lent::input), Ty::buffer(Width::w8)],
                 open => [Ty::thing(Lent::disk), Ty::buffer(Width::w8)],
+                open_write => [Ty::thing(Lent::disk), Ty::buffer(Width::w8)],
                 fetch =>
                     [Ty::thing(Lent::disk), Ty::word(Width::w64), Ty::word(Width::w64), Ty::word(Width::w64), Ty::buffer(Width::w8)],
+                write_file => [Ty::thing(Lent::disk), Ty::word(Width::w64), Ty::buffer(Width::w8)],
                 close => [Ty::thing(Lent::disk), Ty::word(Width::w64)],
                 more => [Ty::thing(Lent::memory), Ty::word(Width::w64), Ty::word(Width::w64)],
             }
@@ -138,7 +146,9 @@ namespace Native {
                 write(to) => [[Ty::word(Width::w64), Ty::thing(to.lent())]],
                 receive => [[Ty::word(Width::w64), Ty::thing(Lent::input), Ty::buffer(Width::w8)]],
                 open => [[Ty::word(Width::w64), Ty::thing(Lent::disk)]],
+                open_write => [[Ty::word(Width::w64), Ty::thing(Lent::disk)]],
                 fetch => [[Ty::word(Width::w64), Ty::thing(Lent::disk), Ty::buffer(Width::w8)]],
+                write_file => [[Ty::word(Width::w64), Ty::thing(Lent::disk)]],
                 close => [[Ty::word(Width::w64), Ty::thing(Lent::disk)]],
                 more => [[Ty::word(Width::w64), Ty::thing(Lent::memory)]],
             }
@@ -150,7 +160,9 @@ namespace Native {
                 write(to) => λ v => Linux::Request::write(BitVec::of_nat(to.file()), v.snd.fst),
                 receive => λ v => Linux::Request::read(BitVec::of_nat(0), v.snd.fst.len()),
                 open => λ v => Linux::Request::open(Linux::name_in(v.snd.fst)),
+                open_write => λ v => Linux::Request::open_write(Linux::name_in(v.snd.fst)),
                 fetch => λ v => Linux::Request::read(v.snd.fst, v.snd.snd.snd.fst.to_nat()),
+                write_file => λ v => Linux::Request::write(v.snd.fst, v.snd.snd.fst),
                 close => λ v => Linux::Request::close(v.snd.fst),
                 more => λ v => Linux::Request::memory(v.snd.fst, v.snd.snd.fst.to_nat()),
             }
@@ -166,7 +178,9 @@ namespace Native {
                 write(_) => λ _ => true,
                 receive => λ _ => true,
                 open => λ v => Nat::le_bool(4096, v.snd.fst.len()),
+                open_write => λ v => Nat::le_bool(4096, v.snd.fst.len()),
                 fetch => λ v => Nat::le_bool(3, v.snd.fst.to_nat()),
+                write_file => λ v => Nat::le_bool(3, v.snd.fst.to_nat()),
                 close => λ v => Nat::le_bool(3, v.snd.fst.to_nat()),
                 more => λ _ => true,
             }
@@ -181,7 +195,9 @@ namespace Native {
                 write(_) => λ v => Inl((wrong, (v.fst, ()))),
                 receive => λ v => Inl((wrong, (v.fst, (v.snd.fst, ())))),
                 open => λ v => Inl((wrong, (v.fst, ()))),
+                open_write => λ v => Inl((wrong, (v.fst, ()))),
                 fetch => λ v => Inl((wrong, (v.fst, (v.snd.snd.snd.snd.fst, ())))),
+                write_file => λ v => Inl((wrong, (v.fst, ()))),
                 close => λ v => Inl((wrong, (v.fst, ()))),
                 more => λ v => Inl((wrong, (v.fst, ()))),
             }
@@ -201,9 +217,17 @@ namespace Native {
                     let got := Thing::ask(v.fst, LinuxCall::open.request()(v));
                     Inl((got.fst.word, (got.snd, ())))
                 },
+                open_write => λ v => {
+                    let got := Thing::ask(v.fst, LinuxCall::open_write.request()(v));
+                    Inl((got.fst.word, (got.snd, ())))
+                },
                 fetch => λ v => {
                     let got := Thing::ask(v.fst, LinuxCall::fetch.request()(v));
                     Inl((got.fst.word, (got.snd, (Linux::in_part(v.snd.snd.snd.snd.fst, v.snd.snd.fst.to_nat(), v.snd.snd.snd.fst.to_nat(), got.fst.bytes), ()))))
+                },
+                write_file => λ v => {
+                    let got := Thing::ask(v.fst, LinuxCall::write_file.request()(v));
+                    Inl((got.fst.word, (got.snd, ())))
                 },
                 close => λ v => {
                     let got := Thing::ask(v.fst, LinuxCall::close.request()(v));
@@ -229,8 +253,10 @@ namespace Native {
                 write(_) => λ _ => true,
                 receive => λ _ => true,
                 open => λ _ => true,
+                open_write => λ _ => true,
                 fetch =>
                     λ v => Nat::le_bool(v.snd.snd.fst.to_nat() + v.snd.snd.snd.fst.to_nat(), v.snd.snd.snd.snd.fst.len()),
+                write_file => λ _ => true,
                 close => λ _ => true,
                 more => λ v => asks_pages(v.fst, v.snd.fst, v.snd.snd.fst),
             }
@@ -270,6 +296,8 @@ namespace Native {
                 6 => Some(Given::asks(LinuxCall::fetch)),
                 7 => Some(Given::asks(LinuxCall::close)),
                 8 => Some(Given::asks(LinuxCall::more)),
+                9 => Some(Given::asks(LinuxCall::open_write)),
+                10 => Some(Given::asks(LinuxCall::write_file)),
                 _ => None,
             }
         }
@@ -281,7 +309,9 @@ namespace Native {
                     LinuxCall::write(_) => b"Native::Given::write",
                     LinuxCall::receive => b"Native::Given::read",
                     LinuxCall::open => b"Native::Given::open",
+                    LinuxCall::open_write => b"Native::Given::open_write",
                     LinuxCall::fetch => b"Native::Given::read_file",
+                    LinuxCall::write_file => b"Native::Given::write_file",
                     LinuxCall::close => b"Native::Given::close",
                     LinuxCall::more => b"Native::Given::memory",
                 },
@@ -299,7 +329,7 @@ namespace Native {
 
         // All of them.
         fn all → List<Given> {
-            [Given::asks(LinuxCall::write(Sink::output)), Given::asks(LinuxCall::write(Sink::errors)), Given::asks(LinuxCall::receive), Given::copy, Given::asks(LinuxCall::open), Given::asks(LinuxCall::fetch), Given::asks(LinuxCall::close), Given::asks(LinuxCall::more)]
+            [Given::asks(LinuxCall::write(Sink::output)), Given::asks(LinuxCall::write(Sink::errors)), Given::asks(LinuxCall::receive), Given::copy, Given::asks(LinuxCall::open), Given::asks(LinuxCall::fetch), Given::asks(LinuxCall::close), Given::asks(LinuxCall::more), Given::asks(LinuxCall::open_write), Given::asks(LinuxCall::write_file)]
         }
 
         fn params(c: Given) → List<Ty> {
@@ -340,6 +370,7 @@ namespace Native {
             errors: P(Given::asks(LinuxCall::write(Sink::errors))), receive_: P(Given::asks(LinuxCall::receive)),
             copy_: P(Given::copy), open_: P(Given::asks(LinuxCall::open)), fetch_: P(Given::asks(LinuxCall::fetch)),
             close_: P(Given::asks(LinuxCall::close)), more_: P(Given::asks(LinuxCall::more)),
+            open_write_: P(Given::asks(LinuxCall::open_write)), write_file_: P(Given::asks(LinuxCall::write_file)),
             c: Given,
         ): P(c) {
             match c {
@@ -350,7 +381,9 @@ namespace Native {
                     },
                     LinuxCall::receive => receive_,
                     LinuxCall::open => open_,
+                    LinuxCall::open_write => open_write_,
                     LinuxCall::fetch => fetch_,
+                    LinuxCall::write_file => write_file_,
                     LinuxCall::close => close_,
                     LinuxCall::more => more_,
                 },
@@ -399,7 +432,7 @@ namespace Native {
 
     // Each of them is what its own routine does.
     theorem given_self(c: Given): given(c.routine()) = Some(c.does()) {
-        Given::each(λ c => given(c.routine()) = Some(c.does()), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), c)
+        Given::each(λ c => given(c.routine()) = Some(c.does()), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), c)
     }
 
     // ## Which one it is
@@ -436,6 +469,8 @@ namespace Native {
             6 => cong_fn(Given::name, Option::some_inj(h).symm),
             7 => cong_fn(Given::name, Option::some_inj(h).symm),
             8 => cong_fn(Given::name, Option::some_inj(h).symm),
+            9 => cong_fn(Given::name, Option::some_inj(h).symm),
+            10 => cong_fn(Given::name, Option::some_inj(h).symm),
             _ => Option::none_ne_some(h),
         }
     }

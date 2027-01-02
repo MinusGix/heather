@@ -1,0 +1,99 @@
+// A loop threads the disk along with the erased state and may leave for
+// any outer label. The continuation case uses the shorter run from unroll.
+import self::file_round;
+import self::file_block;
+
+namespace Native::Owning::InFiles {
+    theorem turning_right(
+        { K: Translation }, { ts: Scope }, { ls: List<List<ℕ>> }, { now: FileNow }, b: Before(K, ts, ls, now),
+        outs: Ways, r: Streams → Left(outs), us: List<Ty>, body: Code([us, ..outs], Table::push_all(us)(ts)),
+        keeps: List<ℕ>, raw: Raw,
+        is: lower_code(K.plans, [us, ..outs], Table::push_all(us)(ts), body)([keeps, ..ls], behind(now, keeps, ts.size, us)) = Some(raw),
+        ih: Simulates(K, [us, ..outs], Table::push_all(us)(ts), body),
+    ):
+        (u: Turning(K, outs, ts, ls, now, b, r, us, body, keeps))
+            → Finished(K, outs, ts, ls, now, b, r, raw, WithDisk(u.d, u.xs))
+    {
+        let T := Turning(K, outs, ts, ls, now, b, r, us, body, keeps);
+        let goal := λ (u: T) => Finished(K, outs, ts, ls, now, b, r, raw, WithDisk(u.d, u.xs));
+        let P := λ (n, k: ℕ) => (u: T) → u.d.raw.answers.len() = n → rounds_left(u.runs(quiet)) = k → goal(u);
+        let low := b.ready(quiet).low;
+        have each: (n, k: ℕ) → P(n, k) := by_two(P, λ n k earlier u size count_ => {
+            let read := λ (s: Streams) =>
+                unroll(round_at(b, outs, us, body, u.pre(s)), u.v(s), r(u.pre(s)), u.runs(s));
+            let x := λ (s: Streams) => read(s).witness;
+            let left := λ (s: Streams) => rounds_left(u.runs(s));
+            let rest := λ (s: Streams, v: Vals(us)) =>
+                MoreRounds(round_at(b, outs, us, body, u.pre(s)), r(u.pre(s)), left(s), v);
+            let at_top := add_before(b, keeps, λ j m => low(j, u.flow.kept(j, m)));
+            let here := advance(at_top, us, u.v, u.flow, u.held);
+            let step := ih([keeps, ..ls], behind(now, keeps, ts.size, us), raw, is, here, x, λ s => read(s).proof.fst);
+            let eq := held_types(us, u.v(quiet), u.held(quiet));
+            let pre := λ (s: Streams) => u.pre(step.pre(s));
+            let now_ := WithDisk(u.d, u.xs);
+            let after := WithDisk(step.d, step.xs);
+            let went := λ (j: ℕ) => InHeap::RawGoes(Returns(K.q), raw)(Table::push_all(now_)(b.t), j, after);
+            match way: step.j {
+                0 => {
+                    let first := λ (s: Streams) => first_way(x(step.pre(s)), step.same_(s), way, us = us, outs = outs);
+                    let v := λ (s: Streams) => first(s).witness;
+                    let more := λ (s: Streams) => {
+                        let t := step.pre(s);
+                        on_left(x(t), λ v => rest(t, v), r(pre(s)), read(t).proof.snd, v(s), first(s).proof.fst)
+                    };
+                    let flow :=
+                        join_flow(now, low, λ j m => low(j, u.flow.kept(j, m)), eq, u.flow, at_zero(step.exit_, way));
+                    let next: T := Turning::mk(step.d, pre, step.xs, v, flow,
+                        λ s => first(s).proof.snd, λ s => more(s).witness);
+                    let len := λ (s: Streams) => rounds_left(next.runs(s));
+                    have less: Earlier(next.d.raw.answers.len(), len(quiet), n, k) := {
+                        rw(size.symm, count_.symm);
+                        earlier_step(step.exit_.flow.path, left, len, λ s => more(s).proof)
+                    };
+                    let end_ := earlier(next.d.raw.answers.len(), len(quiet), less, next, Refl(), Refl());
+                    let ran := carry(went, _, _, way, step.goes);
+                    Finished::mk(end_.d, end_.pre, end_.j, end_.xs,
+                        Rounds::next(now_, after, (end_.j, WithDisk(end_.d, end_.xs)), ran, end_.goes),
+                        end_.exit_, end_.same_)
+                },
+                j + 1 => {
+                    let end_ := join_exit(now, low, b.labels, eq, u.flow, at_succ(step.exit_, way));
+                    let ran := carry(went, _, _, way, step.goes);
+                    Finished::mk(step.d, pre, j, step.xs,
+                        Rounds::last(now_, (j, after), ran), end_,
+                        λ s => {
+                            let t := step.pre(s);
+                            let y := later_way(x(t), step.same_(s), way, us = us, outs = outs);
+                            let same_ :=
+                                on_right(x(t), λ v => rest(t, v), r(pre(s)), read(t).proof.snd, y.witness, y.proof.fst);
+                            carry(λ z => Matches(step.d, s, j, step.xs, InHeap::returned(outs)(z)), _, _, same_, y.proof.snd)
+                        })
+                },
+            }
+        });
+        λ u => each(u.d.raw.answers.len(), rounds_left(u.runs(quiet)), u, Refl(), Refl())
+    }
+
+    theorem repeat_right(
+        K: Translation, outs: Ways, ts: Scope, us: List<Ty>, ps: Native::Places(ts, us),
+        body: Code([us, ..outs], Table::push_all(us)(ts)),
+        ih: Simulates(K, [us, ..outs], Table::push_all(us)(ts), body),
+    ): Simulates(K, outs, ts, Code::repeat(outs, ts, us, ps, body)) {
+        λ ls now raw is b r h => {
+            let spend := Option::bind_split(_, _, _, is);
+            let find := Option::bind_split(_, _, _, spend.proof.right);
+            let next := Option::map_split(_, _, _, find.proof.right);
+            let ns := InHeap::number_in(us, ps);
+            let split := split_all(b.a, file_args(us)(ns), now.ours, spend.witness, spend.proof.left);
+            let found := λ (s: Streams) => read_files(b.e(s), b.ready(s), us, ps, split.here);
+            let one := cut_files(found(quiet), split);
+            let start := λ (s: Streams) => Native::read(us, b.e(s))(ps);
+            let u: Turning(K, outs, ts, ls, now, b, r, us, body, spend.witness) :=
+                Turning::mk(b.d, λ s => s, ns.map(b.a), start, cut_flow(b.d, one), λ s => found(s).held, h);
+            let end_ := turning_right(b, outs, r, us, body, spend.witness, next.witness, next.proof.left, ih, u);
+            have ready := InHeap::vals_cons(b.ready(quiet).there, found(quiet).mapped(find.witness, find.proof.left));
+            rw(next.proof.right.symm);
+            Done::mk(end_.d, end_.pre, end_.j, end_.xs, ⟨WithDisk(b.d, ns.map(b.a)), (ready, end_.goes)⟩, end_.exit_, end_.same_)
+        }
+    }
+}

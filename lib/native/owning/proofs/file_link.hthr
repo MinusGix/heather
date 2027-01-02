@@ -1,0 +1,89 @@
+// Link a whole program. Each original part must have a witness in the
+// new program, so its order is up to the compiler. The plan may be
+// conservative. A routine can remain unchanged only when it needs no disk.
+import native::owning::files;
+import native::owning::parts_in_memory;
+import std::data::list::forall2;
+import self::files_right;
+
+namespace Native::Owning::InFiles {
+    fn Stepped(G: FilePlans, parts: List<Part>, x: Part, i: ℕ) → Sort {
+        ∃ can: can_step_file(G, x), parts.get(i) = Some(new_file_part(G, x, can))
+    }
+
+    fn AllStepped(G: FilePlans, parts, olds: List<Part>, at_: List<ℕ>) → Sort {
+        List::Forall2(Stepped(G, parts), olds, at_)
+    }
+
+    theorem part_step(
+        G: FilePlans, parts: List<Part>,
+        own: InHeap::own_names(parts),
+        f: Native::Routine, c: Code(f.ways, Table::of_list(f.params)), i: ℕ, plan: Bool,
+    ):
+        (can: can_step_file_by(G, Part::mk(f, c), plan))
+            → parts.get(i) = Some(new_file_part_by(G, Part::mk(f, c), plan, can))
+            → NewCode(program_of(parts), G, f, c, plan)
+    {
+        let x := Part::mk(f, c);
+        match plan {
+            false => λ can found =>
+                (InHeap::found_part(parts, x, own, i, found),
+                    InHeap::both_false(_, _, Bool::not_true_split(can)).snd),
+            true => λ can found => {
+                let y := new_file_part_by(G, x, true, can);
+                ⟨y.code, (Option::unwrap_is(in_files(G, f, c), can), InHeap::found_part(parts, y, own, i, found))⟩
+            },
+        }
+    }
+
+    // Only the names of actual routines may be planned. Entrances use
+    // larger names, and cannot be implemented by the file pass.
+    fn bounded(G: FilePlans) → FilePlans { λ n => ! Nat::le_bool(2 ^ 64, n) && G(n) }
+
+    fn as_plans(G: FilePlans) → InHeap::Plans {
+        λ n => match G(n) {
+            false => None,
+            true => Some([]),
+        }
+    }
+
+    theorem as_none(G: FilePlans, n: ℕ): as_plans(G)(n) = None → G(n) = false {
+        rw(as_plans);
+        match G(n) {
+            false => λ _ => Refl(),
+            true => λ no => Option::none_ne_some(no.symm),
+        }
+    }
+
+    struct Linked(G: FilePlans, olds, parts: List<Part>) {
+        at_: List<ℕ>,
+        stepped: AllStepped(bounded(G), parts, olds, at_),
+        own: InHeap::own_names(parts),
+        reserved: Reserved(program_of(olds)),
+        outside: InHeap::stay_outside(as_plans(bounded(G)), parts, InHeap::asked_numbers),
+    }
+
+    theorem link_right(
+        { G: FilePlans }, { olds, parts: List<Part> },
+        link: Linked(G, olds, parts),
+    ): StepOf(program_of(olds), program_of(parts), bounded(G)) {
+        let plan := bounded(G);
+        have clear: (f: Native::Routine) → native::given::Native::given(f).IsSome() → (plan(f.name) = false) × (program_of(parts)(f) = None) :=
+            λ f some => {
+                let safe := InHeap::outside_there(as_plans(plan), parts, f.name, InHeap::asked_numbers,
+                    link.outside, InHeap::asked_outside(f, some));
+                (as_none(plan, f.name, safe.fst), InHeap::not_there(parts, f, safe.snd))
+            };
+        StepOf::mk(
+            λ f c is => {
+                let at_ := part_right(olds, f, c, is);
+                have ⟨i, _, st⟩ := Forall2::get(link.stepped, at_);
+                part_step(plan, parts, link.own, f, c, i, plan(f.name), st.witness, st.proof)
+            },
+            clear,
+            λ n yes => Bool::not_true_split(Bool::and_true_split(yes).left),
+            link.reserved,
+            λ k => clear(Given::asks(k).routine(), { rw(given_self); () }).snd,
+        )
+    }
+}

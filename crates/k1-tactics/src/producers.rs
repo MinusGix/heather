@@ -42,15 +42,20 @@ impl Simp<'_> {
     /// Compare open endpoints under the same telescope used to check proofs.
     pub fn convertible(&self, x: &Expr, y: &Expr) -> Result<bool> {
         if x == y { return Ok(true) }
-        self.env.def_eq(
-            self.universes,
-            &bind(self.ctx, Lam, x.clone()),
-            &bind(self.ctx, Lam, y.clone()),
-            FUEL,
-        )
+        if let Some(compact) = CompactCtx::for_terms(self.ctx, &[x, y]) {
+            let x = compact.remap(x);
+            let y = compact.remap(y);
+            return self.env.def_eq_in(self.universes, &compact.ctx, &x, &y, FUEL);
+        }
+        self.env.def_eq_in(self.universes, self.ctx, x, y, FUEL)
     }
 
     pub(super) fn whnf(&self, e: &Expr) -> Result<Expr> {
+        if let Some(compact) = CompactCtx::for_terms(self.ctx, &[e]) {
+            let e = compact.remap(e);
+            let out = self.env.whnf_in(self.universes, &compact.ctx, &e, FUEL)?;
+            return Ok(compact.unmap(&out));
+        }
         self.env.whnf_in(self.universes, self.ctx, e, FUEL)
     }
 

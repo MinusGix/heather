@@ -60,6 +60,7 @@ import x86::Thread::Insn::Vectors;
 import x86::Thread::VecSteps;
 import x86::Insn::ExecUnit;
 import x86::Thread::Words;
+import x86::Insn::General::CacheInstr;
 import x86::Insn::General::Exchange;
 import x86::Insn::System::FlagInstr;
 import x86::Thread::Made;
@@ -547,6 +548,13 @@ theorem FlagInstr::recipe_runs(i: FlagInstr): Recipe::Runs(i.run(), i.recipe()) 
         cmc => Refl(),
         cld => Refl(),
         std => Refl(),
+        _ => (),
+    }
+}
+
+theorem CacheInstr::recipe_runs(i: CacheInstr): Recipe::Runs(i.run(), i.recipe()) {
+    match i {
+        pause => Refl(),
         _ => (),
     }
 }

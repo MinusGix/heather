@@ -30,6 +30,8 @@ pub struct Module {
     pub(crate) defaults: HashMap<u32, Vec<defaults::DefaultArg>>,
     /// The functions and fields that take something as `&mut`.
     pub(crate) lends: HashMap<u32, Lends>,
+    /// Option B resource signature modes declared on functions and extern fns.
+    pub(crate) resource_sigs: HashMap<u32, ResourceSig>,
     /// How to call each function that has a declaration in a source.
     pub(crate) called: HashMap<u32, Called>,
     pub(crate) warnings: std::cell::RefCell<Vec<Warning>>,
@@ -37,7 +39,7 @@ pub struct Module {
     pub(crate) equations: HashMap<u32, u32>,
     // Sorted (first constructor, family) ranges for named calls.
     pub(crate) constructors: Vec<(u32, u32)>,
-    pub(crate) modes: HashMap<u32, Vec<Parameter>>,
+    pub(crate) modes: HashMap<u32, std::sync::Arc<[Parameter]>>,
     pub(crate) count: usize,
     pub(crate) definitions: Vec<Option<k1_arena::ExprId>>,
     pub(crate) families: HashMap<u32, Family>,
@@ -154,6 +156,7 @@ impl Module {
             scope: String::new(),
             defaults: HashMap::default(),
             lends: HashMap::default(),
+            resource_sigs: HashMap::default(),
             called: HashMap::default(),
             warnings: Default::default(),
             equations: HashMap::default(),
@@ -342,11 +345,16 @@ impl Module {
     pub(crate) fn record_params(&mut self, ids: std::ops::Range<u32>, n: u16) {
         if n != 0 { self.arities.extend(ids.map(|i| (i, n))); }
     }
-    pub(crate) fn register(&mut self, name: &str, id: u32, modes: Vec<Parameter>) {
+    pub(crate) fn register(&mut self, name: &str, id: u32, modes: impl Into<std::sync::Arc<[Parameter]>>) {
+        let modes = modes.into();
         self.names.insert(name, id);
         if !modes.is_empty() {
             self.modes.insert(id, modes);
         }
+    }
+    #[inline]
+    pub(crate) fn modes_of(&self, id: u32) -> &[Parameter] {
+        self.modes.get(&id).map_or(&[], std::sync::Arc::as_ref)
     }
     pub fn extend(&mut self, ast: &s::Ast<'_>) -> std::result::Result<(), Error> {
         self.extend_with(ast, drop)
@@ -416,7 +424,9 @@ impl Module {
                     all.extend(std::mem::take(self.warnings.get_mut()));
                     *self.warnings.get_mut() = all;
                 }
-                if !prev_remarks.is_empty() {
+                if result.is_err() || self.lacks_import() {
+                    *self.remarks.get_mut() = prev_remarks;
+                } else if !prev_remarks.is_empty() {
                     let mut all = prev_remarks;
                     all.extend(std::mem::take(self.remarks.get_mut()));
                     *self.remarks.get_mut() = all;
@@ -428,12 +438,15 @@ impl Module {
                 return result.map_err(|e| *e);
             }
             if staged.is_empty() {
+                let lacks = candidate.lacks_import();
                 self.told_less.set(self.told_less.get() || candidate.told_less.get());
                 self.asked.set(self.asked.get() || candidate.asked.get());
                 if let (Some(dst), Some(src)) = (&mut self.holes, candidate.holes) { dst.get_mut().extend(src.into_inner()); }
                 self.info.get_mut().extend(candidate.info.into_inner());
                 self.warnings.get_mut().extend(candidate.warnings.into_inner());
-                self.remarks.get_mut().extend(candidate.remarks.into_inner());
+                if result.is_ok() && !lacks {
+                    self.remarks.get_mut().extend(candidate.remarks.into_inner());
+                }
                 let reads = candidate.reads.into_inner();
                 self.reads.get_mut().classes.extend(reads.classes);
                 self.reads.get_mut().tables.extend(reads.tables);
@@ -593,13 +606,37 @@ impl Module {
     pub(crate) fn elaborated(&mut self, ast: &s::Ast<'_>, root: s::DeclId, accept: &mut impl FnMut(Checked), scratch: &mut Scratch) -> Result<()> {
         let started = if let Err(e) = self.fresh_parts(ast, root) { Err(e) } else if self.begins_with_tactics(ast, root) { Err(hooks::SYNC.into()) } else { self.item(ast, root, accept, scratch) };
         let result = started
-            .or_else(|e| self.retry_tactics(ast, root, accept, scratch, e))
-            .or_else(|e| if self.cant_read(&e) { Err(e) } else { self.retry_forward(ast, root, accept, scratch, e) })
-            .or_else(|e| if self.cant_read(&e) { Err(e) } else { self.retry_certain(ast, root, accept, scratch, e) })
-            .or_else(|e| if self.cant_read(&e) { Err(e) } else { self.retry_kept(ast, root, accept, scratch, e) })
-            .or_else(|e| self.explain(ast, root, accept, scratch, e));
+            .or_else(|e| if self.lacks_import() { Err(e) } else { self.retry_tactics(ast, root, accept, scratch, e) })
+            .or_else(|e| {
+                if self.cant_read(&e) || self.lacks_import() { return Err(e) }
+                let hit_fuel = e.message == "fuel";
+                let res = self.retry_forward(ast, root, accept, scratch, e);
+                if hit_fuel && res.is_ok() { self.note_fuel_retry(ast, root, "forward"); }
+                res
+            })
+            .or_else(|e| {
+                if self.cant_read(&e) || self.lacks_import() { return Err(e) }
+                let hit_fuel = e.message == "fuel";
+                let res = self.retry_certain(ast, root, accept, scratch, e);
+                if hit_fuel && res.is_ok() { self.note_fuel_retry(ast, root, "certain"); }
+                res
+            })
+            .or_else(|e| if self.cant_read(&e) || self.lacks_import() { Err(e) } else { self.retry_kept(ast, root, accept, scratch, e) })
+            .or_else(|e| if self.lacks_import() { Err(e) } else { self.explain(ast, root, accept, scratch, e) });
         self.forget_kept();
         result
+    }
+
+    #[cold]
+    fn note_fuel_retry(&self, ast: &s::Ast<'_>, root: s::DeclId, via: &str) {
+        static WARN_BURN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let title = self.title(ast, root);
+        let _phase = trace::phase_of("elab fuel retry", &title);
+        if *WARN_BURN.get_or_init(|| {
+            std::env::var("HEATHER_WARN_BURN").ok().is_some_and(|s| matches!(s.as_str(), "1" | "true" | "yes"))
+        }) {
+            eprintln!("warning: silent elaborator fuel burn in `{title}` (first pass hit `fuel`, succeeded via retry_{via})");
+        }
     }
 
     /// What `read` says about the loops that it could have made better code for, and why it didn't.
@@ -621,6 +658,7 @@ impl Module {
         accept: &mut impl FnMut(Checked), scratch: &mut Scratch, original: Box<Error>,
     ) -> Result<()> {
         if self.forward.get() || original.is_lost() || !original.stating && !matches!(ast[root].kind.item, Item::Theorem(..) | Item::Fn(..)) { return Err(original) }
+        let _phase = trace::phase_of("elab", "retry_forward");
         (*self.forward.get_mut(), self.restate) = (true, original.stating);
         let result = self.item(ast, root, accept, scratch)
             .or_else(|e| self.retry_tactics(ast, root, accept, scratch, e));
@@ -637,6 +675,7 @@ impl Module {
     ) -> Result<()> {
         if !self.presumed.get() || matches!(ast[root].kind.item, Item::Namespace(..))
             || original.resource && original.message == LONG_CERTIFICATE { return Err(original) }
+        let _phase = trace::phase_of("elab", "retry_certain");
         (*self.certain.get_mut(), self.restate) = (true, original.stating);
         let result = self.item(ast, root, accept, scratch)
             .or_else(|e| self.retry_tactics(ast, root, accept, scratch, e));
@@ -756,6 +795,14 @@ impl Module {
             _ => return Err("unsupported declaration".into()),
         };
         let extern_fn = ast.extern_fn(root);
+        if matches!(item, Item::Fn(..)) || extern_fn.is_some() {
+            ResourceSig::validate(ast, root, h)?;
+        }
+        let resource_sig = if matches!(item, Item::Fn(..)) || extern_fn.is_some() {
+            ResourceSig::of(ast, root, &h.params)
+        } else {
+            None
+        };
         if let Some((abi, symbol)) = extern_fn {
             if ast[abi.kind] != "C" {
                 return Err(Box::new(Error {
@@ -816,6 +863,14 @@ impl Module {
             if let Some((_, what)) = &mut el.naming { *what = if function { "function" } else { "theorem" }; }
             if el.module.record_info { el.note_header(h, ty); }
             el.proving = matches!(item, Item::Theorem(..));
+            if !el.proving
+                && !anonymous
+                && matches!(item, Item::Fn(..))
+                && b.is_some()
+                && (el.module.has_any_resources() || resource_sig.is_some())
+            {
+                el.resource_facts = Some(resource_check::ResourceFacts::default());
+            }
             // Only a direct match body can use its minors as the
             // function's recursive results. Nested computations cannot.
             let plan = el.module.plan;
@@ -856,6 +911,22 @@ impl Module {
             el.settle_kept(holes)?;
             el.all_filled()?;
             el.link_universes()?;
+            if let (Some(body_expr), Some(facts)) = (b, el.resource_facts.take()) {
+                let param_tys: Vec<E> = el.ctx.iter().take(h.params.len()).map(|c| c.1).collect();
+                resource_check::check_fn(
+                    ast,
+                    el.module,
+                    el.a,
+                    root,
+                    h,
+                    body_expr,
+                    &param_tys,
+                    ty,
+                    lends.as_ref(),
+                    resource_sig.as_ref(),
+                    &facts,
+                )?;
+            }
             if let (Some(parent), Some(term)) = (el.recursive_parent, body) {
                 let term = el.a.zonk(term)?;
                 body = Some(el.a.close_recursive_fold(el.module, term, parent)?);
@@ -874,6 +945,7 @@ impl Module {
             let found = std::mem::take(&mut el.loops);
             Ok((ty, body, lends, key, found))
         })?;
+        let finishing = trace::phase_of("elab", "finish");
         let univ_params = arena.levels.generalize()?;
         if matches!(item, Item::Theorem(..)) { arena.settle_proof(ty)?; }
         arena.finish()?;
@@ -891,12 +963,14 @@ impl Module {
         let mut body = body.map(|x| arena.zonk(x)).transpose()?;
         if !named.is_empty() {
             let same = &mut loops::Settled::default();
-            for loops::Named { found, .. } in &mut named {
+            for loops::Named { found, aliases, .. } in &mut named {
                 for x in [&mut found.term, &mut found.ty, &mut found.equation.0, &mut found.equation.1] { *x = arena.settled(*x, same, 0)? }
+                for x in aliases.iter_mut() { *x = arena.settled(*x, same, 0)?; }
             }
             body = body.map(|x| arena.settled(x, same, 0)).transpose()?;
         }
         self.settled()?;
+        drop(finishing);
         let cp = self.db.get_mut().checkpoint();
         let exporting = trace::phase("export");
         let lift_enabled = matches!(item, Item::Fn(..))
@@ -917,7 +991,7 @@ impl Module {
                     .map(|i| self.db.get_mut().intern_level(&k::LevelExpr::param(i)))
                     .collect::<k::Result<Vec<_>>>()
                     .map_err(|_| "level")?;
-                for (idx, loops::Named { name: loop_name, found, .. }) in named.iter().enumerate() {
+                for (idx, loops::Named { name: loop_name, found, aliases, .. }) in named.iter().enumerate() {
                     let (l_ty, l_term) = (arena.export(self, found.ty, memo, 0)?, arena.export(self, found.term, memo, 0)?);
                     lifter.set_next_id(first + before.len() as u32);
                     let outer_uses = found.uses.len() + found.calls.len();
@@ -930,7 +1004,13 @@ impl Module {
                     let loop_id = first + before.len() as u32;
                     lifter.note_type(loop_id, l_ty);
                     loop_meta.push((loop_id, idx));
-                    memo[found.term.index()] = Some(self.db.get_mut().constant(loop_id, &levels).map_err(|_| "arena overflow")?);
+                    let constant = self.db.get_mut().constant(loop_id, &levels).map_err(|_| "arena overflow")?;
+                    memo[found.term.index()] = Some(constant);
+                    for &alias in aliases {
+                        if alias.index() < memo.len() {
+                            memo[alias.index()] = Some(constant);
+                        }
+                    }
                     let (eq_proof, eq_ty) = (arena.export(self, found.equation.0, memo, 0)?, arena.export(self, found.equation.1, memo, 0)?);
                     let (eq_ty, eq_proof) = lifter.reuse_loop_eq(self, eq_ty, eq_proof)?;
                     lifter.note_type(loop_id + 1, eq_ty);
@@ -961,6 +1041,9 @@ impl Module {
                 }
             }
             doms.reverse();
+            if resource_sig.is_some() {
+                self.validate_resource_types(ast, root, h, &doms, raw_ty, lends.as_ref())?;
+            }
             if let (Some(lifter), Some(b)) = (&mut lifter, body) {
                 lifter.set_next_id(first + before.len() as u32);
                 let (b_lifted, body_lifted) = lifter.lift_fn_body(self, &name, b, doms.len())?;
@@ -1176,6 +1259,7 @@ impl Module {
             self.declare_notation(ast, h, f_id)?;
             if !defaults.is_empty() { self.defaults.insert(f_id, defaults); }
             if let Some(lends) = lends { self.lends.insert(f_id, lends); }
+            if let Some(res) = resource_sig { self.resource_sigs.insert(f_id, res); }
             self.called.insert(f_id, Called::of(ast, h));
             self.register(&format!("{name}_len"), len_id, modes);
             accept(checked);
@@ -1220,6 +1304,7 @@ impl Module {
             self.declare_notation(ast, h, f_id)?;
             if !defaults.is_empty() { self.defaults.insert(f_id, defaults); }
             if let Some(lends) = lends { self.lends.insert(f_id, lends); }
+            if let Some(res) = resource_sig { self.resource_sigs.insert(f_id, res); }
             self.called.insert(f_id, Called::of(ast, h));
             self.register(&format!("{name}_eq"), eq_id, modes);
             self.equations.insert(f_id, eq_id);
@@ -1263,6 +1348,7 @@ impl Module {
         self.declare_notation(ast, h, id)?;
         if !defaults.is_empty() { self.defaults.insert(id, defaults); }
         if let Some(lends) = lends { self.lends.insert(id, lends); }
+        if let Some(res) = resource_sig { self.resource_sigs.insert(id, res); }
         if function { self.called.insert(id, Called::of(ast, h)); }
         accept(checked);
         Ok(())
@@ -1281,6 +1367,7 @@ impl Module {
 
     pub(crate) fn add_instance_with_surface(&mut self, whnf_key: Vec<instance::Head>, surface_key: Option<Vec<instance::Head>>, id: u32, modes: Vec<Mode>) {
         let heads = whnf_key.iter().map(|&h| self.head_name(h)).collect::<Vec<_>>();
+        self.imported_head_keys.insert(id, CachedHeadKeys::from_keys(&whnf_key, surface_key.as_deref()));
         let (priority, specificity) = self.instances.insert_with_surface(whnf_key, surface_key, id, modes);
         self.delta.instances.push(registry::InstanceRow {
             class_sym: heads[0].clone(), heads: heads[1..].to_vec(), decl_id: id, priority, specificity,

@@ -12,7 +12,7 @@ impl<'a> Elab<'a, '_> {
 
     /// Compare what this is with what is expected.
     pub(crate) fn fits_goal(&mut self, i: Index, (x, u): (E, E), t: E, d: usize, body: bool) -> Result<E> {
-        if self.crossed(u, t)? && let Some(x) = self.turned_to((x, u), t, d)? { return Ok(x) }
+        if self.crossed(u, t)? && let Ok(Some(x)) = self.tried_bounded(200_000, |el| el.turned_to((x, u), t, d))? { return Ok(x) }
         if self.waiting && self.half_crossed(u, t)? { return Err(self.mismatch("type mismatch".into(), t, u)) }
         if let Some(state) = self.a.kept_state_type(self.module, t) && self.a.kept_state_type(self.module, u).is_none() && !self.a.open_head(u) {
             self.equate(u, state.plain).map_err(|e| self.mismatch(e, t, u).at(self.ast[i].span))?;
@@ -42,11 +42,31 @@ impl<'a> Elab<'a, '_> {
         if !self.pending.is_empty() { self.resolve_known()?; }
         self.same_names(u, t).map_err(|e| e.at(self.ast[i].span))?;
         let waiting = self.a.waiting_count();
-        let told = !self.pending.is_empty() && self.tried(|el| {
-            ensure(el.instances_of_sides(u, t)?, "nothing new")?;
-            el.equate(u, t)
-        })?.is_ok();
-        let mut comparison = if told { Ok(()) } else { self.equate(u, t) };
+        const FIT_TRIAL: usize = 500_000;
+        let capped = self.cap_fit == Some(i) && self.led != Some(i)
+            && !self.module.forward.get() && !self.waiting
+            && self.a.levels.fuel > FIT_TRIAL * 2;
+        let run_fit = |el: &mut Self| -> Result<()> {
+            let told = !el.pending.is_empty() && el.tried(|el| {
+                ensure(el.instances_of_sides(u, t)?, "nothing new")?;
+                el.equate(u, t)
+            })?.is_ok();
+            if told { Ok(()) } else { el.equate(u, t) }
+        };
+        let mut comparison = if capped {
+            let kept = self.a.allot(FIT_TRIAL);
+            let res = run_fit(self);
+            self.a.give_back(kept);
+            match res {
+                Err(e) if e.message == "fuel" && !self.a.levels.stop.as_ref().is_some_and(Stop::asked) => {
+                    self.fit_starved = true;
+                    return Err(e);
+                }
+                other => other,
+            }
+        } else {
+            run_fit(self)
+        };
         if comparison.as_ref().is_err_and(|e| e.message == "type mismatch") && self.resolve_known()? {
             comparison = self.equate(u, t);
         }
@@ -96,7 +116,18 @@ impl<'a> Elab<'a, '_> {
         for (a, x) in [(a, x), (b, y)] {
             if self.a.unsolved(a)? + self.a.unsolved(x)? == 0 { continue }
             self.a.scope = self.ctx.iter().map(|&(_, ty)| ty).collect();
-            let compared = self.a.within(|solver| solver.attempt(self.module, a, x, true));
+            let compared = self.a.within(|solver| {
+                if !self.module.certain.get() && let Some((l, r)) = solver.projected_calls(self.module, a, x) {
+                    let rest = solver.hold_back();
+                    let guess = solver.attempt(self.module, l, r, false);
+                    solver.give_back(rest);
+                    if guess.is_ok() {
+                        self.module.presumed.set(true);
+                        return Ok(())
+                    }
+                }
+                solver.attempt(self.module, a, x, true)
+            });
             self.a.scope.clear();
             if compared.is_ok() && self.resolve_known()? { return Ok(true) }
         }
@@ -217,7 +248,14 @@ impl<'a> Elab<'a, '_> {
                 self.a.import(self.module, ty, ls, d)
             }
             Meta(m) => Ok(self.a.meta_type(m)),
-            ElimNat(motive, _, _, x) => self.a.put(App(motive, x)),
+            ElimNat(motive, _, _, x) | ElimEmpty(motive, x) | ElimSEmpty(motive, x) =>
+                self.a.put(App(motive, x)),
+            J(motive, _, proof) => {
+                let path = self.neutral_type(proof, d + 1)?;
+                let path = self.a.whnf(self.module, path, d)?;
+                let Id(_, _, right) = self.a.get(path) else { return Err("expected Id proof".into()) };
+                self.a.apply(motive, &[right, proof])
+            }
             App(f, x) => {
                 let ty = self.neutral_type(f, d + 1)?;
                 let ty = self.a.whnf(self.module, ty, d)?;
@@ -268,8 +306,11 @@ impl<'a> Elab<'a, '_> {
             self.infer_inner(i, d).map_err(|e| e.at(self.ast[i].span))
         };
         let res = match res { Ok((x, ty)) if let Some(state) = self.a.kept_state_type(self.module, ty) => self.variables_of(x, state), res => res };
-        if self.module.record_info && let Ok((_, ty)) = &res {
-            self.note_inferred(self.ast[i].span, *ty);
+        if let Ok((_, ty)) = &res {
+            if self.module.record_info {
+                self.note_inferred(self.ast[i].span, *ty);
+            }
+            self.record_expr_ty(i, *ty);
         }
         res
     }

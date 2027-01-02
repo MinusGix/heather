@@ -8,6 +8,7 @@ import io
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -58,6 +59,24 @@ class Runner(unittest.TestCase):
             states, code, _ = run(dict(a=script, b=FAIL))
             self.assertEqual((states["a"], code), ("INCOMPLETE", 102), script)
 
+    def test_runner_interrupted_after_a_failure(self):
+        # The runner itself can die before printing the last binary's results.
+        with tempfile.TemporaryDirectory() as d:
+            scripts = Path(d) / "scripts"
+            scripts.mkdir()
+            (scripts / "test").write_bytes((HERE / "test").read_bytes())
+            (scripts / "master-status").write_text("#!/bin/sh\nexit 0\n")
+            (scripts / "master-status").chmod(0o755)
+            stub = scripts / "run-test-binaries"
+            for code in (101, 102, 137):
+                stub.write_text('#!/bin/sh\n[ "$3" = --build ] && exit 0\n' + FAIL.replace("exit 101", f"exit {code}") + "\n")
+                stub.chmod(0o755)
+                run = subprocess.run(["bash", scripts / "test", "--part", "race"], cwd=d,
+                                     text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                self.assertEqual(run.returncode, code, run.stdout)
+                self.assertEqual("== suite: 1 passed, 1 failed, 0 ignored ==" in run.stdout, code == 101, run.stdout)
+                self.assertEqual("== suite: INCOMPLETE" in run.stdout, code != 101, run.stdout)
+
     def test_output_stays_together(self):
         text = run(dict(a="echo a1; sleep 0.3; echo a2;" + PASS, b="echo b1; sleep 0.3; echo b2;" + PASS))[2]
         self.assertIn("a1\na2\n", text)
@@ -80,6 +99,36 @@ class Runner(unittest.TestCase):
             # Together they do run at once: only one can make the directory.
             with patch.object(runner, "available", return_value=100 * runner.GIB):
                 self.assertEqual(run(dict(a=step, b=step, c=step), width=3)[1], 102)
+
+    def test_cold_heavy_binaries_go_first_and_light_binaries_parallelize(self):
+        with tempfile.TemporaryDirectory() as d:
+            heavy = "crates/k1-cli/tests/objects.rs"
+            long_light = "crates/syntax-v2/tests/format_source.rs"
+            very_heavy = "crates/k1-corpus/tests/k1_in_k1.rs"
+            step = f"echo $0 >> {d}/order; {PASS}"
+            jobs = {
+                "light": step.replace("$0", "light"),
+                long_light: step.replace("$0", "long_light"),
+                heavy: step.replace("$0", "heavy"),
+                "known": step.replace("$0", "known"),
+            }
+            run(jobs, width=1, times={"known": (99, 0)})
+            self.assertEqual(Path(d, "order").read_text().split(), ["heavy", "long_light", "light", "known"])
+            self.assertGreater(runner.cold_default(very_heavy)[1], runner.cold_default(heavy)[1])
+            self.assertGreater(runner.cold_default(heavy)[1], runner.cold_default("light")[1])
+            self.assertEqual(runner.cold_default(long_light)[1], runner.cold_default("light")[1])
+
+    def test_samples_include_children_and_reused_pids(self):
+        before = dict(runner.process_ids())
+        parent = os.getpid()
+        with subprocess.Popen(["cat"], stdin=subprocess.PIPE) as child:
+            for reused in (False, True):
+                if reused:
+                    before[child.pid] = dict(runner.process_ids())[child.pid] + 1
+                children, resident = runner.processes(before)
+                self.assertNotIn(parent, resident)
+                self.assertIn(child.pid, resident)
+                self.assertIn(child.pid, runner.tree(parent, children))
 
     def test_the_parts_are_the_whole(self):
         with contextlib.chdir(HERE.parent):
@@ -107,10 +156,10 @@ class Runner(unittest.TestCase):
             began = time.time()
             real, first = runner.processes, [KeyboardInterrupt]
 
-            def processes():
+            def processes(before):
                 if first:
                     raise first.pop()
-                return real()
+                return real(before)
 
             out = io.StringIO()
             with patch.object(runner, "processes", processes), contextlib.redirect_stdout(out):

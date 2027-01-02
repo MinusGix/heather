@@ -110,10 +110,18 @@ impl Reader<'_, '_, '_> {
             self.t.ctx.push(a);
             rest = self.t.whnf(b)?;
         }
-        let (ways, choice) = match self.choice(rest)? {
+        let (ways, choice) = if let Some((a, b)) = self.paired_choice(rest)? {
+            let (_, ctors) = self.choice(a)?.unwrap();
+            let state = self.parts_types(b)?;
+            let ways = ctors.into_iter().map(|(_, _, mut slots)| {
+                slots.extend_from_slice(&state);
+                slots
+            }).collect();
+            (ways, true)
+        } else { match self.choice(rest)? {
             Some((_, ctors)) => (ctors.into_iter().map(|c| c.2).collect(), true),
             None => (vec![self.parts_types(rest)?], false),
-        };
+        }};
         let us = uses.concat();
         Ok(Shape { params, uses, result: rest, ways, us, choice })
     }
@@ -129,8 +137,12 @@ impl Reader<'_, '_, '_> {
                 return self.refuse(ty, "a function that is called can't take or give lanes yet. One that is only used by others needs no code of its own: it becomes a part of theirs")
             }
         }
-        match self.choice(shape.result)? {
-            None => if let Some(ty) = self.lost(shape.result)? { return self.not_given(ty) },
+        let answer = if let Some((a, b)) = self.paired_choice(shape.result)? {
+            if let Some(ty) = self.lost(b)? { return self.not_given(ty) }
+            a
+        } else { shape.result };
+        match self.choice(answer)? {
+            None => if let Some(ty) = self.lost(answer)? { return self.not_given(ty) },
             Some((_, ctors)) => for (_, domains, _) in ctors {
                 let level = self.t.level();
                 for a in domains {
@@ -154,6 +166,11 @@ impl Reader<'_, '_, '_> {
         if !shape.choice {
             let (_, put) = self.put_all(shape.result)?;
             return self.dest(shape.ways.clone(), To::Label(0), shape.result, put)
+        }
+        if let Some((a, b)) = self.paired_choice(shape.result)? {
+            let out = self.paired_out(shape.result, a, b, &shape.ways)?;
+            let labels = (0..shape.ways.len()).collect::<Vec<_>>();
+            return self.dest_of(shape.ways.clone(), To::Each(labels.into()), out)
         }
         let (ty, ctors) = self.choice(shape.result)?.unwrap();
         let ways = self.t.ways(shape.ways.iter())?;
@@ -283,9 +300,10 @@ impl Reader<'_, '_, '_> {
             }
         };
 
-        if self.recursion.is_some() && shape.us.iter().any(|t| t.is_block()) {
+        if let Some(rec) = self.recursion.as_ref() && shape.us.iter().any(|t| t.is_block()) {
+            let self_name = self.routine_name(rec.routine)?;
             let own = self.own_uses.clone();
-            self.own_uses = Rc::new(self.used_in(read.code, shape.us.len(), &own)?);
+            self.own_uses = Rc::new(self.used_in(read.code, self_name, shape.us.len(), &own)?);
         }
 
         // Its proof, for the arguments in the context.
@@ -919,10 +937,12 @@ impl Reader<'_, '_, '_> {
             Callee::Itself(_) => return Ok(self.own_uses.clone()),
         };
         if let Some(uses) = self.uses.get(&id) { return Ok(uses.clone()) }
+        let self_routine = self.part(id, 0)?;
+        let self_name = self.routine_name(self_routine)?;
         let code = self.part(id, 2)?;
         let mut uses: Rc<Vec<usize>> = Rc::default();
         loop {
-            let more = self.used_in(code, shape.us.len(), &uses)?;
+            let more = self.used_in(code, self_name, shape.us.len(), &uses)?;
             if more == *uses { break }
             uses = Rc::new(more);
         }
@@ -930,9 +950,20 @@ impl Reader<'_, '_, '_> {
         Ok(uses)
     }
 
+    /// The numeric name of a `Routine`, if it evaluates to a literal.
+    fn routine_name(&mut self, routine: Local) -> Result<Option<u64>> {
+        let routine = self.t.whnf(routine)?;
+        let (N::Global(id, _), args) = self.t.el.a.head_args(routine) else { return Ok(None) };
+        if id == self.t.id("Routine::mk") && !args.is_empty() {
+            self.literal(args[0])
+        } else {
+            Ok(None)
+        }
+    }
+
     /// Those of the first `count` places that this code uses up on one of its ways, if a call of
     /// itself uses up `own`.
-    fn used_in(&mut self, code: Local, count: usize, own: &[usize]) -> Result<Vec<usize>> {
+    fn used_in(&mut self, code: Local, self_name: Option<u64>, count: usize, own: &[usize]) -> Result<Vec<usize>> {
         let mut out = own.to_vec();
         let mut todo = vec![code];
         while let Some(code) = todo.pop() {
@@ -944,23 +975,31 @@ impl Reader<'_, '_, '_> {
                 todo.push(args[4]);
                 let op = self.t.whnf(args[2])?;
                 let op = match self.t.el.a.head_args(op) { (N::Global(id, _), of) if id == self.t.id("Op::owning") => self.t.whnf(of[0])?, _ => continue };
-                if !matches!(self.t.el.a.head_args(op), (N::Global(id, _), _) if id == self.t.id("Owning::Op::write_block")) { continue }
+                if !matches!(self.t.el.a.head_args(op), (N::Global(id, _), _) if id == self.t.id("Owning::Op::write_block") || id == self.t.id("Owning::Op::clear_block")) { continue }
                 self.blocks_in(args[3])?
             } else if is("Code::repeat") { todo.push(args[4]); self.blocks_in(args[3])? }
             else if is("Code::call") {
                 let routine = self.t.id("NativeCode") + 2;
                 let routine_on = self.t.id("NativeCodeOn") + 2;
-                let theirs = match self.t.el.a.head_args(args[2]) {
+                match self.t.el.a.head_args(args[2]) {
                     (N::Global(id, _), of) if (id == routine || id == routine_on) && let N::Global(id, _) = self.t.el.a.get(of[2]) => {
                         let ty = self.native_of(id)?.1;
                         let ctx = std::mem::take(&mut self.t.ctx);
                         let shape = self.shape(ty)?;
                         self.t.ctx = ctx;
-                        self.uses_up(&Callee::Native(id), &shape)?
+                        let theirs = self.uses_up(&Callee::Native(id), &shape)?;
+                        self.blocks_in(args[3])?.into_iter().filter(|at| theirs.contains(&at.0)).collect()
                     }
-                    _ => Rc::new(own.to_vec()),
-                };
-                self.blocks_in(args[3])?.into_iter().filter(|at| theirs.contains(&at.0)).collect()
+                    _ => {
+                        let target_name = self.routine_name(args[2])?;
+                        if target_name.is_some() && target_name == self_name {
+                            self.blocks_in(args[3])?.into_iter().filter(|at| own.contains(&at.0)).collect()
+                        } else {
+                            // A foreign routine (e.g. `ChannelCall::{write_ch_block, take_ch_slot}`) consumes any block passed to it.
+                            self.blocks_in(args[3])?
+                        }
+                    }
+                }
             } else { todo.extend([args[3], args[4]]); continue };
             for (_, at) in gone { if at < count && !out.contains(&at) { out.push(at); } }
         }
@@ -1035,6 +1074,9 @@ impl Reader<'_, '_, '_> {
             Callee::Itself(_) => self.recursion.as_ref().unwrap().routine,
         };
         let labels = match &dest.to { To::Label(k) => vec![*k], To::Each(ks) => ks.to_vec(), To::Turn { .. } | To::Or { .. } => unreachable!() };
+        if labels.len() != shape.ways.len() {
+            return self.refuse(value, "the result has several return paths. Match the answer before using the updated arguments")
+        }
         let routes = self.t.routes(&dest.outs, &labels, &shape.ways)?;
         let places = self.t.places(ts, &at)?;
         let given = self.t.tuple(&shape.us, &values)?;
@@ -1045,10 +1087,19 @@ impl Reader<'_, '_, '_> {
         let x = self.out(&returns, value)?;
         let r = self.out(dest, value)?;
         let left = self.t.left(dest.ways)?;
-        let to = match self.choice(result)? {
+        let pair = self.paired_choice(result)?;
+        let answer = pair.map_or(result, |p| p.0);
+        let to = match self.choice(answer)? {
             None => self.t.refl(left, r)?,
             Some((ty, ctors)) => {
+                let base = self.t.level();
                 let route = |me: &mut Self, v: Local| -> Result<(Local, Local)> {
+                    let v = if let Some((a, b)) = pair {
+                        let n = me.t.level() - base;
+                        let (a, b, p) = (me.t.shift(a, n)?, me.t.shift(b, n)?, me.t.shift(value, n)?);
+                        let state = me.t.call("Pair::snd", &[a, b, p])?;
+                        me.t.call("Pair::mk", &[a, b, v, state])?
+                    } else { v };
                     let x = me.out(&returns, v)?;
                     let x = me.t.call("route", &[dest.ways, returns.ways, routes, x])?;
                     Ok((x, me.out(dest, v)?))
@@ -1067,7 +1118,8 @@ impl Reader<'_, '_, '_> {
                     for _ in domains { arm = self.t.leave(arm)?; }
                     to = self.t.apply(to, &[arm])?;
                 }
-                self.t.apply(to, &[value])?
+                let on = if let Some((a, b)) = pair { self.t.call("Pair::fst", &[a, b, value])? } else { value };
+                self.t.apply(to, &[on])?
             }
         };
         // Why it returns that.

@@ -1,0 +1,344 @@
+// Tier-1 resource algebra: exclusive spatial byte-range footprints over `SpanSet`,
+// plus the Tier-1 product `TicketFootprint` combining linear tickets with spatial footprints.
+//
+// Directly connects to `OnlyWrites` / `Range::Apart` for buffers, DMA/async I/O (`Reading(buf)`),
+// and Tier-3 inspectable `#[repr(C)]` structs (`[ptr, ptr + sizeof(S))`).
+import self::pcm;
+import self::pcm_ticket;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::logic;
+import std::data::set::span;
+import std::num::nat;
+
+struct Footprint {
+    spans: SpanSet,
+    clash: Bool,
+}
+
+namespace Footprint {
+    fn empty() → Footprint { Footprint::mk(SpanSet::empty, false) }
+
+    fn own(s: SpanSet) → Footprint { Footprint::mk(s, false) }
+
+    fn range(base, len: ℕ) → Footprint { own(SpanSet::of(Span::mk(base, len))) }
+
+    fn join(a, b: Footprint) → Footprint {
+        Footprint::mk(a.spans.union(b.spans), a.clash || b.clash || ! a.spans.disjoint(b.spans))
+    }
+
+    fn Valid(a: Footprint) → Sort { a.clash = false }
+
+    fn Same(a, b: Footprint) → Sort { (a.clash = b.clash) ∧ (∀ x: ℕ, a.spans.has(x) = b.spans.has(x)) }
+
+    // ## Boolean and SpanSet helpers
+
+    priv theorem bool_eq(a, b: Bool, f: a = true → b = true, g: b = true → a = true): a = b {
+        match a {
+            true => f(Refl()),
+            false => match b {
+                true => g(Refl()),
+                false => Refl(),
+            },
+        }
+    }
+
+    priv theorem or_assoc_b(a, b, c: Bool): ((a || b) || c) = (a || (b || c)) {
+        match a {
+            true => Refl(),
+            false => Refl(),
+        }
+    }
+
+    priv theorem or_comm_b(a, b: Bool): (a || b) = (b || a) {
+        match a {
+            true => match b {
+                true => Refl(),
+                false => Refl(),
+            },
+            false => match b {
+                true => Refl(),
+                false => Refl(),
+            },
+        }
+    }
+
+    priv theorem or_false_r(a: Bool): (a || false) = a {
+        match a {
+            true => Refl(),
+            false => Refl(),
+        }
+    }
+
+    priv theorem or_r(a, b: Bool, h: b = true): (a || b) = true {
+        match a {
+            true => Refl(),
+            false => h,
+        }
+    }
+
+    priv theorem not_neg_eq(a, b: Bool, h: a = b): (! a) = (! b) { cong_fn(Bool::not, h) }
+
+    priv theorem clash_assoc_bits(ca, cb, cc, oab, oac, obc: Bool):
+        ((((ca || cb) || oab) || cc) || (oac || obc)) = ((ca || ((cb || cc) || obc)) || (oab || oac))
+    {
+        match ca {
+            true => Refl(),
+            false => match cb {
+                true => Refl(),
+                false => match cc {
+                    true => match oab {
+                        true => Refl(),
+                        false => Refl(),
+                    },
+                    false => match oab {
+                        true => match obc {
+                            true => Refl(),
+                            false => Refl(),
+                        },
+                        false => match oac {
+                            true => match obc {
+                                true => Refl(),
+                                false => Refl(),
+                            },
+                            false => match obc {
+                                true => Refl(),
+                                false => Refl(),
+                            },
+                        },
+                    },
+                },
+            },
+        }
+    }
+
+    theorem disjoint_congr(
+        a, a2, b, b2: SpanSet,
+        ha: ∀ x: ℕ, a.has(x) = a2.has(x),
+        hb: ∀ x: ℕ, b.has(x) = b2.has(x),
+    ): a.disjoint(b) = a2.disjoint(b2) {
+        bool_eq(
+            a.disjoint(b),
+            a2.disjoint(b2),
+            λ h => a2.disjoint_complete(b2, λ x mx ny => a.disjoint_sound(b, h, x, ha(x).trans(mx), hb(x).trans(ny))),
+            λ h => a.disjoint_complete(b, λ x mx ny => a2.disjoint_sound(b2, h, x, ha(x).symm.trans(mx), hb(x).symm.trans(ny))),
+        )
+    }
+
+    theorem disjoint_comm(a, b: SpanSet): a.disjoint(b) = b.disjoint(a) {
+        bool_eq(
+            a.disjoint(b),
+            b.disjoint(a),
+            λ h => b.disjoint_complete(a, λ x mb ma => a.disjoint_sound(b, h, x, ma, mb)),
+            λ h => a.disjoint_complete(b, λ x ma mb => b.disjoint_sound(a, h, x, mb, ma)),
+        )
+    }
+
+    theorem disjoint_empty_l(b: SpanSet): SpanSet::empty.disjoint(b) = true {
+        SpanSet::empty.disjoint_complete(b, λ _ ma _ => impossible_ft(ma))
+    }
+
+    theorem disjoint_empty_r(a: SpanSet): a.disjoint(SpanSet::empty) = true {
+        a.disjoint_complete(SpanSet::empty, λ _ _ mb => impossible_ft(mb))
+    }
+
+    theorem not_disjoint_union_l(a, b, c: SpanSet):
+        (! a.union(b).disjoint(c)) = ((! a.disjoint(c)) || (! b.disjoint(c)))
+    {
+        have conj: a.union(b).disjoint(c) = (a.disjoint(c) && b.disjoint(c)) := bool_eq(
+            a.union(b).disjoint(c),
+            a.disjoint(c) && b.disjoint(c),
+            λ h => {
+                have da: a.disjoint(c) = true :=
+                    a.disjoint_complete(c, λ x ma mc => a.union(b).disjoint_sound(c, h, x, a.union_has_l(b, x, ma), mc));
+                have db: b.disjoint(c) = true :=
+                    b.disjoint_complete(c, λ x mb mc => a.union(b).disjoint_sound(c, h, x, a.union_has_r(b, x, mb), mc));
+                rw(da, db);
+                Refl()
+            },
+            λ h => {
+                match da: a.disjoint(c) {
+                    false => false_elim(impossible_ft(h)),
+                    true => a.union(b).disjoint_complete(c, λ x mab mc => match a.union_has_parts(b, x, mab) {
+                        Inl(ma) => a.disjoint_sound(c, da, x, ma, mc),
+                        Inr(mb) => b.disjoint_sound(c, h, x, mb, mc),
+                    }),
+                }
+            },
+        );
+        rw(conj);
+        match a.disjoint(c) {
+            true => Refl(),
+            false => Refl(),
+        }
+    }
+
+    theorem not_disjoint_union_r(a, b, c: SpanSet):
+        (! a.disjoint(b.union(c))) = ((! a.disjoint(b)) || (! a.disjoint(c)))
+    {
+        rw(disjoint_comm(a, b.union(c)), not_disjoint_union_l(b, c, a), disjoint_comm(b, a), disjoint_comm(c, a));
+        Refl()
+    }
+
+    // ## Setoid and PCM instances
+
+    theorem same_refl(a: Footprint): a.Same(a) { ⟨Refl(), λ _ => Refl()⟩ }
+
+    theorem same_symm(a, b: Footprint, h: a.Same(b)): b.Same(a) { ⟨h.left.symm, λ x => h.right(x).symm⟩ }
+
+    theorem same_trans(a, b, c: Footprint, h: a.Same(b), k: b.Same(c)): a.Same(c) {
+        ⟨h.left.trans(k.left), λ x => h.right(x).trans(k.right(x))⟩
+    }
+
+    theorem join_respects(a, a2, b, b2: Footprint, ha: a.Same(a2), hb: b.Same(b2)): a.join(b).Same(a2.join(b2)) {
+        have c_eq: a.join(b).clash = a2.join(b2).clash := {
+            rw(join, ha.left, hb.left, disjoint_congr(a.spans, a2.spans, b.spans, b2.spans, ha.right, hb.right));
+            Refl()
+        };
+        ⟨c_eq, λ x => Span::union_has(a.spans, b.spans, x).trans(cong_args(Bool::or, ha.right(x), hb.right(x)).trans(Span::union_has(a2.spans, b2.spans, x).symm))⟩
+    }
+
+    theorem join_assoc(a, b, c: Footprint): a.join(b).join(c).Same(a.join(b.join(c))) {
+        have c_eq: a.join(b).join(c).clash = a.join(b.join(c)).clash := {
+            rw(join, not_disjoint_union_l(a.spans, b.spans, c.spans), not_disjoint_union_r(a.spans, b.spans, c.spans));
+            clash_assoc_bits(a.clash, b.clash, c.clash, ! a.spans.disjoint(b.spans), ! a.spans.disjoint(c.spans), ! b.spans.disjoint(c.spans))
+        };
+        ⟨c_eq, λ x => Span::union_has(a.spans.union(b.spans), c.spans, x).trans(cong_fn(λ u => u || c.spans.has(x), Span::union_has(a.spans, b.spans, x)).trans(or_assoc_b(a.spans.has(x), b.spans.has(x), c.spans.has(x)).trans(cong_fn(Bool::or(a.spans.has(x)), Span::union_has(b.spans, c.spans, x).symm).trans(Span::union_has(a.spans, b.spans.union(c.spans), x).symm))))⟩
+    }
+
+    theorem join_comm(a, b: Footprint): a.join(b).Same(b.join(a)) {
+        have c_eq: a.join(b).clash = b.join(a).clash := {
+            rw(join, or_comm_b(a.clash, b.clash), disjoint_comm(a.spans, b.spans));
+            Refl()
+        };
+        ⟨c_eq, λ x => Span::union_has(a.spans, b.spans, x).trans(or_comm_b(a.spans.has(x), b.spans.has(x)).trans(Span::union_has(b.spans, a.spans, x).symm))⟩
+    }
+
+    theorem empty_join(a: Footprint): empty().join(a).Same(a) {
+        have c_eq: empty().join(a).clash = a.clash := {
+            rw(join, empty, disjoint_empty_l(a.spans), or_false_r(a.clash));
+            Refl()
+        };
+        ⟨c_eq, λ x => Span::union_has(SpanSet::empty, a.spans, x)⟩
+    }
+
+    theorem join_empty(a: Footprint): a.join(empty()).Same(a) {
+        have c_eq: a.join(empty()).clash = a.clash := {
+            rw(join, empty, disjoint_empty_r(a.spans), or_false_r(a.clash), or_false_r(a.clash));
+            Refl()
+        };
+        ⟨c_eq, λ x => Span::union_has(a.spans, SpanSet::empty, x).trans(or_false_r(a.spans.has(x)))⟩
+    }
+
+    theorem valid_empty(): empty().Valid() { Refl() }
+
+    theorem valid_left(a, b: Footprint, h: a.join(b).Valid()): a.Valid() {
+        match ca: a.clash {
+            false => ca,
+            true => {
+                have bad: a.join(b).clash = true := { rw(join, ca); Refl() };
+                false_elim(impossible_tf(bad.symm.trans(h)))
+            },
+        }
+    }
+
+    theorem valid_respects(a, b: Footprint, e: a.Same(b), h: a.Valid()): b.Valid() { e.left.symm.trans(h) }
+
+    // ## Ownership, disjointness, and splitting theorems
+
+    theorem own_valid(s: SpanSet): own(s).Valid() { Refl() }
+
+    theorem apart_of_valid(a, b: Footprint, h: a.join(b).Valid()): SpanSetDisjoint(a.spans, b.spans) {
+        have d: a.spans.disjoint(b.spans) = true := match dj: a.spans.disjoint(b.spans) {
+            true => Refl(),
+            false => {
+                have bad: a.join(b).clash = true := { rw(join, dj); or_r(a.clash || b.clash, true, Refl()) };
+                false_elim(impossible_tf(bad.symm.trans(h)))
+            },
+        };
+        a.spans.disjoint_sound(b.spans, d)
+    }
+
+    theorem own_disjoint_valid(a, b: SpanSet, d: SpanSetDisjoint(a, b)): own(a).join(own(b)).Valid() {
+        have dj: a.disjoint(b) = true := a.disjoint_complete(b, d);
+        rw(join, own, dj);
+        Refl()
+    }
+
+    // Splitting any owned footprint `s` along an arbitrary cut `t` into callee part `s ∩ t` and frame `s \ t`.
+    theorem own_split(s, t: SpanSet): own(s.inter(t)).join(own(s.minus(t))).Same(own(s)) {
+        have dj: SpanSetDisjoint(s.inter(t), s.minus(t)) := λ x hi hm => {
+            rw(Span::inter_has(s, t, x)) in hi;
+            rw(Span::minus_has(s, t, x)) in hm;
+            match ht: t.has(x) {
+                true => match s.has(x) {
+                    true => impossible_ft(hm),
+                    false => impossible_ft(hm),
+                },
+                false => match s.has(x) {
+                    true => impossible_ft(hi),
+                    false => impossible_ft(hi),
+                },
+            }
+        };
+        have v: own(s.inter(t)).join(own(s.minus(t))).Valid() := own_disjoint_valid(s.inter(t), s.minus(t), dj);
+        ⟨v, λ x => {
+            rw(Span::union_has(s.inter(t), s.minus(t), x), Span::inter_has(s, t, x), Span::minus_has(s, t, x));
+            match hs: s.has(x) {
+                false => hs.symm,
+                true => match t.has(x) {
+                    true => hs.symm,
+                    false => hs.symm,
+                },
+            }
+        }⟩
+    }
+
+    // Splitting a contiguous byte range `[base, base + n + m)` into `[base, base + n)` and `[base + n, base + n + m)`.
+    theorem range_split(base, n, m: ℕ): range(base, n).join(range(base + n, m)).Same(range(base, n + m)) {
+        let s1 := Span::mk(base, n);
+        let s2 := Span::mk(base + n, m);
+        have dj: SpanSetDisjoint(SpanSet::of(s1), SpanSet::of(s2)) := λ x h1 h2 => {
+            rw(Span::of_has(s1, x)) in h1;
+            rw(Span::of_has(s2, x)) in h2;
+            have hi1: x < base + n := s1.has_high(x, h1);
+            have lo2: base + n <= x := s2.has_low(x, h2);
+            by omega
+        };
+        have v: range(base, n).join(range(base + n, m)).Valid() :=
+            own_disjoint_valid(SpanSet::of(s1), SpanSet::of(s2), dj);
+        ⟨v, λ x => {
+            rw(Span::union_has(SpanSet::of(s1), SpanSet::of(s2), x), Span::of_has(s1, x), Span::of_has(s2, x), Span::of_has(Span::mk(base, n + m), x));
+            Span::concat_has(base, n, m, x).symm
+        }⟩
+    }
+}
+
+instance Setoid<Footprint> {
+    same := Footprint::Same,
+    refl := Footprint::same_refl,
+    symm := λ a b h => Footprint::same_symm(a, b, h),
+    trans := λ a b c h k => Footprint::same_trans(a, b, c, h, k),
+}
+
+inst fn Footprint::pcm → Pcm<Footprint>(Footprint::join, Footprint::Valid) {
+    Pcm {
+        op_congr: λ a a2 b b2 ha hb => Footprint::join_respects(a, a2, b, b2, ha, hb),
+        assoc: Footprint::join_assoc,
+        unit: Footprint::empty(),
+        unit_l: Footprint::empty_join,
+        unit_r: Footprint::join_empty,
+        comm: Footprint::join_comm,
+        valid_unit: Footprint::valid_empty,
+        valid_l: Footprint::valid_left,
+        valid_respects: λ a b e h => Footprint::valid_respects(a, b, e, h),
+    }
+}
+
+// Tier-1 combined resource algebra: unique linear tickets paired with disjoint byte footprints.
+fn TicketFootprint::pcm → Pcm<Tickets × Footprint>(
+    Pcm::pair_op(Tickets::join, Footprint::join),
+    Pcm::PairValid(Tickets::Valid, Footprint::Valid),
+)
+{
+    Pcm::product(Tickets::pcm, Footprint::pcm)
+}

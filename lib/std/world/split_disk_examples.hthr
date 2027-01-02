@@ -1,0 +1,200 @@
+// What the file methods ask Linux when calls are interrupted, read
+// short or report an error. The control stream is independent of the
+// streams used by individual open descriptors.
+import self::split_disk;
+import self::channel;
+import self::copy;
+import self::error;
+import self::thing;
+import self::text;
+import std::core::result;
+import std::data::list::list;
+import std::num;
+import std::word;
+
+namespace SplitDisk::Examples {
+    fn reply(n: u64) → Linux::Reply { Linux::Reply::mk(n, []) }
+
+    fn ch(slot: ℕ, answers: List<Linux::Reply>) → FileChannel {
+        FileChannel::mk(slot, Thing::mk(answers, []))
+    }
+
+    fn disk(answers: List<Linux::Reply>, name: Text) → SplitDisk {
+        SplitDisk::new(FilePool::mk(Thing::mk(answers, []), 0, λ _ => Thing::mk([], [])), name, b"....")
+    }
+
+    theorem signal_then_short_write: {
+        let mut f := WriteFile::mk(5, ch(0, [reply(-4), reply(1), reply(2)]));
+        let sent := f.write(b"abc");
+        (sent, f.ch.thing.asked) = (Ok(()), [Linux::Request::write(5, b"abc"), Linux::Request::write(5, b"abc"), Linux::Request::write(5, b"bc")])
+    } { Refl() }
+
+    theorem no_progress: WriteFile::write(WriteFile::mk(3, ch(0, [reply(0)])), b"a").fst = Err(Error::impossible) {
+        Refl()
+    }
+
+    theorem full: WriteFile::write(WriteFile::mk(3, ch(0, [reply(-28)])), b"a").fst = Err(Error::full) { Refl() }
+
+    theorem signal_then_short_read: {
+        let mut f := ReadFile::mk(4, ch(1, [reply(-4), Linux::Reply::mk(2, b"ab")]));
+        let mut page: Text := b"....";
+        let n := f.read_into(&mut page);
+        (n, page.take(2), f.ch.thing.asked) = (Ok(2), b"ab", [Linux::Request::read(4, 4), Linux::Request::read(4, 4)])
+    } { Refl() }
+
+    // A failing sink must not roll the source back to the start of
+    // the piece it just read, or lose the updated scratch page.
+    theorem copy_to_full: {
+        let mut src := ReadFile::mk(3, ch(0, [Linux::Reply::mk(2, b"ab"), reply(0)]));
+        let mut dst := WriteFile::mk(4, ch(1, [reply(1), reply(-28)]));
+        let mut page: Text := b"....";
+        let sent := src.copy_to(&mut page, &mut dst);
+        (sent, page.take(2), src.ch.thing.answers, dst.ch.thing.asked) =
+            (Err(Error::full), b"ab", [reply(0)], [Linux::Request::write(4, b"ab"), Linux::Request::write(4, b"b")])
+    } { Refl() }
+
+    theorem no_scratch_page: {
+        let mut src := ReadFile::mk(3, ch(0, [reply(0)]));
+        let mut dst := WriteFile::mk(4, ch(1, []));
+        let mut page: Text := b"";
+        let sent := src.copy_to(&mut page, &mut dst);
+        (sent, src.ch.thing.asked, dst.ch.thing.asked) = (Err(Error::no_sense), [], [])
+    } { Refl() }
+
+    theorem bad_reply: {
+        let mut f := ReadFile::mk(4, ch(0, [reply(5)]));
+        let mut page: Text := b"....";
+        f.read_into(&mut page) = Err(Error::impossible)
+    } { Refl() }
+
+    theorem stays_in_bounds: {
+        let mut f := ReadFile::mk(4, ch(0, []));
+        let mut page: Text := b"....";
+        let n := f.read_at(3, 2, &mut page);
+        (n, page, f.ch.thing.asked) = (Err(Error::no_sense), b"....", [])
+    } { Refl() }
+
+    theorem no_zero: {
+        let mut d := disk([], b"....");
+        let result := d.open_read([97, 0, 98]);
+        (result, d.pool.next) = (Err(Error::no_sense), 0)
+    } { Refl() }
+
+    theorem room_for_zero: SplitDisk::open_write(disk([], b"...."), b"abcd").fst = Err(Error::long_name) { Refl() }
+
+    theorem signal_on_close: {
+        let mut d := disk([reply(-4), reply(0)], []);
+        let result := d.close_write(WriteFile::mk(3, ch(0, [])));
+        (result, d.pool.control.asked) = (Err(Error::mk(4)), [Linux::Request::close(3)])
+    } { Refl() }
+
+    // Slot zero belongs to the interrupted open. A short read and a
+    // short write have their own replies, even with both files open.
+    fn replies(slot: ℕ) → Thing {
+        match slot {
+            1 => Thing::mk([Linux::Reply::mk(3, b"abc"), reply(0)], []),
+            2 => Thing::mk([reply(1), reply(2)], []),
+            _ => Thing::mk([], []),
+        }
+    }
+
+    fn session → SplitDisk {
+        let control := Thing::mk([reply(-4), reply(3), reply(4), reply(0), reply(0)], []);
+        SplitDisk::new(FilePool::mk(control, 0, replies), List::replicate(4096, 0), b"....")
+    }
+
+    theorem copy_session: {
+        let (first, d) := SplitDisk::open_buffered(session, b"in");
+        match first {
+            Err(_) => Empty,
+            Ok(r) => {
+                let (second, d) := SplitDisk::open_write(d, b"out");
+                match second {
+                    Err(_) => Empty,
+                    Ok(w) => {
+                        let (sent, (src, dst)) := copy(r, w);
+                        let d := SplitDisk::close_buffered(d, src);
+                        let (closed, d) := SplitDisk::close_write(d, dst);
+                        (sent, closed, d.busy, d.pool.next, d.pool.control.asked, d.pool.files(1).asked, d.pool.files(2).asked) =
+                            (Ok(()), Ok(()), false, 3,
+                                [Linux::Request::open(b"in"), Linux::Request::open(b"in"), Linux::Request::open_write(b"out"),
+                                    Linux::Request::close(3), Linux::Request::close(4)],
+                                [Linux::Request::read(3, 4), Linux::Request::read(3, 4)],
+                                [Linux::Request::write(4, b"abc"), Linux::Request::write(4, b"bc")])
+                    },
+                }
+            },
+        }
+    } { Refl() }
+
+    theorem buffer_is_lent: {
+        let (first, d) := SplitDisk::open_buffered(session, b"in");
+        match first {
+            Err(_) => Empty,
+            Ok(r) => {
+                let (second, busy) := SplitDisk::open_buffered(d, b"other");
+                (d.buffer, second, busy.pool.next) = (b"", Err(Error::too_many), 2)
+            },
+        }
+    } { Refl() }
+
+    // A descriptor number can be reused as soon as close returns.
+    // Opening it again gets a different stream and the page back.
+    theorem reused_number: {
+        let control := Thing::mk([reply(3), reply(0), reply(3)], []);
+        let d := SplitDisk::new(FilePool::mk(control, 0, replies), List::replicate(4096, 0), b"....");
+        let (first, d) := SplitDisk::open_buffered(d, b"in");
+        match first {
+            Err(_) => Empty,
+            Ok(r) => {
+                let d := SplitDisk::close_buffered(d, r);
+                let (second, d) := SplitDisk::open_buffered(d, b"another");
+                match second {
+                    Err(_) => Empty,
+                    Ok(f) => {
+                        let raw := f.input.inner.raw;
+                        (raw.fd, raw.ch.slot, raw.page, d.pool.next) = (3, 1, b"....", 2)
+                    },
+                }
+            },
+        }
+    } { Refl() }
+
+    // A failed close still retires the descriptor. Its successor can
+    // reuse the number without replacing the first file's requests.
+    theorem separate_writes: {
+        let control := Thing::mk([reply(3), reply(-28), reply(3), reply(0)], []);
+        let pool := FilePool::mk(control, 0, λ _ => Thing::mk([reply(1)], []));
+        let d := SplitDisk::new(pool, List::replicate(4096, 0), b"....");
+        let (a, d) := SplitDisk::open_write(d, b"a");
+        match a {
+            Err(_) => Empty,
+            Ok(x) => {
+                let (first, x) := WriteFile::write(x, b"x");
+                let (failed, d) := SplitDisk::close_write(d, x);
+                let (b, d) := SplitDisk::open_write(d, b"b");
+                match b {
+                    Err(_) => Empty,
+                    Ok(y) => {
+                        let (second, y) := WriteFile::write(y, b"y");
+                        let (closed, d) := SplitDisk::close_write(d, y);
+                        (first, failed, second, closed, d.pool.files(0).asked, d.pool.files(1).asked, d.pool.files(2).asked) =
+                            (Ok(()), Err(Error::full), Ok(()), Ok(()), [Linux::Request::write(3, b"x")],
+                                [Linux::Request::write(3, b"y")], [])
+                    },
+                }
+            },
+        }
+    } { Refl() }
+
+    theorem reserved_number:
+        SplitDisk::open_read(disk([reply(2)], List::replicate(4096, 0)), b"in").fst = Err(Error::impossible)
+    {
+        Refl()
+    }
+
+    theorem failed_close: {
+        let mut d := disk([reply(-28)], []);
+        d.close_write(WriteFile::mk(3, ch(0, []))) = Err(Error::full)
+    } { Refl() }
+}

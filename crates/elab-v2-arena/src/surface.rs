@@ -368,6 +368,7 @@ impl Elab<'_, '_> {
                     // A method that stands beside its type goes before one from elsewhere.
                     let beside = |id| receiver_type.is_some_and(|owner| self.module.origin(owner) == self.module.origin(id));
                     if let Some(key) = &key && let Some(which) = self.being_defined(key) && !found.is_some_and(beside) {
+                        self.record_call_head(whole, resource_check::CallTarget::Measured { receiver_slot: Some(0) });
                         return match self.dot_itself((whole, h, *obj), which, head, args, types, explicit, call, d)? {
                             Some(pair) => Ok(pair),
                             None => Err(self.itself(key, found).at(f.span)),
@@ -454,6 +455,7 @@ impl Elab<'_, '_> {
                             self.note_global(owner_span, owner_id);
                         }
                     }
+                    self.record_call_head(whole, resource_check::CallTarget::Measured { receiver_slot: None });
                     return self.measured_call(which, args, types, explicit, Span { start: self.ast[h].span.start, end: args.last().map_or(end, |a| a.span.end + 1) }, d);
                 }
                 // `T::f` inside of `fn T::f` is `f` itself.
@@ -498,6 +500,7 @@ impl Elab<'_, '_> {
                             self.note_global(owner_span, owner_id);
                         }
                     }
+                    self.record_call_head(whole, resource_check::CallTarget::SelfCall { receiver_slot: None });
                     return self.recursive_call(h, header, args, types, d);
                 } else if lexical.is_none() && self.is_own(p) {
                     return Err(self.itself(&name, self.module.lookup(&name)).at(head_span));
@@ -580,6 +583,12 @@ impl Elab<'_, '_> {
             }
             _ => self.infer(h, d)?,
         };
+        if let Some(id) = global {
+            self.record_call_head(whole, resource_check::CallTarget::Global {
+                id,
+                receiver_slot: receiver.is_some().then_some(slot),
+            });
+        }
         if explicit || global.is_none() {
             ensure(global.is_some() || !decorated, "expected global")?;
             ensure(receiver.is_none(), "explicit method")?;
@@ -594,24 +603,27 @@ impl Elab<'_, '_> {
         if call && !args.is_empty() && types.is_empty() && !decorated && receiver.is_none() && let X::Path(p) = &self.ast[h].kind
             && brackets::RECEIVERS.load(std::sync::atomic::Ordering::Relaxed) { self.look_for_receiver(h, p, id, args, d) }
         self.proving = self.proves(id);
-        let modes = self.module.modes.get(&id).map_or(&[][..], Vec::as_slice);
+        let modes = self.module.modes_of(id);
         let defaults =
             if call && !self.module.defaults.is_empty() { self.module.defaults.get(&id) } else { None };
         if !named && defaults.is_none() && receiver.is_none() && types.is_empty() {
             let mut inputs = args.iter();
             let mut modes = modes;
             let mut failed = None;
-            // For (implicit A : Sort, x : A), a synthesizing argument
-            // supplies A directly. K1 still checks the universe of A.
+            // For `(implicit A : Sort, x : A)` and `(implicit A : Sort, inst d : C<A>, x : A)`,
+            // a synthesizing argument supplies `A` directly before instantiating `C<A>`.
+            let can_infer_first = |el: &Self, first: Index| {
+                matches!(el.ast[first].kind, X::Path(_) | X::Nat(_) | X::Call(..))
+                    && !matches!(&el.ast[first].kind, X::Call(h, xs) if xs.is_empty() && el.unbound(*h, "Refl"))
+                    && !(el.only_numbers(first) && (el.has_declared() || el.module.library(operators::HOME, "Operator::Literal").is_some()))
+            };
             if modes.len() >= 2 && modes[0].mode == Mode::Implicit && modes[1].mode == Mode::Explicit
                 && let Some(first) = args.first()
-                && matches!(self.ast[first.kind.value].kind, X::Path(_) | X::Nat(_) | X::Call(..))
+                && can_infer_first(self, first.kind.value)
                 && let Pi(sort, body) = self.a.get(t)
                 && let Sort(level) = self.a.get(sort)
-                && let Pi(dom, _) = self.a.get(body)
+                && let Pi(dom, cod_raw) = self.a.get(body)
                 && self.a.get(dom) == Var(0)
-                && !matches!(&self.ast[first.kind.value].kind, X::Call(h, xs) if xs.is_empty() && self.unbound(*h, "Refl"))
-                && !(self.only_numbers(first.kind.value) && self.module.library(operators::HOME, "Operator::Literal").is_some())
             {
                 match self.tried(|el| el.infer(first.kind.value, d))? {
                     Ok((v, ty)) => {
@@ -619,15 +631,54 @@ impl Elab<'_, '_> {
                             let actual = self.carrier_level(ty, d)?;
                             self.a.levels.unify(actual, level)?;
                         }
-                        // Later arguments may call this type something else.
-                        let hole = self.a.fresh(self.ctx, sort)?;
-                        self.a.attempt(self.module, hole, ty, false)?;
-                        x = self.a.apply(x, &[hole, v])?;
-                        let tail = self.a.sub(body, hole)?;
+                        // Later arguments may call this type something else if `cod_raw` mentions `A`.
+                        let a_arg = if self.a.is_ground(ty) && !self.a.depends_on(cod_raw, 1, d)? {
+                            ty
+                        } else {
+                            let hole = self.a.fresh(self.ctx, sort)?;
+                            self.a.attempt(self.module, hole, ty, false)?;
+                            hole
+                        };
+                        x = self.a.apply(x, &[a_arg, v])?;
+                        let tail = self.a.sub(body, a_arg)?;
                         let Pi(_, cod) = self.a.get(tail) else { return Err("expected function".into()) };
                         t = self.a.supply(self.module, cod, v)?;
                         inputs.next();
                         modes = &modes[2..];
+                    }
+                    Err(e) => failed = Some(e),
+                }
+            } else if modes.len() >= 3 && modes[0].mode == Mode::Implicit && modes[1].mode == Mode::Inst && modes[2].mode == Mode::Explicit
+                && let Some(first) = args.first()
+                && can_infer_first(self, first.kind.value)
+                && let Pi(sort, body1) = self.a.get(t)
+                && let Sort(level) = self.a.get(sort)
+                && let Pi(_, body2) = self.a.get(body1)
+                && let Pi(dom, cod_raw) = self.a.get(body2)
+                && self.a.get(dom) == Var(1)
+            {
+                match self.tried(|el| el.infer(first.kind.value, d))? {
+                    Ok((v, ty)) => {
+                        if level != 0 || self.a.levels.any() {
+                            let actual = self.carrier_level(ty, d)?;
+                            self.a.levels.unify(actual, level)?;
+                        }
+                        let a_arg = if self.a.is_ground(ty) && !self.a.depends_on(cod_raw, 2, d)? {
+                            ty
+                        } else {
+                            let hole = self.a.fresh(self.ctx, sort)?;
+                            self.a.attempt(self.module, hole, ty, false)?;
+                            hole
+                        };
+                        let tail1 = self.a.sub(body1, a_arg)?;
+                        let Pi(inst_ty, body2) = self.a.get(tail1) else { return Err("expected function".into()) };
+                        let inst_arg = self.defer_for(inst_ty, h, args)?;
+                        let tail2 = self.a.sub(body2, inst_arg)?;
+                        let Pi(_, cod) = self.a.get(tail2) else { return Err("expected function".into()) };
+                        x = self.a.apply(x, &[a_arg, inst_arg, v])?;
+                        t = self.a.supply(self.module, cod, v)?;
+                        inputs.next();
+                        modes = &modes[3..];
                     }
                     Err(e) => failed = Some(e),
                 }
@@ -886,7 +937,7 @@ impl Elab<'_, '_> {
         d: usize,
     ) -> Result<(E, E)> {
         let Global(id, ls) = self.a.get(x) else { unreachable!() };
-        let modes = self.module.modes.get(&id).map_or(&[][..], Vec::as_slice);
+        let modes = self.module.modes_of(id);
         let named = args.iter().any(|a| a.kind.name.is_some());
         let mut supplied = Vec::new();
         if named {
@@ -1014,9 +1065,13 @@ impl Elab<'_, '_> {
         self.build(ctor, ls, &params, args, goal, d).map(Some)
     }
 
-    // `Type::name(..)` where a `Type` is expected.
+    // `Type::name(..)` or `Namespace::name(..)` where a `Type` is expected.
     fn owned_expected(&mut self, path: &[s::Name], args: &[s::Node<s::Arg>], goal: E, d: usize) -> Result<Option<E>> {
-        let Some(ctor) = self.owned_constructor(path) else { return Ok(None) };
+        let ctor = self.owned_constructor(path).or_else(|| {
+            let full: Vec<_> = path.iter().map(|n| self.ast[n.kind]).collect();
+            self.module.lookup(&full.join("::")).filter(|&id| self.module.built_by(id).is_some())
+        });
+        let Some(ctor) = ctor else { return Ok(None) };
         let owner = self.module.built_by(ctor);
         let mut goal = goal;
         if !matches!(self.a.head_of(goal), Global(id, _) if Some(id) == owner) { goal = self.a.built(self.module, goal, d)?; }
@@ -1043,6 +1098,10 @@ impl Elab<'_, '_> {
         let Some(i) = self.module.families[&id].projections.iter().position(|p| p == field) else { return Ok(None) };
         if self.module.record_info { self.note_member(f.span, id); }
         self.may_change(whole, id + 2 + i as u32, 0)?;
+        self.record_call_head(whole, resource_check::CallTarget::Global {
+            id: id + 2 + i as u32,
+            receiver_slot: Some(0),
+        });
         let (g, t) = self.project(class, of, field)?;
         let t = self.a.whnf(self.module, t, d)?;
         let Pi(dom, cod) = self.a.get(t) else { return Err(tactics::err(format!("`{field}` is not a method")).at(f.span)) };

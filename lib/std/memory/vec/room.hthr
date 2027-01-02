@@ -93,7 +93,74 @@ theorem items_nth<A>(look: ℕ → Option<A>, n: ℕ, filled: ∀ i < n, look(i)
 
 // # A larger block
 
-// The first `n` items go there. The old block isn't used after that.
+theorem still_written<A, m: ℕ, n: ℕ>(
+    { old: Slots<A, m> }, { new: Slots<A, n> }, { j: ℕ },
+    same: new.look(j) = old.look(j),
+    was: old.Written(j),
+): new.Written(j) {
+    eq_subst_r(λ (place: Option<A>) => place.is_some().IsTrue(), same, was)
+}
+
+// State carried across `moved`: current index `i`, remaining slots of `old`, destination `dst`,
+// and the erased proof that every slot from `i` onward still matches `orig`.
+priv struct MoveState<A, room: ℕ, more: ℕ>(orig: Slots<A, room>, n: u64) {
+    i: u64,
+    src: Slots<A, room>,
+    dst: Slots<A, more>,
+    rest: ∀ j: ℕ, i.to_nat() <= j → j < n.to_nat() → src.look(j) = orig.look(j),
+}
+
+// Taking slot i leaves the rest of the source intact.
+priv theorem after_take<A, room: ℕ, more: ℕ>(
+    { old: Slots<A, room> }, { n: u64 }, st: MoveState<A, room, more>(old, n),
+    low: st.i < n,
+    written: st.src.Written(st.i.to_nat()),
+): ∀ j: ℕ, (st.i + 1).to_nat() <= j
+    → j < n.to_nat()
+    → Slots::take(st.src, st.i.to_nat(), written).snd.look(j) = old.look(j)
+{
+    λ j ge lt => {
+        have ne: ¬(j = st.i.to_nat()) := λ e => by omega;
+        Slots::look_take(st.src, st.i.to_nat(), written, j)
+            .trans(Condition::skipped(ne))
+            .trans(st.rest(j, by omega, lt))
+    }
+}
+
+priv fn move_loop<A>(
+    room: u64,
+    old: Slots<A, room.to_nat()>,
+    n, more: u64,
+    fits: n <= more,
+    filled: ∀ i < n.to_nat(), old.Written(i),
+) → Loop<MoveState<A, room.to_nat(), more.to_nat()>(old, n), Slots<A, more.to_nat()>> {
+    Loop::mk(
+        measure = λ st => n.to_nat() - st.i.to_nat(),
+        step = λ st => if low: st.i < n {
+            let mut src := st.src;
+            let mut dst := st.dst;
+            have here_eq: src.look(st.i.to_nat()) = old.look(st.i.to_nat()) :=
+                st.rest(st.i.to_nat(), le_refl(st.i.to_nat()), low);
+            have wr: src.Written(st.i.to_nat()) := still_written(here_eq, filled(st.i.to_nat(), low));
+            let x := src.take(st.i.to_nat(), wr);
+            dst.set(st.i.to_nat(), x, Squash::mk(lt_of_lt_of_le(low, fits)));
+            have dec: n.to_nat() - (st.i + 1).to_nat() < n.to_nat() - st.i.to_nat() := by omega;
+            Again(Lower::mk(
+                MoveState::mk(
+                    st.i + 1,
+                    src,
+                    dst,
+                    after_take(st, low, wr),
+                ),
+                dec,
+            ))
+        } else {
+            Done(st.dst)
+        },
+    )
+}
+
+// The first `n` items move there via `Slots::take`. The old block isn't used after that.
 fn moved<A>(
     room: u64,
     old: Slots<A, room.to_nat()>,
@@ -101,11 +168,9 @@ fn moved<A>(
     fits: n <= more,
     filled: ∀ i < n.to_nat(), old.Written(i),
 ) → Slots<A, more.to_nat()> {
-    let mut new := Slots::new<A, more.to_nat()>();
-    for i in n {
-        new.set(i.to_nat(), old.get(i.to_nat(), filled(i.to_nat(), by omega)), by omega);
-    }
-    new
+    move_loop(room, old, n, more, fits, filled).run(
+        MoveState::mk(0, old, Slots::new<A, more.to_nat()>(), λ _ _ _ => Refl()),
+    )
 }
 
 theorem moved_look<A>(
@@ -113,31 +178,32 @@ theorem moved_look<A>(
     j: ℕ,
     low: j < n.to_nat(),
 ): moved(room, old, n, more, fits, filled).look(j) = old.look(j) {
-    have all: ∀ j < n.to_nat(), moved(room, old, n, more, fits, filled).look(j) = old.look(j) := Loop::words_rule(
-        moved::loop(room, old, n, more, fits, filled),
-        Refl(),
-        λ i new => ∀ j < i, new.look(j) = old.look(j),
-        λ i new now so_far j low => {
-            rw(Slots::look_set(new, i.to_nat(), old.get(i.to_nat(), filled(i.to_nat(), by omega)), by omega, j));
-            if last: j = i.to_nat() {
-                rw(last);
-                Slots::look_get(old, i.to_nat(), _).symm
+    have all: ∀ k < n.to_nat(), moved(room, old, n, more, fits, filled).look(k) = old.look(k) := Loop::rule(
+        move_loop(room, old, n, more, fits, filled),
+        λ st => st.i <= n ∧ ∀ k < st.i.to_nat(), st.dst.look(k) = old.look(k),
+        λ dst => ∀ k < n.to_nat(), dst.look(k) = old.look(k),
+        λ st inv => {
+            rw(move_loop);
+            if low: st.i < n {
+                have here_eq: st.src.look(st.i.to_nat()) = old.look(st.i.to_nat()) :=
+                    st.rest(st.i.to_nat(), le_refl(st.i.to_nat()), low);
+                ⟨round_low(st.i, n, low), λ k lt => {
+                    rw(Slots::look_set(st.dst, st.i.to_nat(), _, lt_of_lt_of_le(low, fits), k));
+                    if last: k = st.i.to_nat() {
+                        rw(last);
+                        Slots::look_get(st.src, st.i.to_nat(), _).symm.trans(here_eq)
+                    } else {
+                        inv.right(k, by omega)
+                    }
+                }⟩
             } else {
-                so_far(j, by omega)
+                λ k lt => inv.right(k, by omega)
             }
         },
-        Slots::new<A, more.to_nat()>(),
-        λ j none => false_elim(by omega),
+        MoveState::mk(0, old, Slots::new<A, more.to_nat()>(), λ _ _ _ => Refl()),
+        ⟨round_first(n), λ k none => false_elim(below_zero(k, none))⟩,
     );
     all(j, low)
-}
-
-theorem still_written<A, m: ℕ, n: ℕ>(
-    { old: Slots<A, m> }, { new: Slots<A, n> }, { j: ℕ },
-    same: new.look(j) = old.look(j),
-    was: old.Written(j),
-): new.Written(j) {
-    eq_subst_r(λ (place: Option<A>) => place.is_some().IsTrue(), same, was)
 }
 
 // What is written stays written, and so is what comes to place `i`.
@@ -238,6 +304,42 @@ namespace RoomVec<A> {
     fn push(self: &mut RoomVec<A>, x: A) {
         self := self.pushed(x);
     }
+
+    // Remove and return the last item when the vector is non-empty.
+    fn pop_back(self: &mut RoomVec<A>, non_empty: 0 < self.len) → A {
+        have fits := self.fits;
+        let last := self.len - 1;
+        let mut places := self.places;
+        let wr := self.filled(last.to_nat(), by omega);
+        let x := places.take(last.to_nat(), wr);
+        self := RoomVec {
+            room: self.room,
+            places: places,
+            len: last,
+            fits: by omega,
+            filled: λ i low => {
+                have ne: ¬(i = last.to_nat()) := λ e => by omega;
+                still_written(
+                    Slots::look_take(self.places, last.to_nat(), wr, i).trans(Condition::skipped(ne)),
+                    self.filled(i, by omega),
+                )
+            },
+        };
+        x
+    }
+
+    // Remove and return the last item, or `None` when empty.
+    fn pop(self: &mut RoomVec<A>) → Option<A> {
+        if some: 0 < self.len {
+            Some(self.pop_back(some))
+        } else {
+            None
+        }
+    }
+
+    // Consume a provably empty vector (`self.len = 0`), required to release a `RoomVec`
+    // holding linear resources.
+    fn drop_empty(self: RoomVec<A>, empty: self.len = 0) → Unit { () }
 
     // Item `i`. The length has a proof that it is written.
     fn at(self: RoomVec<A>, i: u64, low: i < self.len) → A { self.places.get(i.to_nat(), self.filled(i.to_nat(), low)) }
@@ -419,4 +521,46 @@ theorem push_tight<A>(v: RoomVec<A>, x: A, more: Countable(v), tight: Tight(v)):
             small
         },
     )
+}
+
+theorem pop_back_len<A>(v: RoomVec<A>, non_empty: 0 < v.len): let was := v; let _ := v.pop_back(non_empty); v.len = was.len - 1 {
+    Refl()
+}
+
+theorem pop_back_items<A>(v: RoomVec<A>, non_empty: 0 < v.len): let was := v; let x := v.pop_back(non_empty); was.items() = v.items() ++ [x] {
+    let last := v.len - 1;
+    have step: v.len.to_nat() = Succ(last.to_nat()) := by omega;
+    have look: v.places.look(last.to_nat()) = Some(RoomVec::pop_back(v, non_empty).fst) :=
+        Slots::look_get(v.places, last.to_nat(), _);
+    have same_prefix: items_of(v.places.look, last.to_nat()) = items_of(RoomVec::pop_back(v, non_empty).snd.places.look, last.to_nat()) :=
+        same_items(_, _, last.to_nat(), λ i low => {
+            have ne: ¬(i = last.to_nat()) := λ e => by omega;
+            Slots::look_take(v.places, last.to_nat(), _, i).trans(Condition::skipped(ne)).symm
+        });
+    cong_fn(items_of(v.places.look), step)
+        .trans(items_next(v.places.look, last.to_nat(), _, look))
+        .trans(cong_fn(λ xs => xs ++ [RoomVec::pop_back(v, non_empty).fst], same_prefix))
+}
+
+theorem pop_empty<A>(v: RoomVec<A>, empty: v.len = 0): let was := v; let r := v.pop(); r = None ∧ v = was {
+    rw(RoomVec::pop);
+    if some: 0 < v.len { false_elim(by omega) } else { ⟨Refl(), Refl()⟩ }
+}
+
+theorem prev_below(n: u64, non_empty: 0 < n): n - 1 < n { by omega }
+
+theorem pop_non_empty<A>(v: RoomVec<A>, non_empty: 0 < v.len):
+    let was := v;
+    let r := v.pop();
+    r = Some(was.at(was.len - 1, prev_below(was.len, non_empty))) ∧ v.len = was.len - 1
+{
+    rw(RoomVec::pop);
+    if some: 0 < v.len {
+        ⟨
+            cong_fn(Some, Option::some_inj(Slots::look_get(v.places, (v.len - 1).to_nat(), _).symm.trans(Slots::look_get(v.places, (v.len - 1).to_nat(), _)))),
+            Refl(),
+        ⟩
+    } else {
+        false_elim(some(non_empty))
+    }
 }

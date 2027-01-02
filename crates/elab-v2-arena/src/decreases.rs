@@ -6,7 +6,7 @@ use super::{HashMap, loops, print::Itself,
     Lends, Parameter, Result, Scratch, Span, ensure, k, omega, s,
 };
 mod call;
-pub(super) use call::Measured;
+pub(super) use call::{Decrease, Measured};
 mod group;
 pub(super) use group::NO_MEASURE;
 mod order;
@@ -125,6 +125,7 @@ fn wrapper(order: &Order, ret_level_k: KL, doms_k: &[KE],
 
 /// The universe of a type in this context.
 fn sort_of(env: &dyn heather_k1_tactics::KernelEnv, universes: u16, ctx: &[KE], ty: &KE) -> Result<KL> {
+    if matches!(**ty, Nat) { return Ok(KL::zero()) }
     let mut sort = env.infer(universes, &kbind(ctx, ty.clone(), true), GAS)?;
     for _ in ctx {
         let Pi(_, b) = &*sort else { return Err("expected a sort".into()) };
@@ -447,7 +448,7 @@ struct Means {
 }
 
 fn err_at(span: Span, message: impl Into<String>) -> Box<Error> {
-    Box::new(Error { span, message: message.into(), resource: false, shown: None, stating: false })
+    Box::new(Error { span, message: message.into(), notes: Vec::new(), resource: false, shown: None, stating: false })
 }
 
 /// This declaration, with its own universes.
@@ -563,14 +564,18 @@ impl Module {
         accept: &mut impl FnMut(Checked),
         scratch: &mut Scratch,
     ) -> Result<()> {
+        let _phase = crate::trace::phase_of("elab", "decreases");
         ensure(!ast[root].kind.instance, "instance decreases is not supported")?;
         let theorem = matches!(ast[root].kind.item, s::Item::Theorem(..));
+        if !theorem {
+            crate::ResourceSig::validate(ast, root, h)?;
+        }
         let name = self.measured_name(ast, h, theorem)?;
         let step_name = format!("{name}#step");
         if !theorem { self.fresh(&step_name).map_err(|e| e.at(h.name.span))?; }
 
         let Batch { first, universes, loops, .. } = self.publish_measured(accept, true, |module, means| {
-            module.elaborate_decreases(ast, h, theorem, ret_expr, body_expr, measure_expr, means.unwrap(), scratch)
+            module.elaborate_decreases(ast, root, h, theorem, ret_expr, body_expr, measure_expr, means.unwrap(), scratch)
         })?;
         let modes = modes(ast, h);
         if theorem {
@@ -589,7 +594,12 @@ impl Module {
         self.register(&format!("{name}_eq"), fn_id + 2, modes.clone());
         self.register(&name, fn_id, modes);
         self.equations.insert(fn_id, fn_id + 2);
-        if let Some(lends) = Lends::of(ast, &h.params, ret_expr) { self.lends.insert(fn_id, lends); }
+        let lends = Lends::of(ast, &h.params, ret_expr);
+        if let Some(res) = crate::ResourceSig::of(ast, root, &h.params) {
+            self.validate_resource_decl(ast, root, h, fn_id, lends.as_ref())?;
+            self.resource_sigs.insert(fn_id, res);
+        }
+        if let Some(lends) = lends { self.lends.insert(fn_id, lends); }
         self.called.insert(fn_id, crate::Called::of(ast, h));
         self.declare_notation(ast, h, fn_id)
     }
@@ -701,6 +711,7 @@ impl Module {
     fn elaborate_decreases(
         &mut self,
         ast: &s::Ast<'_>,
+        root: s::DeclId,
         h: &s::Header,
         theorem: bool,
         ret_expr: Index,
@@ -736,7 +747,7 @@ impl Module {
                 callback = el.a.put(S::Pi(dom, callback))?;
             }
             el.a.itself = Some(Itself { names: vec![(ast[h.name.kind].to_owned(), k)], together: None });
-            let body = el.measured_body(Measured { header: h, measure: Some(measure), by, group: None }, callback, theorem, ret, body_expr, lends.as_ref())?;
+            let body = el.measured_body(root, Measured { header: h, measure: Some(measure), by, group: None }, callback, theorem, ret, body_expr, lends.as_ref())?;
             Ok((ret, measure, by, callback, body))
         })?;
         let k = h.params.len();
@@ -800,6 +811,7 @@ impl<'a> Elab<'a, '_> {
                 Box::new(Error {
                     span: if e.span.end == 0 { self.ast[x].span } else { e.span },
                     message: format!("{NO_NUMBER}: {}", e.message),
+                    notes: e.notes,
                     resource: e.resource, shown: None, stating: false,
                 })
             })).transpose()?;
@@ -815,7 +827,8 @@ impl<'a> Elab<'a, '_> {
     }
 
     /// The body, under the callback, which has this type. The context has the parameters.
-    fn measured_body(&mut self, measured: Measured<'a>, callback: E, theorem: bool, ret: E, body: Index, lends: Option<&Lends>) -> Result<E> {
+    #[allow(clippy::too_many_arguments)]
+    fn measured_body(&mut self, root: s::DeclId, measured: Measured<'a>, callback: E, theorem: bool, ret: E, body: Index, lends: Option<&Lends>) -> Result<E> {
         let (h, k) = (measured.header, self.ctx.len());
         let name = h.name.kind;
         // A parameter with the function's own name hides it.
@@ -824,16 +837,36 @@ impl<'a> Elab<'a, '_> {
         self.naming = Some((name, if theorem { "theorem" } else { "function" }));
         self.own = lends.map(|lends| (name, lends.clone()));
         self.proving = theorem;
+        let resource_sig = if !theorem { crate::ResourceSig::of(self.ast, root, &h.params) } else { None };
+        if !theorem && (self.module.has_any_resources() || resource_sig.is_some()) {
+            self.resource_facts = Some(crate::resource_check::ResourceFacts::default());
+        }
         self.facts.push(k);
         self.ctx.push(((!hidden).then_some(name), callback));
         let expected = self.a.shift(ret, 1)?;
         let changing = if theorem { self.changing_proof(body, expected, &h.params)? } else { None };
-        let body = match changing { Some(x) => x, None => self.check_body(body, expected, &h.params, lends)? };
+        let body_term = match changing { Some(x) => x, None => self.check_body(body, expected, &h.params, lends)? };
         self.resolve()?;
         self.all_filled()?;
         self.link_universes()?;
+        if let Some(facts) = self.resource_facts.take() {
+            let param_tys: Vec<E> = self.ctx.iter().take(k).map(|c| c.1).collect();
+            crate::resource_check::check_fn(
+                self.ast,
+                self.module,
+                self.a,
+                root,
+                h,
+                body,
+                &param_tys,
+                ret,
+                lends,
+                resource_sig.as_ref(),
+                &facts,
+            )?;
+        }
         ensure(!self.module.has_holes(), crate::HAS_HOLE)?;
-        Ok(body)
+        Ok(body_term)
     }
 }
 

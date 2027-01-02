@@ -268,6 +268,7 @@ namespace Native::Owning::InHeap {
             set(_, _, o, xs, _) with (rest) => match o generalizing (xs) {
                 owning(o) => match o generalizing (xs) {
                     write_block(w) => [xs.fst.n, ..rest],
+                    clear_block(_) => [xs.fst.n, ..rest],
                     _ => rest,
                 },
                 _ => rest,
@@ -350,6 +351,7 @@ namespace Native::Owning::InHeap {
             set(_, _, o, xs, _) with (rest) => match o generalizing (xs) {
                 owning(o) => match o generalizing (xs) {
                     write_block(w) => after_used([xs.fst.n], rest),
+                    clear_block(w) => after_used([xs.fst.n], rest),
                     _ => rest,
                 },
                 _ => rest,
@@ -382,6 +384,7 @@ namespace Native::Owning::InHeap {
             owning(o) => match o {
                 take_block(_) => true,
                 write_block(_) => true,
+                clear_block(_) => true,
                 _ => rest,
             },
             _ => rest,
@@ -699,6 +702,8 @@ namespace Native::Owning::InHeap {
             })),
             read_block(w) =>
                 args(w, λ x => on_code(more(now_with(now, now.size + 1, now.heap, now.ours, put_at(now.places, n, Where::here(now.size)))), call_then(read_routine(C, w), heap_and(C, now, [x(0), x(2)]), [Ty::word(w)]))),
+            clear_block(w) =>
+                args(w, λ x => hand_on([Places::at_or(xs, 0)(0)])(now, λ now => more(now_with(now, now.size, now.heap, [n, ..now.ours], put_at(now.places, n, Where::block(x(0), x(1), w)))))),
             size_of_block(w) =>
                 args(w, λ x => more(now_with(now, now.size, now.heap, now.ours, put_at(now.places, n, Where::here(x(1)))))),
             part_of_block(_) => Out::no(Refused::not_yet),

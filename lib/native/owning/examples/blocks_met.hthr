@@ -5,6 +5,8 @@
 // program.
 import std::std;
 import std::word;
+import std::core::option_result;
+import std::data::list::mem;
 import std::num;
 import std::data::list::list;
 import std::core::fintype::{ NoDup };
@@ -27,6 +29,8 @@ import native::program;
 import native::heap;
 import native::examples::primes::in_room;
 import native::owning::memory;
+import native::owning::parts_in_memory;
+import native::owning::proofs::handing_on;
 import native::owning::memory_says;
 import native::owning::heap_in_code;
 import native::owning::fixed_code;
@@ -96,27 +100,20 @@ namespace Native::Owning::Blocks {
 
     // # The step was made
 
-    // A number that asks the world outside is one of eight, and no routine here has one of these.
+    // Check the same reserved numbers as the heap pass, whatever the
+    // signature. No routine here provides a plan or code for any of them.
     theorem outside_of(
         plans: InHeap::Plans, q: Program,
-        one: plans(1) = None ∧ plans(2) = None ∧ plans(3) = None ∧ plans(4) = None ∧ plans(5) = None ∧ plans(6) = None ∧ plans(7) = None ∧ plans(8) = None,
-        none: ∀ us: List<Ty>, ∀ ws: Ways, q(Native::Routine::mk(1, us, ws)) = None ∧ q(Native::Routine::mk(2, us, ws)) = None ∧ q(Native::Routine::mk(3, us, ws)) = None ∧ q(Native::Routine::mk(4, us, ws)) = None ∧ q(Native::Routine::mk(5, us, ws)) = None ∧ q(Native::Routine::mk(6, us, ws)) = None ∧ q(Native::Routine::mk(7, us, ws)) = None ∧ q(Native::Routine::mk(8, us, ws)) = None,
+        none: ∀ us: List<Ty>, ∀ ws: Ways, InHeap::asked_numbers.all(
+            λ n => plans(n).is_none() && q(Native::Routine::mk(n, us, ws)).is_none()
+        ),
     ): (f: Native::Routine) → given(f).IsSome() → (plans(f.name) = None) × (q(f) = None) {
         λ f => match f {
-            mk(n, us, ws) => match n {
-                0 => λ no => false_elim(no),
-                1 => λ _ => (one.left, none(us, ws).left),
-                2 => λ _ => (one.right.left, none(us, ws).right.left),
-                3 => λ _ => (one.right.right.left, none(us, ws).right.right.left),
-                4 => λ _ => (one.right.right.right.left, none(us, ws).right.right.right.left),
-                5 => λ _ => (one.right.right.right.right.left, none(us, ws).right.right.right.right.left),
-                6 =>
-                    λ _ => (one.right.right.right.right.right.left, none(us, ws).right.right.right.right.right.left),
-                7 =>
-                    λ _ => (one.right.right.right.right.right.right.left, none(us, ws).right.right.right.right.right.right.left),
-                8 =>
-                    λ _ => (one.right.right.right.right.right.right.right, none(us, ws).right.right.right.right.right.right.right),
-                _ + 9 => λ no => false_elim(no),
+            mk(n, us, ws) => λ some => {
+                have here := InHeap::asked_outside(Native::Routine::mk(n, us, ws))(some);
+                have member := InHeap::has_is_mem(n, InHeap::asked_numbers)(here);
+                have both := Bool::and_true_split(List::all_iff.mp(none(us, ws), n, member));
+                (Option::is_none_iff.mp(both.left), Option::is_none_iff.mp(both.right))
             },
         }
     }
@@ -168,7 +165,7 @@ namespace Native::Owning::Blocks {
     }
 
     fn step_parts → InHeap::StepOf(H_, before(parts), after(parts), plans) {
-        InHeap::StepOf::mk(each_part, λ f _ some => outside_of(plans, after(parts), ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, λ us ws => ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, f, some), small_plans(parts, Refl()))
+        InHeap::StepOf::mk(each_part, λ f _ some => outside_of(plans, after(parts), λ us ws => Refl(), f, some), small_plans(parts, Refl()))
     }
 
     // # What the statement says of them
@@ -250,7 +247,7 @@ namespace Native::Owning::Blocks {
     }
 
     fn step_printing → InHeap::StepOf(H_, before2, after2, plans2) {
-        InHeap::StepOf::mk(each_part2, λ f _ some => outside_of(plans2, after2, ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, λ us ws => ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, f, some), small_plans2)
+        InHeap::StepOf::mk(each_part2, λ f _ some => outside_of(plans2, after2, λ us ws => Refl(), f, some), small_plans2)
     }
 
     // The primes below 12. What the program returns is its output, with what it has printed.

@@ -35,6 +35,11 @@ impl Arena {
         // evaluating what they wait on can be the expensive part.
         if let ((Rec(i, _), xs), (Rec(j, _), ys)) = (self.head_args(x), self.head_args(y))
             && i == j && xs.len() == ys.len() && self.try_arguments(module, x, y, d)? { return Ok(None); }
+        // A Nat recursion is an eliminator of its own. If only the
+        // inputs differ, try them before reducing both recursions.
+        if let (ElimNat(m, z, s, n), ElimNat(h, b, t, k)) = (self.get(x), self.get(y))
+            && (m, z, s) == (h, b, t)
+            && self.quick_agreement(x, y, |a| a.compare(module, n, k, d + 1, false))? { return Ok(None) }
         Ok(Some((x, y)))
     }
 
@@ -172,6 +177,12 @@ impl Arena {
 
     /// Whether two calls of one definition have equal arguments.
     fn try_arguments(&mut self, module: &Module, x: E, y: E, d: usize) -> Result<bool> {
+        self.quick_agreement(x, y, |a| a.same_arguments(module, x, y, d))
+    }
+
+    /// Look for a sufficient condition for equality without filling holes.
+    /// On a mismatch the caller still has to compare the results.
+    fn quick_agreement(&mut self, x: E, y: E, compare: impl FnOnce(&mut Self) -> Result<()>) -> Result<bool> {
         if self.abandoned.contains(&(x, y)) { return Ok(false); }
         // An attempt within an attempt shares its limits, and running out
         // ends both. Otherwise nested calls could each use up a full share.
@@ -181,7 +192,7 @@ impl Arena {
         let outer = std::mem::replace(&mut self.trying, true);
         self.levels.fuel = limit;
         self.next_ask = self.next_ask.saturating_sub(rest);
-        let answer = self.same_arguments(module, x, y, d);
+        let answer = compare(self);
         self.levels.fuel += rest;
         self.next_ask = self.next_ask.saturating_add(rest);
         self.trying = outer;
@@ -248,6 +259,21 @@ impl Arena {
         let y = self.expose(module, y, &|k| k == i, d + 1)?;
         if !matches!(self.head_of(y), Global(j, _) if j == i) { return Ok(false) }
         self.same_parts(module, x, y, d, defer)
+    }
+
+    /// In a pair of equations, `run(x).fst` and `run(y).fst` may reveal
+    /// the instance for `run` before computing either record. Equating the
+    /// calls is a guess. A field can forget some of its input.
+    pub(super) fn projected_calls(&self, module: &Module, a: E, b: E) -> Option<(E, E)> {
+        let ((Global(i, _), xs), (Global(j, _), ys)) = (self.head_args(a), self.head_args(b)) else { return None };
+        if i != j { return None }
+        let &(id, _) = module.observations.get(&i)?;
+        let family = &module.families[&id];
+        let at = family.params.len() + family.indices;
+        if family.class || xs.len() != at + 1 || ys.len() != at + 1 { return None }
+        let (x, y) = (xs[at], ys[at]);
+        matches!((self.head_of(x), self.head_of(y)), (Global(f, _), Global(g, _))
+            if f == g && matches!(module.definitions.get(f as usize), Some(Some(_)))).then_some((x, y))
     }
 
     /// Whether both sides match on a value of one type.
@@ -335,5 +361,36 @@ fn congruence_unfolds_inner_def_with_unused_open_universe() -> Result<()> {
     let o2 = a.put(App(ob, b2))?;
     assert!(!a.try_arguments(&module, o1, o2, 0)?);
     assert!(a.levels.agree(ls1, ls2).is_err());
+    Ok(())
+}
+
+#[test]
+fn the_same_recursion_can_compare_its_inputs_first() -> Result<()> {
+    let module = Module::default();
+    let mut a = Arena::default();
+    a.reset();
+    a.levels.raise(crate::GAS as usize);
+    let (nat, zero, v) = (a.put(Nat)?, a.put(Zero)?, a.put(Var(0))?);
+    let motive = a.put(Lam(nat, nat))?;
+    // down(n) returns zero after n calls. Two different inputs can agree.
+    let id = a.put(Lam(nat, v))?;
+    let step = a.put(Lam(nat, id))?;
+    let n = a.put(Lit(384))?;
+    let applied = a.put(App(id, n))?;
+    let x = a.put(ElimNat(motive, zero, step, n))?;
+    let y = a.put(ElimNat(motive, zero, step, applied))?;
+    let before = a.levels.steps();
+    a.attempt(&module, x, y, false)?;
+    let steps = a.levels.steps() - before;
+    assert!(steps < 150, "{steps} steps");
+
+    let hole = a.fresh(&[], nat)?;
+    let pending = a.put(ElimNat(motive, zero, step, hole))?;
+    assert!(a.unlike(&module, x, pending, 0)?.is_some());
+    assert_eq!(a.unsolved(hole)?, 1);
+    let at_zero = a.put(ElimNat(motive, zero, step, zero))?;
+    a.attempt(&module, x, at_zero, false)?;
+    let different = a.put(ElimNat(motive, n, step, n))?;
+    assert!(a.attempt(&module, x, different, false).is_err());
     Ok(())
 }

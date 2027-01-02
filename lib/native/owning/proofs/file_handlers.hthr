@@ -1,0 +1,167 @@
+// A channel handler implements a foreign specification using ordinary
+// code. The source program cannot override the specification, and the
+// emitted code has the same single exit with the new disk in front.
+import self::file_routes;
+
+namespace Native::Owning::InFiles {
+    struct Layout(d: Disk, now: FileNow, t: Table<Value>, kept: List<ℕ>, xs: List<Atom>) {
+        size: t.size = now.size,
+        there: t.get(now.disk) = Some(disk(d)),
+        values: InHeap::vals_at(t, kept) = Some(flats(xs)),
+    }
+
+    struct Emitted(
+        q: Program, d: Disk, t: Table<Value>, l: ℕ, xs: List<Atom>, raw: Raw,
+        os: Ways, r: Streams → Left(os),
+    ) {
+        e: Disk,
+        pre: Streams → Streams,
+        ys: List<Atom>,
+        ran: InHeap::RawGoes(Returns(q), raw)(t, l, WithDisk(e, ys)),
+        change: Change(d, e, pre, xs, ys),
+        same_: Agrees(os, r, e, pre, 0, ys),
+    }
+
+    fn Implements(q: Program, spec: ForeignSpec, emit: Emitter) → Sort {
+        (d: Disk) → (now: FileNow) → (t: Table<Value>) → (kept: List<ℕ>) → (l: ℕ) → (xs: List<Atom>) →
+            Layout(d, now, t, kept, xs)
+                → Apart(xs)
+                → (v: Streams → Vals(spec.routine.params)) → (r: Streams → Left(spec.routine.ways)) →
+            ((s: Streams) → Hold(d, s, xs)(InHeap::listed(spec.routine.params)(v(s))))
+                → ((s: Streams) → spec.does(v(s)) = Some(r(s)))
+                → Emitted(q, d, t, l, xs, emit(now, kept, l), spec.routine.ways, r)
+    }
+
+    fn Bound(p: Program, spec: ForeignSpec) → Sort {
+        (k: ℕ) → (v: Vals(spec.routine.params)) → (x: Left(spec.routine.ways)) →
+            source(p, k)(spec.routine, v, x) → spec.does(v) = Some(x)
+    }
+
+    theorem channel_bound(
+        p: Program, spec: ForeignSpec,
+        absent: p(spec.routine) = None,
+        fe: channel_foreign(spec.routine) = Some(spec.does), none: given(spec.routine) = None,
+        closed: entrance_of(spec.routine) = None,
+    ): Bound(p, spec) {
+        λ k => match k {
+            0 => λ _ _ no => false_elim(no),
+            k + 1 => λ v x => {
+                rw(source, RunsToOn, absent, RunsOnceOn, fe, RunsForeign);
+                λ h => match h {
+                    Inl(g) => { rw(none, Gives) in g; false_elim(g) },
+                    Inr(h) => match h.snd {
+                        Inl(o) => false_elim(opens_none(source(p, k), spec.routine, v, x, closed, o)),
+                        Inr(h) => h.snd,
+                    },
+                }
+            },
+        }
+    }
+
+    fn Rules(p, q: Program, hs: List<Handler>) → Sort {
+        match hs {
+            [] => Unit,
+            [h, .._] with (rest) => (Bound(p, h.spec) × Implements(q, h.spec, h.emit)) × rest,
+        }
+    }
+
+    fn HandlerRight(
+        p, q: Program,
+        d: Disk,
+        now: FileNow,
+        t: Table<Value>,
+        kept: List<ℕ>,
+        l: ℕ,
+        xs: List<Atom>,
+        f: Native::Routine,
+        raw: Raw,
+    ) → Sort {
+        (depth: Depth) → (v: Streams → Vals(f.params)) → (r: Streams → Left(f.ways)) →
+            ((s: Streams) → Hold(d, s, xs)(InHeap::listed(f.params)(v(s))))
+                → ((s: Streams) → source(p, depth(s))(f, v(s), r(s)))
+                → Emitted(q, d, t, l, xs, raw, f.ways, r)
+    }
+
+    theorem dispatch_right(
+        p, q: Program, d: Disk, now: FileNow, t: Table<Value>, kept: List<ℕ>, l: ℕ, xs: List<Atom>,
+        layout: Layout(d, now, t, kept, xs),
+        apart: Apart(xs),
+        f: Native::Routine, raw: Raw, hs: List<Handler>,
+    ):
+        Rules(p, q, hs) → dispatch(hs, f, now, kept, l) = Some(raw) → HandlerRight(p, q, d, now, t, kept, l, xs, f, raw)
+    {
+        match hs {
+            [] => λ _ no => Option::none_ne_some(no),
+            [h, ..hs] with (ih) => λ all => {
+                rw(dispatch);
+                match same_file_routine(f, h.spec.routine) {
+                    None => ih(all.snd),
+                    Some(eq) => λ is => {
+                        have code: h.emit(now, kept, l) = raw := Option::some_inj(is);
+                        rw(eq, code.symm);
+                        λ depth v r held runs => all.fst.snd(d, now, t, kept, l, xs, layout, apart, v, r, held,
+                            λ s => all.fst.fst(depth(s), v(s), r(s), runs(s)))
+                    },
+                }
+            },
+        }
+    }
+
+    struct OneCall(f: Native::Routine, ns, to: List<ℕ>, ls: List<List<ℕ>>, now: FileNow, raw: Raw) {
+        l: ℕ,
+        rest: List<ℕ>,
+        kept: List<ℕ>,
+        way: to.get(0) = Some(l),
+        spend: spend_all(file_args(f.params)(ns))(now.ours) = Some(rest),
+        check: check_label(ls, l, rest) = Some(()),
+        mapped: find_kept(now.places, f.params)(ns) = Some(kept),
+        made: dispatch(handlers, f, now, kept, l) = Some(raw),
+    }
+
+    theorem one_call(f: Native::Routine, ns, to: List<ℕ>, ls: List<List<ℕ>>, now: FileNow, raw: Raw):
+        lower_channel_call(f, ns, to, ls, now) = Some(raw) → OneCall(f, ns, to, ls, now, raw)
+    {
+        match to {
+            [] => λ no => Option::none_ne_some(no),
+            [l, ..to] => match to {
+                [] => λ h => {
+                    let spend := Option::bind_split(_, _, _, h);
+                    let check := Option::bind_split(_, _, _, spend.proof.right);
+                    let find := Option::bind_split(_, _, _, check.proof.right);
+                    OneCall::mk(l, spend.witness, find.witness, Refl(), spend.proof.left, check.proof.left, find.proof.left, find.proof.right)
+                },
+                [_, .._] => λ no => Option::none_ne_some(no),
+            },
+        }
+    }
+
+    theorem channel_call(
+        { K: Translation }, { outs: Ways }, { ts: Scope }, { ls: List<List<ℕ>> }, { now: FileNow },
+        { b: Before(K, ts, ls, now) }, { r: Streams → Left(outs) }, { f: Native::Routine },
+        { ps: Native::Places(ts, f.params) }, { routes: Routes(outs, f.ways) },
+        h: Called(K, outs, ts, ls, now, b, r, f, ps, routes),
+        rules: Rules(K.p, K.q, handlers),
+        raw: Raw,
+        is: lower_channel_call(f, InHeap::number_in(f.params, ps), Outline::routes(outs, f.ways)(routes), ls, now) = Some(raw),
+    ): Done(K, outs, ts, ls, now, raw, b, r) {
+        let ns := InHeap::number_in(f.params, ps);
+        let to := Outline::routes(outs, f.ways)(routes);
+        let c := one_call(f, ns, to, ls, now, raw, is);
+        let xs := ns.map(b.a);
+        let split := split_all(b.a, file_args(f.params)(ns), now.ours, c.rest, c.spend);
+        let found := λ (s: Streams) => read_files(b.e(s), b.ready(s), f.params, ps, split.here);
+        let cut := cut_files(found(quiet), split);
+        let v := λ (s: Streams) => Native::read(f.params, b.e(s))(ps);
+        let layout: Layout(b.d, now, b.t, c.kept, xs) :=
+            Layout::mk(b.ready(quiet).size, b.ready(quiet).there, found(quiet).mapped(c.kept, c.mapped));
+        let back := dispatch_right(K.p, K.q, b.d, now, b.t, c.kept, c.l, xs, layout, cut_apart(b.fit, cut), f, raw, handlers,
+            rules, c.made, b.depth, v, h.x, λ s => found(s).held, h.run);
+        let way := route_chosen(outs, f.ways, routes, back.same_);
+        have eq := Option::some_inj(way.symm.trans(c.way));
+        let same_ := routed(outs, f.ways, routes, back.same_, h.same_);
+        Done::mk(back.e, back.pre, c.l, back.ys, back.ran, exit_to(after_call(b.fit, cut, back.change), c.check),
+            carry(λ j => Agrees(outs, r, back.e, back.pre, j, back.ys), _, _, eq, same_))
+    }
+
+    fn result(w: u64) → Value { Value::mk(w64_, w) }
+}

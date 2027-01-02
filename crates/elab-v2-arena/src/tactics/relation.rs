@@ -50,6 +50,8 @@ const NATURAL_PARTS: &[&str] = &["NAtom", "NConst", "NAdd", "NMul"];
 
 impl Reader {
     pub(super) fn unfolds(&self) -> bool { self.reading.unfold }
+    pub(super) fn unknown(&self, i: usize) -> Local { self.reading.unknowns[i] }
+    pub(super) fn cache_len(&self) -> usize { self.reading.cache_len() }
 
     /// Forget all that was read, so that its terms can be taken back.
     pub(super) fn forget(&mut self) {
@@ -82,7 +84,7 @@ impl Elab<'_, '_> {
     pub(super) fn has_ring(&self) -> bool { self.module.library(HOME, "RingExpr::reads_unknown").is_some_and(|id| self.module.knows(id)) }
 
     /// `None` when no ring has this relation.
-    pub(super) fn relation_ring(&mut self, expected: Local, args: &[Node<Arg>], d: usize) -> Result<Option<E>> {
+    pub(super) fn relation_ring(&mut self, expected: Local, args: &[Node<Arg>], d: usize) -> Result<Option<Local>> {
         if !self.has_ring() { return Ok(None) }
         // In the arm of a match, the goal is still to be read at the pattern.
         let expected = self.a.beta(expected)?;
@@ -99,11 +101,11 @@ impl Elab<'_, '_> {
             if next == goal { return Ok(None) }
             goal = next;
         };
-        let failed = match self.ring_proof(&mut r, left, right, args, d)? {
+        let failed = match self.ring_term(&mut r, left, right, args, d)? {
             Ok(proof) => return Ok(Some(proof)),
             Err(e) => e,
         };
-        match self.unfolding(&mut r, |el, r| el.ring_proof(r, left, right, args, d)?) {
+        match self.unfolding(&mut r, |el, r| el.ring_term(r, left, right, args, d)?) {
             Some(proof) => Ok(Some(proof)),
             None => {
                 // Explicit `Rat::mk(...)` literals are cross-multiplied by `rat_ring`.
@@ -123,12 +125,6 @@ impl Elab<'_, '_> {
         let second = self.tried_bounded(limit, |el| f(el, r));
         r.forget();
         second.ok()?.ok()
-    }
-
-    /// The inner error is for sides that differ, as far as this reading shows.
-    fn ring_proof(&mut self, r: &mut Reader, left: Local, right: Local, args: &[Node<Arg>], d: usize)
-        -> Result<std::result::Result<E, Box<Error>>> {
-        Ok(match self.ring_term(r, left, right, args, d)? { Ok(term) => Ok(self.kernel_term(term)?), Err(e) => Err(e) })
     }
 
     pub(super) fn ring_term(&mut self, r: &mut Reader, left: Local, right: Local, args: &[Node<Arg>], d: usize)

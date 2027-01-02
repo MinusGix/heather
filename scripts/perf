@@ -10,6 +10,7 @@
                                     less than in REV (default: master)?
     scripts/perf page [RUN]         write the page again, from the last run or RUN
     scripts/perf why NAME [FILE]    what one declaration spends its time on
+    scripts/perf audit [PROFILE]    flag fuel-burn cliffs, tactic/kernel anomalies, and top hotspots
     scripts/perf functions [WHAT]   which Rust functions take the time, for a part of
                                     the library or a file (default: std)
     scripts/perf functions --of F   who calls F, and what F calls, in the last recording
@@ -887,6 +888,105 @@ def page(record):
     print(f"wrote {path.relative_to(ROOT)}")
 
 
+def audit(args):
+    """Flag fuel-burn cliffs, tactic/kernel anomalies, and top hotspots in a profile JSON."""
+    path = Path(args.profile) if args.profile else ROOT / "target" / "library-profile.json"
+    if not path.exists():
+        sys.exit(f"no profile at {path}; run `scripts/test --library` or pass a --profile JSON")
+    data = json.loads(path.read_text())
+    top = args.top
+
+    phase_self = collections.defaultdict(float)
+    phase_count = collections.defaultdict(int)
+    phase_by_mod = collections.defaultdict(lambda: collections.defaultdict(float))
+    area_tot = collections.defaultdict(float)
+    area_phase = collections.defaultdict(lambda: collections.defaultdict(float))
+    mod_total = collections.defaultdict(float)
+    decls = []
+
+    for job in data.get("jobs", []):
+        if job.get("kind") == "main":
+            continue
+        mod = job["name"]
+        area = mod.split("::")[0] if "::" in mod else (mod or "(root)")
+        for name, target, count_, self_ns, _tot_ns in job.get("phases", []):
+            key = f"{name}:{target}" if target and name in ("kernel", "tactic", "elab") else name
+            s = self_ns / 1e9
+            phase_self[key] += s
+            phase_count[key] += count_
+            phase_by_mod[key][mod] += s
+            mod_total[mod] += s
+            area_tot[area] += s
+            area_phase[area][key] += s
+        for row in job.get("declarations", []):
+            # [name, total_ns, kernel_ns, elab_steps, kernel_steps]
+            dname, tot_ns, k_ns, elab_steps, k_steps = row
+            decls.append((tot_ns, k_ns, elab_steps, k_steps, mod, dname))
+
+    total_cpu = sum(phase_self.values())
+    main_ms = sum((j["end"] - j["start"]) / 1e6 for j in data.get("jobs", []) if j.get("kind") == "main")
+    tot_decl_ns = sum(d[0] for d in decls) or 1
+    decls.sort(reverse=True)
+
+    print(f"=== PROFILE AUDIT: {path} ===")
+    print(f"Total CPU: {total_cpu:.2f} s | Wall: {main_ms / 1000:.2f} s | Modules: {len(mod_total)} | Decls: {len(decls)}")
+    for thresh in (1000, 500, 100, 10, 1):
+        sub = [d for d in decls if d[0] >= thresh * 1e6]
+        print(f"  >= {thresh:4d} ms: {len(sub):5d} decls ({len(sub) / max(len(decls), 1) * 100:5.2f}%) -> {sum(d[0] for d in sub) / 1e9:6.2f} s ({sum(d[0] for d in sub) / tot_decl_ns * 100:5.1f}%)")
+
+    # 1. Silent elaborator fuel-burn / high-step cliffs
+    fuel_cliffs = sorted([d for d in decls if d[2] >= 2_000_000], key=lambda d: -d[2])
+    print(f"\n=== 1. SILENT ELABORATOR FUEL-BURN CLIFFS (elab_steps >= 2M): {len(fuel_cliffs)} decls ({sum(d[0] for d in fuel_cliffs)/1e9:.2f} s) ===")
+    for tot_ns, k_ns, es, ks, mod, dname in fuel_cliffs[:top]:
+        flag = " [NEAR-GAS!]" if es >= 8_000_000 else ""
+        print(f"  elab={count(es):>6s}  tot={tot_ns/1e6:7.1f}ms  kern={k_ns/1e6:6.1f}ms  {mod}::{dname}{flag}")
+    if phase_count.get("elab fuel retry", 0):
+        print(f"  recorded `elab fuel retry` phases: {phase_count['elab fuel retry']} ({phase_self['elab fuel retry']:.2f} s)")
+
+    # 2. Uninstrumented / non-step tactic CPU hotspots (high non-kernel ms, low step count)
+    non_step = []
+    for tot_ns, k_ns, es, ks, mod, dname in decls:
+        nk_ms = max(0, tot_ns - k_ns) / 1e6
+        if nk_ms >= 150.0:
+            ns_per_step = (tot_ns - k_ns) / max(es + ks, 1)
+            if ns_per_step >= 1000.0:  # >= 1 us per step means heavy non-step Rust loop (e.g. facts.rs / omega)
+                non_step.append((nk_ms, ns_per_step, es, ks, mod, dname))
+    non_step.sort(reverse=True)
+    print(f"\n=== 2. NON-STEP TACTIC/RUST LOOP ANOMALIES (non_k >= 150ms & >= 1 us/step): {len(non_step)} decls ({sum(x[0] for x in non_step)/1000:.2f} s) ===")
+    for nk_ms, nps, es, ks, mod, dname in non_step[:top]:
+        print(f"  non_k={nk_ms:7.1f}ms  {nps/1000:6.1f}us/step  elab={count(es):>5s}  k={count(ks):>5s}  {mod}::{dname}")
+
+    # 3. Bloated-proof / tactic + kernel double-whammy
+    double_hit = [d for d in decls if (d[0] - d[1]) >= 200e6 and d[1] >= 200e6]
+    double_hit.sort(reverse=True)
+    print(f"\n=== 3. TACTIC + KERNEL DOUBLE-WHAMMY (both >= 200ms): {len(double_hit)} decls ({sum(d[0] for d in double_hit)/1e9:.2f} s) ===")
+    for tot_ns, k_ns, es, ks, mod, dname in double_hit[:top]:
+        print(f"  tot={tot_ns/1e6:7.1f}ms  non_k={(tot_ns-k_ns)/1e6:6.1f}ms  kern={k_ns/1e6:6.1f}ms  k_steps={count(ks):>6s}  {mod}::{dname}")
+
+    # 4. Kernel-dominated declarations (closed/VM vs mixed split)
+    kern_dom = [d for d in decls if d[1] >= 10e6 and d[1] >= 0.7 * d[0]]
+    kern_dom.sort(key=lambda d: -d[1])
+    tot_k_all = sum(d[1] for d in decls) / 1e9
+    tot_k_dom = sum(d[1] for d in kern_dom) / 1e9
+    print(f"\n=== 4. KERNEL-DOMINATED DECLS (kern >= 70% of decl): {len(kern_dom)} decls -> {tot_k_dom:.2f} s / {tot_k_all:.2f} s total decl kernel ({tot_k_dom/max(tot_k_all,1e-9)*100:.1f}%) ===")
+    for tot_ns, k_ns, es, ks, mod, dname in kern_dom[:top]:
+        print(f"  kern={k_ns/1e6:7.1f}ms ({k_ns/max(tot_ns,1)*100:4.0f}%)  k_steps={count(ks):>6s}  {mod}::{dname}")
+
+    # 5. Top phases and areas
+    print("\n=== 5. TOP PHASES ===")
+    for k, v in sorted(phase_self.items(), key=lambda x: -x[1])[:15]:
+        if v < 0.3:
+            continue
+        mods = sorted(phase_by_mod[k].items(), key=lambda x: -x[1])
+        top3 = ", ".join(f"{m}:{t:.2f}s" for m, t in mods[:3])
+        print(f"  {k:22s}: {v:6.2f}s ({v/max(total_cpu,1e-9)*100:4.1f}%) | n={phase_count[k]:7d} | {top3}")
+
+    print("\n=== 6. TOP DECLARATIONS (next `scripts/perf why` targets) ===")
+    for tot_ns, k_ns, es, ks, mod, dname in decls[:top]:
+        short_name = dname.rsplit("::", 1)[-1]
+        print(f"  {tot_ns/1e6:7.1f}ms (kern {k_ns/1e6:6.1f}ms, elab {count(es):>5s}, k {count(ks):>5s})  {mod}::{dname}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--quick", action="store_true")
@@ -910,6 +1010,9 @@ def main():
     p.add_argument("file", nargs="?")
     p.add_argument("--all", action="store_true", help="also the small parts")
     p.add_argument("--program", help="use this heather instead of building it")
+    p = sub.add_parser("audit")
+    p.add_argument("profile", nargs="?", help="profile JSON (default: target/library-profile.json)")
+    p.add_argument("--top", type=int, default=12, help="rows per section")
     p = sub.add_parser("functions")
     p.add_argument("what", nargs="?", help="a part of the library, or a file")
     p.add_argument("--of", metavar="FUNCTION", help="only this one, with its callers and what it calls")
@@ -931,6 +1034,8 @@ def main():
         functions(args)
     elif args.command == "why":
         why(args)
+    elif args.command == "audit":
+        audit(args)
     else:
         measure(args)
 

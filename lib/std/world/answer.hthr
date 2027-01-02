@@ -55,6 +55,38 @@ fn Answer::of(rax: u64) → Answer<u64> {
     }
 }
 
+// Work with the word equations before substituting the return codes.
+// This also avoids reducing two 64-bit subtractions for each disk operation.
+priv theorem subtract_twice(z, x: u64): z - (z - x) = x { by omega }
+
+priv theorem subtract_same(z, x: u64, same: z = x): z - x = 0 { by omega }
+
+theorem Answer::of_error(
+    n: u64,
+    low: 1 <= n, high: n <= 4095, other: n != 4,
+): Answer::of(-n) = Answer::failed(Error::mk(n)) {
+    have number: -(-n) = n := subtract_twice(BitVec::zero, n);
+    rw(Answer::of, number);
+    if yes: 1 <= n && n <= 4095 {
+        if signal: n = 4 { false_elim(other(signal)) } else { Refl() }
+    } else {
+        false_elim(yes(⟨low, high⟩))
+    }
+}
+
+priv theorem answered_zero(word: u64, number: -word = (0: u64)): Answer::of(word) = Answer::did(word) {
+    rw(Answer::of, number);
+    if yes: 1 <= (0: u64) && (0: u64) <= 4095 {
+        false_elim(by omega)
+    } else {
+        Refl()
+    }
+}
+
+theorem Answer::of_zero: Answer::of(0) = Answer::did(0) {
+    answered_zero(0, subtract_same(BitVec::zero, 0, BitVec::of_nat_zero(64).symm))
+}
+
 theorem reads_registers:
     List::map([12, 0, -4, -28], λ (rax: u64) => Answer::of(rax)) = [Answer::did(12), Answer::did(0), Answer::interrupted, Answer::failed(Error::full)]
 {

@@ -1,0 +1,38 @@
+// Open every file before printing any of them. Each slot owns one file.
+// Process each file with the optional pop. The deferred cleanup uses
+// the length proof to close whatever is left.
+import std::std;
+import std::world::read_files;
+import std::world::output;
+
+fn cat_and_close(f: merge(disk) ReadFile, disk: &mut SplitDisk, out: &mut Output) → Result<Unit, Error> {
+    let mut f := f;
+    defer disk.close_read(f);
+    f.copy_to(&mut disk.page, &mut out)
+}
+
+fn print_files(disk: &mut SplitDisk, files: merge(disk) RoomVec<ReadFile>, out: &mut Output) → Result<Unit, Error> {
+    let mut files := files;
+    defer disk.close_reads(files);
+    for _ in files.len {
+        match files.pop() {
+            Some(f) => cat_and_close(f, &mut disk, &mut out)?,
+            None => break,
+        }
+    }
+    Ok(())
+}
+
+fn main(args: List<Text>, disk: &mut SplitDisk, out: &mut Output) → Result<Unit, Error> {
+    let mut files := RoomVec::new<ReadFile>();
+    for path in args {
+        match disk.open_read(path) {
+            Ok(f) => files.push(f),
+            Err(why) => {
+                disk.close_reads(files);
+                return Err(why);
+            },
+        }
+    }
+    print_files(&mut disk, files, &mut out)
+}

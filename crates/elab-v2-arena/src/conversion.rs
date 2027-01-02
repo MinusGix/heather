@@ -75,6 +75,23 @@ impl Arena {
         }
     }
 
+    /// Beta-reduce only solved metavariables at the head without zonking inner metas
+    /// or descending into a solved meta's abstracted context lambda domains.
+    pub(super) fn filled_head_shallow(&mut self, mut x: E) -> Result<E> {
+        loop {
+            self.tick(0)?;
+            x = self.solved(x);
+            let mut head = x;
+            let mut args = vec![];
+            while let App(f, a) = self.get(head) { args.push(a); head = f; }
+            let solved = self.solved(head);
+            if solved == head || !matches!(self.get(solved), Lam(..)) { return Ok(x) }
+            let head = self.applied(solved, &mut args)?;
+            args.reverse();
+            x = self.apply(head, &args)?;
+        }
+    }
+
     /// `x` after the steps that are plain to see: arguments put into a function,
     /// a `match` on a constructor, and a part of a pair that is written out.
     /// No definition is unfolded.
@@ -162,7 +179,7 @@ impl Arena {
         &mut self, module: &Module, proj: u32, (id, recursive): (u32, bool),
         stack: &mut Vec<E>, d: usize,
     ) -> Result<Option<E>> {
-        let params = module.modes.get(&id).map_or(0, Vec::len);
+        let params = module.modes_of(id).len();
         let arity = module.families[&id].indices;
         let Some(extra) = stack.len().checked_sub(params + arity + 1) else { return Ok(None) };
         let target = self.whnf(module, stack[extra], d + 1)?;
@@ -283,6 +300,7 @@ impl Arena {
         let mut changed = false;
         let start = self.levels.fuel;
         let mut asked = false;
+        let mut large_elim_steps = 0u32;
         loop {
             self.tick(d)?;
             if !asked && self.impatient(start, d) {
@@ -350,6 +368,27 @@ impl Arena {
                     head = match self.get(x) {
                         Zero | Lit(0) => base,
                         n @ (Succ(_) | Lit(_) | Big(_)) => {
+                            let big_lit = match n {
+                                Lit(k) => k > 512,
+                                Big(_) => true,
+                                _ => false,
+                            };
+                            let recursive = !matches!(
+                                self.get(step),
+                                Lam(_, inner) if matches!(self.get(inner), Lam(_, body) if self.about[body.index()].free & 1 == 0)
+                            );
+                            if big_lit && recursive {
+                                large_elim_steps += 1;
+                                if large_elim_steps > 8 {
+                                    if !asked && self.is_closed(original) && self.unsolved(original)? == 0
+                                        && let Some(res) = self.ask_head(module, original)?
+                                    {
+                                        return Ok(res);
+                                    }
+                                    head = self.put(ElimNat(m, base, step, x))?;
+                                    break;
+                                }
+                            }
                             let pred = if let Succ(p) = n { p } else { self.pred(n)? };
                             let ih = self.put(ElimNat(m, base, step, pred))?;
                             self.apply(step, &[pred, ih])?

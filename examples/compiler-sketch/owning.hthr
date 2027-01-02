@@ -20,6 +20,7 @@ import std::data::list::list;
 import std::data::bitvec::core;
 import native::table;
 import native::value;
+import native::owning::outline::{ Native::Owning::no_value, Native::Owning::no_thing };
 import native::scope;
 import native::op;
 import native::op::{ Native::gives, Native::takes };
@@ -66,24 +67,6 @@ namespace Native {
         }
     }
 
-    // Places and owners aren't in this sketch either.
-    fn nothing_owned(k: Owning::Kind) → Owning::Held(k) {
-        match k {
-            place => None,
-            look => None,
-            owners => Owning::Thing::end,
-            block(_) => [],
-        }
-    }
-
-    // What a program is lent from outside isn't in this sketch: no program here asks for anything.
-    fn no_thing(k: Lent) → k.Val() {
-        match k {
-            memory => Space::mk([], Thing::mk([], [])),
-            _ => Thing::mk([], []),
-        }
-    }
-
     // Several words side by side aren't here either.
     fn empty_lane(k: LaneTy) → InLane(k) {
         match k {
@@ -95,14 +78,15 @@ namespace Native {
     fn empty_lanes(n: ℕ, k: LaneTy) → Lanes<InLane(k), n> { Lanes::all(n, empty_lane(k)) }
 
     // What the number `c` means as a value of this type. For a buffer that is what its
-    // block holds now.
+    // block holds now. For owners and outside resources, which the sketch
+    // leaves out, use the same empty values as the compiler.
     fn seen(t: Ty, c: ℕ, mem: Memory) → Val(t) {
         match t {
             word(w) => BitVec::of_nat(c),
             bit => Nat::eq_bool(c, 1),
             buffer(w) => words(bits(w), or_nil(mem(c))),
-            owning(k) => nothing_owned(k),
-            thing(k) => no_thing(k),
+            owning(k) => Owning::no_value(k),
+            thing(k) => Owning::no_thing(k),
             lanes(n, k) => empty_lanes(n, k),
         }
     }
@@ -1157,8 +1141,8 @@ namespace Native {
         match t {
             word(_) => λ v _ c _ => c = v.to_nat(),
             bit => λ v _ c _ => c = Nat::of_bit(v),
-            owning(k) => λ v _ _ _ => v = nothing_owned(k),
-            thing(k) => λ v _ _ _ => v = no_thing(k),
+            owning(k) => λ v _ _ _ => v = Owning::no_value(k),
+            thing(k) => λ v _ _ _ => v = Owning::no_thing(k),
             lanes(n, k) => λ v _ _ _ => v = empty_lanes(n, k),
             buffer(_) => λ v h c mem => match h {
                 is_(_) => mem(c) = Some(contents(v)),

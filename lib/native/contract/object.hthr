@@ -528,4 +528,141 @@ namespace Native::Contract {
         rw(file_code, object_text_bytes, l1, ls, code_of, l2, lc);
         by omega
     }
+
+    fn object_contract_ext_with_resources(
+        all: Contents,
+        entries: List<Header::ExportEntry>,
+        wrap_bytes, wrap_plt32: ℕ,
+        foreigns: List<Header::ForeignDoc>,
+        res: ResourceDoc,
+    ) → Contract {
+        let base := object_contract_ext(all, entries, wrap_bytes, wrap_plt32, foreigns);
+        Contract::mk(base.target, base.clauses ++ resource_clauses(res))
+    }
+
+    fn render_object_contract_ext_with_resources(
+        all: Contents,
+        entries: List<Header::ExportEntry>,
+        wrap_bytes, wrap_plt32: ℕ,
+        foreigns: List<Header::ForeignDoc>,
+        res: ResourceDoc,
+    ) → List<u8> {
+        render_contract(object_contract_ext_with_resources(all, entries, wrap_bytes, wrap_plt32, foreigns, res))
+    }
+
+    fn object_note_payload_ext_with_resources(
+        all: Contents,
+        entries: List<Header::ExportEntry>,
+        wrap_bytes, wrap_plt32: ℕ,
+        foreigns: List<Header::ForeignDoc>,
+        res: ResourceDoc,
+    ) → List<u8> {
+        let base := object_note_payload_ext(all, entries, wrap_bytes, wrap_plt32, foreigns);
+        let extra := resource_note_lines(res).flat_map(λ l => l ++ b"\n");
+        base ++ extra
+    }
+
+    fn object_contract_ext_with_resources_outcome(
+        all: Contents,
+        entries: List<Header::ContentsEntry>,
+        wrap_bytes, wrap_plt32: ℕ,
+        foreigns: List<Header::ForeignDoc>,
+        res: ResourceDoc,
+    ) → ℕ {
+        answer(render_object_contract_ext_with_resources(
+            all,
+            Header::resolve_entries(all, entries),
+            wrap_bytes,
+            wrap_plt32,
+            foreigns,
+            res,
+        ))
+    }
+
+    fn object_note_ext_with_resources_outcome(
+        all: Contents,
+        entries: List<Header::ContentsEntry>,
+        wrap_bytes, wrap_plt32: ℕ,
+        foreigns: List<Header::ForeignDoc>,
+        res: ResourceDoc,
+    ) → ℕ {
+        answer(object_note_payload_ext_with_resources(
+            all,
+            Header::resolve_entries(all, entries),
+            wrap_bytes,
+            wrap_plt32,
+            foreigns,
+            res,
+        ))
+    }
+
+    fn is_object_contract_ext_with_resources(
+        all: Contents,
+        entries: List<Header::ContentsEntry>,
+        wrap_bytes, wrap_plt32: ℕ,
+        foreigns: List<Header::ForeignDoc>,
+        res: ResourceDoc,
+        bytes: List<u8>,
+    ) → Bool {
+        Header::bytes_eq(
+            render_object_contract_ext_with_resources(
+                all,
+                Header::resolve_entries(all, entries),
+                wrap_bytes,
+                wrap_plt32,
+                foreigns,
+                res,
+            ),
+            bytes,
+        )
+    }
+
+    fn is_object_note_ext_with_resources(
+        all: Contents,
+        entries: List<Header::ContentsEntry>,
+        wrap_bytes, wrap_plt32: ℕ,
+        foreigns: List<Header::ForeignDoc>,
+        res: ResourceDoc,
+        bytes: List<u8>,
+    ) → Bool {
+        Header::bytes_eq(
+            object_note_payload_ext_with_resources(
+                all,
+                Header::resolve_entries(all, entries),
+                wrap_bytes,
+                wrap_plt32,
+                foreigns,
+                res,
+            ),
+            bytes,
+        )
+    }
+
+    theorem object_contract_ext_with_resources_is(
+        all: Contents, entries: List<Header::ContentsEntry>, wrap_bytes, wrap_plt32: ℕ,
+        foreigns: List<Header::ForeignDoc>, res: ResourceDoc, bytes: List<u8>,
+        h: is_object_contract_ext_with_resources(all, entries, wrap_bytes, wrap_plt32, foreigns, res, bytes) = true,
+    ):
+        render_object_contract_ext_with_resources(all, Header::resolve_entries(all, entries), wrap_bytes, wrap_plt32, foreigns, res) = bytes
+    {
+        Header::bytes_dec_eq.yes(
+            render_object_contract_ext_with_resources(all, Header::resolve_entries(all, entries), wrap_bytes, wrap_plt32, foreigns, res),
+            bytes,
+            h,
+        )
+    }
+
+    theorem object_note_ext_with_resources_is(
+        all: Contents, entries: List<Header::ContentsEntry>, wrap_bytes, wrap_plt32: ℕ,
+        foreigns: List<Header::ForeignDoc>, res: ResourceDoc, bytes: List<u8>,
+        h: is_object_note_ext_with_resources(all, entries, wrap_bytes, wrap_plt32, foreigns, res, bytes) = true,
+    ):
+        object_note_payload_ext_with_resources(all, Header::resolve_entries(all, entries), wrap_bytes, wrap_plt32, foreigns, res) = bytes
+    {
+        Header::bytes_dec_eq.yes(
+            object_note_payload_ext_with_resources(all, Header::resolve_entries(all, entries), wrap_bytes, wrap_plt32, foreigns, res),
+            bytes,
+            h,
+        )
+    }
 }

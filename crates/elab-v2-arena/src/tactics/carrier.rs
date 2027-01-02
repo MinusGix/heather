@@ -23,7 +23,7 @@ impl Elab<'_, '_> {
     }
 
     pub(super) fn carrier_proof(&mut self, name: &str, expected: Local, args: &[Node<Arg>], d: usize)
-        -> Result<Option<E>> {
+        -> Result<Option<Local>> {
         let goal = self.kernel_term(expected)?;
         if name == "cutsat" {
             let mut cuts = vec![];
@@ -37,8 +37,9 @@ impl Elab<'_, '_> {
         if matches!(name, "le_unique" | "omega") && let Some(laws) = &self.state().omega {
             if let Id(ty, p, q) = &*goal && constant(ty) == Some(laws.le)
                 && let [a, b] = ty.spine().1.as_slice() && args.is_empty() {
-                return Ok(Some(Const(laws.le_unique(), vec![]).expr()
-                    .apps([a.clone(), b.clone(), p.clone(), q.clone()])));
+                let proof = Const(laws.le_unique(), vec![]).expr()
+                    .apps([a.clone(), b.clone(), p.clone(), q.clone()]);
+                return self.a.proof(self.module, &proof, &mut Default::default(), d).map(Some);
             }
             if name == "le_unique" { return Err(err("expected equality of two <= proofs")) }
         }
@@ -49,9 +50,11 @@ impl Elab<'_, '_> {
                 ["OfNat", "NegSucc"].iter().any(|n| Some(id) == self.module.known(n))) {
             let inner = Id(Nat.expr(), a.clone(), b.clone()).expr();
             let target = self.a.proof(self.module, &inner, &mut Default::default(), d)?;
-            let path = self.tactic(name, target, args, d)?;
-            return Ok(Some(heather_k1_tactics::cong(Nat.expr(), carrier.clone(), f.clone(),
-                a.clone(), b.clone(), path)?))
+            let path = self.tactic_local(name, target, args, d)?;
+            let path_k = self.kernel_term(path)?;
+            let proof = heather_k1_tactics::cong(Nat.expr(), carrier.clone(), f.clone(),
+                a.clone(), b.clone(), path_k)?;
+            return self.a.proof(self.module, &proof, &mut Default::default(), d).map(Some);
         }
         if self.rat_goal(&goal) {
             // Keep the cross-multiplication path for two explicit
@@ -59,7 +62,7 @@ impl Elab<'_, '_> {
             let explicit = self.module.known("Rat::mk").is_some_and(|mk|
                 goal.spine().1.iter().all(|x| constant(x) == Some(mk)));
             if explicit && !matches!(name, "ring" | "abel") {
-                return self.tactic("ring", expected, args, d).map(Some);
+                return self.tactic_local("ring", expected, args, d).map(Some);
             }
         }
         if let Some(le) = self.module.known("Int::Le") && constant(&goal) == Some(le)
@@ -69,13 +72,14 @@ impl Elab<'_, '_> {
             let laws = state.omega.as_ref().ok_or("missing Int arithmetic")?;
             // The imported library can use either cross sums or constructor cases.
             if let Some(proof) = signed(self.module, laws, int, le, &ctx, &goal)? {
-                return Ok(Some(proof))
+                return self.a.proof(self.module, &proof, &mut Default::default(), d).map(Some);
             }
             let decl = heather_k1_omega::prove_i_le(laws, self.module, int, le, &ctx, &goal, GAS)
                 .map_err(|e| err(format!("Int order: {e:?}")))?;
             // Case splits can precede the hypothesis lambdas.
             let k::Decl::Def { body, .. } = decl else { return Err(err("expected Int proof")) };
-            return Ok(Some(body.apps((0..ctx.len()).rev().map(var))))
+            let proof = body.apps((0..ctx.len()).rev().map(var));
+            return self.a.proof(self.module, &proof, &mut Default::default(), d).map(Some);
         }
         Ok(None)
     }

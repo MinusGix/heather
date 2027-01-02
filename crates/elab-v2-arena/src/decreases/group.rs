@@ -263,6 +263,7 @@ impl Module {
     /// Declare functions, or theorems, that call each other.
     #[cold]
     pub(in crate) fn together(&mut self, ast: &s::Ast<'_>, ids: &[s::DeclId], accept: &mut impl FnMut(Checked), scratch: &mut Scratch) -> Result<()> {
+        let _phase = crate::trace::phase_of("elab", "decreases");
         let theorem = matches!(ast[ids[0]].kind.item, s::Item::Theorem(..));
         let mut names = vec![];
         for &id in ids {
@@ -303,7 +304,13 @@ impl Module {
             } else {
                 self.register(&format!("{name}_eq"), at + count, modes.clone());
                 self.equations.insert(at, at + count);
-                if let Some(lends) = Lends::of(ast, &h.params, *ret) { self.lends.insert(at, lends); }
+                let lends = Lends::of(ast, &h.params, *ret);
+                crate::ResourceSig::validate(ast, id, h)?;
+                if let Some(res) = crate::ResourceSig::of(ast, id, &h.params) {
+                    self.validate_resource_decl(ast, id, h, at, lends.as_ref())?;
+                    self.resource_sigs.insert(at, res);
+                }
+                if let Some(lends) = lends { self.lends.insert(at, lends); }
                 self.called.insert(at, crate::Called::of(ast, h));
                 if private { self.private.insert(at + count); }
             }
@@ -360,7 +367,7 @@ impl Module {
             let labels: Vec<_> = c.kind.params.iter().map(|p| ast[p.kind.name.kind].to_owned()).collect();
             (format!("{name}::{ctor}"), Shape { name: ctor, shared: true, fields: made.fields.len(), labels, children: vec![] })
         }).collect();
-        let ty = Type { name, class: false, prop: false, labels: vec![], modes: vec![], parents: vec![], ctors, projections: vec![], defaults: vec![],
+        let ty = Type { name, class: false, prop: false, linear: false, labels: vec![], modes: vec![], parents: vec![], ctors, projections: vec![], defaults: vec![],
             field_defaults: vec![], operators: vec![], hidden: vec![], called: vec![], prop_fields: vec![] };
         self.register_block(range, block, vec![ty], vec![], |_, _, _, _| ());
         accept(checked);
@@ -495,7 +502,7 @@ impl Module {
                 ctx.extend(m.params.iter().copied());
                 let mut el = Elab::new(ast, module, arena, ctx, children);
                 el.locals.extend((0..m.header.params.len()).filter(|&j| m.header.params[j].kind.mode == Mode::Inst));
-                el.measured_body(Measured { header: m.header, measure: m.measure, by: group.by, group: Some(&group) }, callback, group.theorem, m.ret, m.body, m.lends.as_ref())
+                el.measured_body(m.root, Measured { header: m.header, measure: m.measure, by: group.by, group: Some(&group) }, callback, group.theorem, m.ret, m.body, m.lends.as_ref())
             })?;
             bodies.push(body);
             let arm = arena.put(S::Lam(callback, body))?;

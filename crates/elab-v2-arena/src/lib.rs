@@ -9,6 +9,9 @@ mod loops;
 mod kept;
 mod lend;
 pub use lend::Lends;
+mod resource;
+pub use resource::{ResourceParamMode, ResourceReturnMode, ResourceSig};
+mod resource_check;
 mod bridge;
 pub mod derive_wire;
 mod derive_show;
@@ -59,7 +62,8 @@ mod info;
 mod stop;
 pub use stop::Stop;
 pub use hydration::{
-    BlockForm, CachedHeadKeys, CachedParentKeys, Form, Imports, Learned, LeftOut, MEMBER, Slots,
+    BlockForm, CachedCalling, CachedHeadKeys, CachedParentKeys, Form, Imports, Learned, LeftOut,
+    MEMBER, Slots,
 };
 pub use info::{
     GoalAt, InfoItem, InfoKind, TypeAt, global_at, goal_at, local_def_at, local_occurrences,
@@ -174,6 +178,10 @@ struct Elab<'a, 'b> {
     aim: Option<(E, bool)>,
     /// The call that is read again from its goal. See [Self::led_by_goal].
     led: Option<Index>,
+    /// Call whose final `fits_goal` comparison may stop early to try `led_by_goal`.
+    cap_fit: Option<Index>,
+    /// A fit or one of its open arguments ran out of its trial fuel.
+    fit_starved: bool,
     children: &'b mut Vec<Child>,
     // The matches around this place, one entry for each constructor.
     splits: Vec<nominal::Split>,
@@ -190,8 +198,8 @@ struct Elab<'a, 'b> {
     measured: Option<decreases::Measured<'a>>,
     // The loops found so far, inner ones before those around them.
     loops: Vec<loops::Found>,
-    // The conditions chosen by, each with the types of its context.
-    choices: Vec<(Box<[E]>, condition::Condition)>,
+    // The conditions chosen by and the facts supplied on leaving each arm.
+    choices: Vec<condition::Choice>,
     // What this function itself lends, by its name.
     own: Option<(SymId, Lends)>,
     // The calls of this statement that lent something, with the depth of the
@@ -204,6 +212,8 @@ struct Elab<'a, 'b> {
     // What this place can leave: the function, and the loops in it that can
     // end early. Nothing in a function without `return` or `?`.
     targets: Vec<leave::Target>,
+    // Deferred statements in the active blocks, innermost last.
+    defers: Vec<s::StmtId>,
     // Where a match put a variable that it generalized, by context position.
     moved: Vec<(usize, usize)>,
     // The names of the equations in `match h: x { … }` around this place.
@@ -237,6 +247,8 @@ struct Elab<'a, 'b> {
     /// what those before it kept.
     kept_at: Vec<kept::Known>,
     after: Vec<kept::After>,
+    /// Post-loop negated condition facts (`¬cond(end)`) recorded after non-breaking `while` loops.
+    while_facts: Vec<(Vec<E>, E, E)>,
     /// Where the context has a variable in place of what such a loop gave.
     results: Vec<usize>,
     /// A guess is tried, and nobody reads why it fails.
@@ -246,12 +258,14 @@ struct Elab<'a, 'b> {
     /// An entry in scope that the tactics don't see then.
     unread: Option<usize>,
     /// What `omega` read there last.
-    read_before: std::cell::RefCell<Option<tactics::facts::Read>>,
+    read_before: std::cell::RefCell<tactics::facts::ReadCache>,
     notes: Vec<info::RawNote>,
     /// Binder source spans keyed by `ctx` depth (populated only when `record_info`).
     ctx_spans: Vec<(usize, SymId, s::Span)>,
     /// Binder source spans keyed by `lets` index (populated only when `record_info`).
     let_spans: Vec<(usize, SymId, s::Span)>,
+    /// Facts collected for check-time linear resource verification (allocated only when needed).
+    resource_facts: Option<resource_check::ResourceFacts>,
     block_end: u32,
     ctx: &'b mut Vec<(Option<SymId>, E)>,
 }
@@ -266,6 +280,7 @@ impl<'a, 'b> Elab<'a, 'b> {
             notes: vec![],
             ctx_spans: vec![],
             let_spans: vec![],
+            resource_facts: None,
             block_end: 0,
             function: None,
             cases: None,
@@ -285,6 +300,8 @@ impl<'a, 'b> Elab<'a, 'b> {
             guessing: false,
             aim: None,
             led: None,
+            cap_fit: None,
+            fit_starved: false,
             lets: vec![],
             first: None,
             pending: vec![],
@@ -299,6 +316,7 @@ impl<'a, 'b> Elab<'a, 'b> {
             open: vec![],
             ends: vec![],
             targets: vec![],
+            defers: vec![],
             moved: vec![],
             equations: vec![],
             arms: vec![],
@@ -310,6 +328,7 @@ impl<'a, 'b> Elab<'a, 'b> {
             starts: vec![],
             kept_at: vec![],
             after: vec![],
+            while_facts: vec![],
             results: vec![],
             guessing_kept: false,
             one_try: false,
@@ -379,6 +398,7 @@ impl<'a> Elab<'a, '_> {
         };
         // A term checked against this type must see which instances it uses.
         if !self.pending.is_empty() { self.resolve_known()?; }
+        let x = self.a.zonk(x)?;
         Ok((x, l))
     }
     fn check(&mut self, i: Index, t: E, d: usize) -> Result<E> {
@@ -386,13 +406,55 @@ impl<'a> Elab<'a, '_> {
     }
     fn check_at(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
         if self.module.record_info { self.note_expected(self.ast[i].span, t); }
+        self.record_expr_ty(i, t);
         if trace::watched() { return self.traced("check", Some(i), String::new(), |el| el.check_now(i, t, d, body)) }
         self.check_now(i, t, d, body)
     }
     fn check_now(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
-        if !matches!(self.ast[i].kind, X::Call(..)) || self.module.forward.get() || self.a.open_head(t) { return self.check_once(i, t, d, body) }
+        let X::Call(h, _) = self.ast[i].kind else { return self.check_once(i, t, d, body) };
+        if self.module.forward.get() || self.a.open_head(t) { return self.check_once(i, t, d, body) }
         let leaves = self.leaves;
-        match self.tried(|el| el.check_once(i, t, d, body))? {
+        let can_cap = !self.waiting && !self.again
+            && self.name(h).is_none_or(|n| !n.starts_with(':'))
+            && self.unbound_tactic(h).is_none()
+            && self.a.unsolved(t)? == 0;
+        let prev_cap = std::mem::replace(&mut self.cap_fit, can_cap.then_some(i));
+        let prev_starved = std::mem::replace(&mut self.fit_starved, false);
+        let first = self.tried(|el| el.check_once(i, t, d, body));
+        let starved = std::mem::replace(&mut self.fit_starved, prev_starved);
+        self.cap_fit = prev_cap;
+        let first = match first {
+            Err(e) if starved && e.message == "fuel" => Err(e),
+            Ok(res) => res,
+            Err(e) => return Err(e),
+        };
+        match first {
+            Err(_) if starved => {
+                let kept = self.a.allot(250_000);
+                let led = self.led_by_goal((i, t), leaves, d, body);
+                self.a.give_back(kept);
+                match led {
+                    Ok(Ok(x)) => return Ok(x),
+                    Err(e) if e.message != "fuel" || self.a.levels.stop.as_ref().is_some_and(Stop::asked) => return Err(e),
+                    _ => {}
+                }
+                let kept = self.a.allot(250_000);
+                let fwd = self.forward_by_goal((i, t), leaves, d, body);
+                self.a.give_back(kept);
+                match fwd {
+                    Ok(Ok(x)) => Ok(x),
+                    Err(e) if e.message != "fuel" || self.a.levels.stop.as_ref().is_some_and(Stop::asked) => Err(e),
+                    _ => {
+                        // Let this call run to completion. An argument
+                        // postponed on fuel can now be retried in settle.
+                        let prev_cap = self.cap_fit.take();
+                        self.leaves = leaves;
+                        let res = self.check_once(i, t, d, body);
+                        self.cap_fit = prev_cap;
+                        res
+                    }
+                }
+            }
             Err(e) if self.can_lead(i, t, &e)? => self.led_by_goal((i, t), leaves, d, body)?.map_err(|_| e),
             found => found,
         }
@@ -421,6 +483,19 @@ impl<'a> Elab<'a, '_> {
             el.check_once(i, t, d, body)
         });
         self.led = outer;
+        found
+    }
+
+    /// Check `i` against `t` aiming every nested call at its expected type first,
+    /// as `Module::retry_forward` does for a whole declaration.
+    #[cold]
+    fn forward_by_goal(&mut self, (i, t): (Index, E), leaves: bool, d: usize, body: bool) -> Result<std::result::Result<E, Box<Error>>> {
+        let outer = self.module.forward.replace(true);
+        let found = self.tried(|el| {
+            el.leaves = leaves;
+            el.check_once(i, t, d, body)
+        });
+        self.module.forward.set(outer);
         found
     }
 
@@ -453,7 +528,15 @@ impl<'a> Elab<'a, '_> {
             X::Hole(None) => self.implicit(t)?,
             X::Lambda(ps, _) if self.awaits_domain(ps, t, d)? => self.a.fresh(self.ctx, t)?,
             _ if self.a.unsolved(t)? == 0 => return self.while_waiting(false, |el| el.check(i, t, d)),
+            // A callback lambda whose unannotated parameter domain still has
+            // open holes (e.g. `Fills(?f, ?fault, ?mid, ...)`) and whose value
+            // no later argument's type depends on should wait for the later
+            // arguments and goal to fill those holes before checking its body.
+            X::Lambda(ps, _) if !self.a.arguments_need(rest.rest, d)? && self.has_open_domain(ps, t, d)? => self.a.fresh(self.ctx, t)?,
             X::Call(h, args) if args.is_empty() && self.unbound(*h, "Refl") => self.a.fresh(self.ctx, t)?,
+            // Bare `ground` needs the goal in full. A call with arguments
+            // can itself tell us what fills a hole (in particular `at =`).
+            X::By(block) if !self.guessing && self.bare_ground(*block) => self.a.fresh(self.ctx, t)?,
             // Not one that a later argument's type mentions: that would be solved
             // for it. The type of the whole call is compared with the goal.
             _ if self.is_open_literal(i, t, d)? && !self.a.arguments_need(rest.rest, d)? => self.a.fresh(self.ctx, t)?,
@@ -685,11 +768,9 @@ impl<'a> Elab<'a, '_> {
     /// Run `f` with at most `limit` steps of fuel, rolling back on any failure
     /// including running out of that slice of fuel.
     fn tried_bounded<T>(&mut self, limit: usize, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<std::result::Result<T, Box<Error>>> {
-        let limit = limit.min(self.a.levels.fuel);
-        let kept = self.a.levels.fuel - limit;
-        self.a.levels.fuel = limit;
+        let kept = self.a.allot(limit);
         let result = self.tried(f);
-        self.a.levels.fuel += kept;
+        self.a.give_back(kept);
         match result {
             Err(e) if kept > 0 && e.message == "fuel" && !self.a.levels.stop.as_ref().is_some_and(Stop::asked) => Ok(Err(e)),
             other => other,
@@ -697,6 +778,9 @@ impl<'a> Elab<'a, '_> {
     }
 
     /// [Self::tried], where a failure isn't the last word.
+    /// Limit individual comparisons while the expected type is still open.
+    /// The whole argument keeps its budget. If the type is still unknown,
+    /// `settle` retries a starved comparison with the remaining fuel.
     fn first_tried<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<std::result::Result<T, Box<Error>>> {
         let outer = std::mem::replace(&mut self.again, true);
         let result = self.tried(f);
@@ -714,12 +798,13 @@ impl<'a> Elab<'a, '_> {
     ) -> Result<std::result::Result<T, Box<Error>>> {
         let mark = self.a.mark();
         // `f` can take entries off these, as well as add some.
-        let kept = (self.pending.clone(), self.inferred.clone(), self.late.clone(), self.unfilled.clone(), self.guesses.clone(), self.targets.clone(), self.ordered.clone(), self.values.clone());
+        let kept = (self.pending.clone(), self.inferred.clone(), self.late.clone(), self.unfilled.clone(), self.guesses.clone(), self.targets.clone(), self.defers.clone(), self.ordered.clone(), self.values.clone());
         let sizes = [self.ctx.len(), self.lets.len(), self.locals.len(), self.children.len(), self.loops.len(), self.choices.len(),
             self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len(), self.starts.len(), self.splits.len(), self.notes.len(), self.equations.len(), self.arms.len(), self.passed.len(), self.facts.len(), self.kept_at.len(), self.after.len(),
-            self.results.len(), self.points.len(), self.below.len(), self.symbols.len(), self.signs.len(), self.ctx_spans.len(), self.let_spans.len()];
+            self.results.len(), self.points.len(), self.below.len(), self.symbols.len(), self.signs.len(), self.ctx_spans.len(), self.let_spans.len(), self.while_facts.len()];
         let (recursive_parent, deep) = (self.recursive_parent, self.deep);
-        let had_read = self.read_before.borrow().is_some();
+        let saved_reads = self.read_before.borrow().len();
+        let rf_mark = self.resource_facts.as_ref().map(resource_check::ResourceFacts::mark);
         let written = self.module.written.borrow().as_ref().map_or(0, |w| w.len());
         let warnings = self.module.warnings.borrow().len();
         let remarks = self.module.remarks.borrow().len();
@@ -735,7 +820,7 @@ impl<'a> Elab<'a, '_> {
         }
         let resource = result.as_ref().is_err_and(|e| e.is_resource_error());
         if undone || resource {
-            (self.pending, self.inferred, self.late, self.unfilled, self.guesses, self.targets, self.ordered, self.values) = kept;
+            (self.pending, self.inferred, self.late, self.unfilled, self.guesses, self.targets, self.defers, self.ordered, self.values) = kept;
             self.ctx.truncate(sizes[0]);
             self.lets.truncate(sizes[1]);
             self.locals.truncate(sizes[2]);
@@ -770,8 +855,10 @@ impl<'a> Elab<'a, '_> {
             self.signs.truncate(sizes[25]);
             self.ctx_spans.truncate(sizes[26]);
             self.let_spans.truncate(sizes[27]);
+            self.while_facts.truncate(sizes[28]);
+            if let (Some(rf), Some(m)) = (&mut self.resource_facts, rf_mark) { rf.truncate(m); }
             (self.recursive_parent, self.deep) = (recursive_parent, deep);
-            if !had_read { *self.read_before.borrow_mut() = None; }
+            self.read_before.borrow_mut().truncate(saved_reads);
             self.a.rollback(mark);
         }
         if resource { return result.map(Ok) }
@@ -792,9 +879,28 @@ impl<'a> Elab<'a, '_> {
         Ok(false)
     }
 
+    // Whether any unannotated lambda parameter has a domain containing open
+    // metavariables (including inside a known head like `Fills(?f, ...)`).
+    fn has_open_domain(&mut self, ps: &[s::Node<s::Param>], mut t: E, d: usize) -> Result<bool> {
+        for p in ps {
+            t = self.a.whnf(self.module, t, d)?;
+            let Pi(dom, cod) = self.a.get(t) else { return Ok(self.a.unsolved(t)? != 0) };
+            if matches!(self.ast[p.kind.ty].kind, X::Hole(None)) && self.a.unsolved(dom)? != 0 {
+                return Ok(true);
+            }
+            t = cod;
+        }
+        Ok(false)
+    }
+
     fn close<T>(&mut self, (late, guesses): (usize, usize), result: Result<T>, d: usize) -> Result<T> {
         if self.late.len() == late && (self.waiting || self.guesses.len() == guesses) { return result }
         let result = result.and_then(|x| self.settle((late, guesses), false, d).map(|()| x));
+        if result.is_err() && self.cap_fit.is_some()
+            && self.late[late..].iter().any(|l| l.failed.as_ref().is_some_and(|(e, _)| e.message == "fuel" && !e.resource))
+        {
+            self.fit_starved = true;
+        }
         self.late.truncate(late);
         result
     }
@@ -842,6 +948,16 @@ impl<'a> Elab<'a, '_> {
                     self.late.push(Late { source, ty, hole, depth, proof, failed: Some((e, before)) });
                     continue;
                 }
+                if e.message == "fuel" && !e.resource {
+                    if self.cap_fit.is_some() {
+                        self.fit_starved = true;
+                        return Err(e);
+                    }
+                    ensure(depth == self.ctx.len(), "argument left open under a binder")?;
+                    let value = self.check(source, ty, d + 1)?;
+                    self.equate(hole, value).map_err(|e| e.at(self.ast[source].span))?;
+                    continue;
+                }
                 if self.guessing { return Err(e) }
                 self.guessing = true;
                 let value = self.tried(|el| el.check(source, ty, d + 1));
@@ -884,7 +1000,29 @@ impl<'a> Elab<'a, '_> {
     fn equate_in(&mut self, scope: Vec<E>, x: E, y: E) -> Result<()> {
         self.a.scope = scope;
         let mark = self.a.mark();
+        // An open argument can also produce equations outside fits_goal,
+        // e.g. when filling a function hole with a lambda. Bound the
+        // comparison itself so the remaining arguments can refine its type.
+        let trial = self.again && !self.module.forward.get();
+        // Two open sides are particularly expensive to compare under a
+        // lambda, or across an equality while arguments are still pending.
+        // With a known side, or matching global heads, the same walk can
+        // determine many arguments, so give it the full trial.
+        let limit = if trial && self.a.about[x.index()].holes && self.a.about[y.index()].holes {
+            match (self.a.head_of(x), self.a.head_of(y)) {
+                (Lam(..), _) | (_, Lam(..)) => 20_000,
+                (Id(..), Id(..)) | (SEq(..), SEq(..)) if !self.late.is_empty() => 50_000,
+                _ => 250_000,
+            }
+        } else { 250_000 };
+        let kept = (trial && self.a.levels.fuel > limit * 2).then(|| self.a.allot(limit));
         let mut result = self.a.attempt(self.module, x, y, true);
+        if let Some(kept) = kept {
+            self.a.give_back(kept);
+            if let Err(e) = &mut result && e.message == "fuel" && !self.a.levels.stop.as_ref().is_some_and(Stop::asked) {
+                e.resource = false;
+            }
+        }
         if result.is_ok() { result = self.a.discard_steps(&mark); }
         self.a.expectant = false;
         self.a.scope.clear();

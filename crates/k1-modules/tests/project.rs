@@ -26,6 +26,56 @@ impl Drop for Cache {
     fn drop(&mut self) { fs::remove_dir_all(&self.0).unwrap() }
 }
 
+#[test]
+fn an_import_starts_in_the_folder_of_its_author() {
+    use heather_k1_modules::files::Roots;
+    let home = Cache::new();
+    let dir = home.0.canonicalize().unwrap();
+    let (project, lib) = (dir.join("src"), dir.join("lib"));
+    for root in [&project, &lib] {
+        fs::create_dir_all(root.join("std")).unwrap();
+        fs::write(root.join("std/value.hthr"), "").unwrap();
+    }
+    let roots = Roots::new(&project, &Ok(lib.clone())).unwrap();
+    let resolve = |from, names: &[&str]| roots.resolve_import_path(from, names).unwrap();
+    let main = project.join("main.hthr");
+    let caller = lib.join("std/uses.hthr");
+    assert_eq!(resolve(&main, &["std", "value"]), project.join("std/value.hthr"));
+    assert_eq!(resolve(&caller, &["std", "value"]), lib.join("std/value.hthr"));
+    assert_eq!(resolve(&caller, &["self", "value"]), lib.join("std/value.hthr"));
+    // A library module is visible to the project until it has its own.
+    fs::write(lib.join("extra.hthr"), "").unwrap();
+    assert_eq!(resolve(&main, &["extra"]), lib.join("extra.hthr"));
+    fs::write(project.join("extra.hthr"), "").unwrap();
+    assert_eq!(resolve(&main, &["extra"]), project.join("extra.hthr"));
+    let missing = Roots::new(&project, &Err("no library".into())).unwrap();
+    assert_eq!(missing.resolve_import_path(&main, &["std", "value"]).unwrap(), project.join("std/value.hthr"));
+    assert_eq!(missing.resolve_import_path(&main, &["std", "missing"]).unwrap_err(), "cannot import std::missing: no library");
+}
+
+#[test]
+fn adding_an_entry_keeps_the_imports_already_read() {
+    use heather_k1_modules::files::{Search, Source, discover_all};
+    let home = Cache::new();
+    let dir = &home.0;
+    let (first, extra, both) = (dir.join("first.hthr"), dir.join("extra.hthr"), dir.join("both.hthr"));
+    fs::write(&both, "fn value() -> Nat { 1 }").unwrap();
+    fs::write(&first, "import both;").unwrap();
+    fs::write(&extra, "import both; import first;").unwrap();
+    let expected = discover_all(&[&first, &extra, &both], dir).unwrap();
+    let start = Search::start(&[&first], dir).unwrap();
+    assert_eq!(start.files().len(), 2);
+    assert!(!start.files()[0].entry);
+    fs::write(&both, "fn value() -> Nat { 2 }").unwrap();
+    let files = start.with_entry(&extra).unwrap().with_entry(&both).unwrap().into_files();
+    let view = |f: Source| (f.path, f.name, f.text, f.imports, f.entry, f.library);
+    assert!(files.into_iter().map(view).eq(expected.into_iter().map(view)));
+    let fresh = Search::start(&[&first], dir).unwrap();
+    assert!(fresh.files()[0].text.contains("2"));
+    fs::write(&extra, "import extra;").unwrap();
+    assert!(fresh.with_entry(&extra).err().unwrap().contains("import cycle"));
+}
+
 const CORE: &str = "
     fn step(x: Nat) -> Nat { x }
     theorem witness(): 1 == 1 { Refl(1) }
@@ -83,10 +133,10 @@ fn opaque_cutoff_and_trivia() {
     let (old, new) = (&a.modules["core"], &b.modules["core"]);
     assert_eq!(old.interface(), new.interface());
     assert_ne!(old.declarations()[1].proof, new.declarations()[1].proof);
-    assert_ne!(old.path(), new.path());
+    assert_ne!(old.key(), new.key());
     b.verify_segment_arena("app", 10_000_000).unwrap();
     b.verify_segment_arena("core", 10_000_000).unwrap();
-    for name in ["list","arith","app"] { assert_eq!(a.modules[name].path(), b.modules[name].path()) }
+    for name in ["list","arith","app"] { assert_eq!(a.modules[name].key(), b.modules[name].key()) }
     checked(&c.diamond(CORE), &[]);
 }
 
@@ -129,20 +179,32 @@ fn corrupt_cache_recovers() {
     let c = Cache::new();
     let b = c.diamond(CORE);
     let seg = &b.modules["core"];
-    let original = fs::read(seg.path()).unwrap();
-    for index in [original.len()-1, 0, 36, 90] {
-        let mut damaged = original.clone();
-        damaged[index] ^= 0xff;
-        fs::write(seg.path(), damaged).unwrap();
-        if index == original.len()-1 {
-            assert!(seg.body(1).is_err());
-            assert!(b.verify_segment_arena("core", 10_000_000).is_err());
-            b.verify_segment_arena("app", 10_000_000).unwrap();
-        }
-        checked(&c.diamond(CORE), &["core"]);
-        assert_eq!(fs::read(seg.path()).unwrap(), original);
+    let original = seg.read_k1db().unwrap();
+    // Corrupting the cold opaque proof pack fails proof reads & local replay, not importers.
+    let (cold_path, cold_off, cold_len) = seg.cold_slice().unwrap();
+    let mut cold_bytes = fs::read(&cold_path).unwrap();
+    cold_bytes[cold_off as usize + cold_len as usize - 1] ^= 0xff;
+    fs::write(&cold_path, &cold_bytes).unwrap();
+    assert!(seg.body(1).is_err());
+    assert!(b.verify_segment_arena("core", 10_000_000).is_err());
+    b.verify_segment_arena("app", 10_000_000).unwrap();
+    // Truncating the shared cold pack is detected on open() and rebuilds affected modules cleanly.
+    fs::write(&cold_path, b"").unwrap();
+    let rebuilt = c.diamond(CORE);
+    assert!(rebuilt.checked.contains("core"));
+    assert_eq!(rebuilt.modules["core"].read_k1db().unwrap(), original);
+    // Corrupting any byte inside core's hot slice only invalidates core, leaving siblings in the same pack cached.
+    let mut cur = rebuilt;
+    for index in [0usize, 36, 90, cur.modules["core"].hot_slice().2 as usize - 1] {
+        let (hot_path, hot_off, _) = cur.modules["core"].hot_slice();
+        let mut damaged = fs::read(hot_path).unwrap();
+        damaged[hot_off as usize + index] ^= 0xff;
+        fs::write(hot_path, damaged).unwrap();
+        cur = c.diamond(CORE);
+        checked(&cur, &["core"]);
+        assert_eq!(cur.modules["core"].read_k1db().unwrap(), original);
     }
-    fs::write(seg.path(), b"K1S1").unwrap();
+    cur.modules["core"].overwrite_k1db(b"K1S1").unwrap();
     checked(&c.diamond(CORE), &["core"]);
     checked(&c.diamond(CORE), &[]);
 }
@@ -167,8 +229,8 @@ fn k1db_rows_and_wrong_source_recovery() {
     let source = "axiom a: Nat; theorem t: Nat { 1 }";
     let load = |src| build(&c.0, &[("m", src)]).unwrap();
     let original = load(source);
-    let path = original.modules["m"].path();
-    let bytes = fs::read(path).unwrap();
+    assert!(original.modules["m"].cold_slice().is_some());
+    let bytes = original.modules["m"].read_k1db().unwrap();
     let db = heather_k1_store::Segment::open(&bytes).unwrap();
     assert_eq!(db.len(), 3);
     // The key, the registry hash, that it loaded nothing, that it asked whether
@@ -180,10 +242,11 @@ fn k1db_rows_and_wrong_source_recovery() {
     assert!(!db.get(2).unwrap().body().unwrap().is_empty());
 
     let edited = load("axiom a: Nat; theorem t: Nat { 2 }");
-    fs::copy(edited.modules["m"].path(), path).unwrap();
-    checked(&load(source), &["m"]);
-    assert_eq!(fs::read(path).unwrap(), bytes);
-    fs::write(path, &bytes[..bytes.len() - 1]).unwrap();
+    original.modules["m"].overwrite_k1db(&edited.modules["m"].read_k1db().unwrap()).unwrap();
+    let repaired = load(source);
+    checked(&repaired, &["m"]);
+    assert_eq!(repaired.modules["m"].read_k1db().unwrap(), bytes);
+    repaired.modules["m"].overwrite_k1db(&bytes[..bytes.len() - 1]).unwrap();
     checked(&load(source), &["m"]);
     checked(&load(source), &[]);
 }
@@ -207,7 +270,7 @@ fn project_replay_links_diamond_once_and_preserves_cutoff() {
     }
     assert_eq!(cold.modules["core"].interface(), edited.modules["core"].interface());
     for name in ["list", "arith", "app"] {
-        assert_eq!(cold.modules[name].path(), edited.modules[name].path());
+        assert_eq!(cold.modules[name].key(), edited.modules[name].key());
     }
 }
 
@@ -215,11 +278,17 @@ fn project_replay_links_diamond_once_and_preserves_cutoff() {
 fn project_replay_checks_pinned_proof_after_atomic_repair() {
     let c = Cache::new();
     let old = c.diamond(CORE);
-    let path = old.modules["core"].path();
-    let original = fs::read(path).unwrap();
-    let mut damaged = original.clone();
-    *damaged.last_mut().unwrap() ^= 1;
-    fs::write(path, damaged).unwrap();
+    let seg = &old.modules["core"];
+    let original = seg.read_k1db().unwrap();
+    let (cold_path, cold_off, cold_len) = seg.cold_slice().unwrap();
+    let mut damaged_cold = fs::read(&cold_path).unwrap();
+    damaged_cold[cold_off as usize + cold_len as usize - 1] ^= 1;
+    fs::write(&cold_path, damaged_cold).unwrap();
+    // Also flip the hot K1DB magic byte so open() detects corruption and repairs into a new pack.
+    let (hot_path, hot_off, _) = seg.hot_slice();
+    let mut damaged_hot = fs::read(hot_path).unwrap();
+    damaged_hot[hot_off as usize] ^= 1;
+    fs::write(hot_path, damaged_hot).unwrap();
     old.verify_segment_arena("app", FUEL).unwrap();
     let fails = || {
         let err = old.verify_project_arena(FUEL).unwrap_err();
@@ -229,9 +298,9 @@ fn project_replay_checks_pinned_proof_after_atomic_repair() {
     fails();
     let repaired = c.diamond(CORE);
     checked(&repaired, &["core"]);
-    assert_eq!(fs::read(path).unwrap(), original);
+    assert_eq!(repaired.modules["core"].read_k1db().unwrap(), original);
     repaired.verify_project_arena(FUEL).unwrap();
-    fails(); // The original descriptor still points at the damaged inode.
+    fails(); // The original handle still points at the damaged cold pack slice.
     checked(&c.diamond(CORE), &[]);
 }
 
@@ -253,8 +322,7 @@ fn project_kernels_agree_on_checked_and_ill_typed_wire() {
 
     // Repack a well-formed declaration with the original type and valid
     // K1DB checksums so both kernels must reject Nat as a proof of Nat.
-    let path = valid.modules["a"].path();
-    let bytes = fs::read(path).unwrap();
+    let bytes = valid.modules["a"].read_k1db().unwrap();
     let db = store::Segment::open(&bytes).unwrap();
     let mut rows: Vec<_> = (0..db.len()).map(|i| {
         let row = db.get(i).unwrap();
@@ -266,7 +334,7 @@ fn project_kernels_agree_on_checked_and_ill_typed_wire() {
     *body = Node::Nat.expr();
     let wrong = wire::encode(&decls).unwrap();
     rows[2].body = &wrong;
-    fs::write(path, store::encode(&rows).unwrap()).unwrap();
+    valid.modules["a"].overwrite_k1db(&store::encode(&rows).unwrap()).unwrap();
     let invalid = load();
     checked(&invalid, &[]);
     for result in [invalid.verify_project_k1(FUEL), invalid.verify_project_arena(FUEL)] {
@@ -454,9 +522,14 @@ fn nominal_file_diamond_cutoff_and_interface_edits() {
     assert!(matches!(base.body(0).unwrap(), Some(Decl::IndBlock(_))));
     assert!(matches!(base.body(4).unwrap(), Some(Decl::CoInd(_))));
     checked(&load(NOMINAL), &[]);
-    let mut damaged = fs::read(base.path()).unwrap();
-    *damaged.last_mut().unwrap() ^= 1;
-    fs::write(base.path(), damaged).unwrap();
+    let (cold_path, cold_off, cold_len) = base.cold_slice().unwrap();
+    let mut damaged_cold = fs::read(&cold_path).unwrap();
+    damaged_cold[cold_off as usize + cold_len as usize - 1] ^= 1;
+    fs::write(&cold_path, damaged_cold).unwrap();
+    let (hot_path, hot_off, _) = base.hot_slice();
+    let mut damaged_hot = fs::read(hot_path).unwrap();
+    damaged_hot[hot_off as usize] ^= 1;
+    fs::write(hot_path, damaged_hot).unwrap();
     cold.verify_segment("app", FUEL).unwrap();
     cold.verify_segment_arena("app", FUEL).unwrap();
     assert!(cold.verify_segment("base", FUEL).is_err());
@@ -520,8 +593,7 @@ fn nominal_cache_rejects_stale_keys_wrong_kinds_and_inconsistent_blocks() {
     let src = NOMINAL.replace("Red,", "Red(x: Nat),").replace("head: A", "head: Nat");
     let load = || build(&c.0, &[("types", src.as_str()), ("user", "import types;")]).unwrap();
     let valid = load();
-    let path = valid.modules["types"].path();
-    let bytes = fs::read(path).unwrap();
+    let bytes = valid.modules["types"].read_k1db().unwrap();
     let db = store::Segment::open(&bytes).unwrap();
     for case in 0..7 {
         let mut rows: Vec<_> = (0..db.len()).map(|i| {
@@ -554,7 +626,7 @@ fn nominal_cache_rejects_stale_keys_wrong_kinds_and_inconsistent_blocks() {
                 row.interface = &interface;
             }
         }
-        fs::write(path, store::encode(&rows).unwrap()).unwrap();
+        valid.modules["types"].overwrite_k1db(&store::encode(&rows).unwrap()).unwrap();
         if case >= 2 {
             let corrupt = build(&c.0, &[("types", src.as_str())]).unwrap();
             checked(&corrupt, &[]);
@@ -569,11 +641,12 @@ fn nominal_cache_rejects_stale_keys_wrong_kinds_and_inconsistent_blocks() {
                     assert!(err.to_string().contains("generated signature"), "{err}");
                 }
             }
-            fs::write(path, &bytes).unwrap();
+            valid.modules["types"].overwrite_k1db(&bytes).unwrap();
             continue
         }
-        checked(&load(), &["types"]);
-        assert_eq!(fs::read(path).unwrap(), bytes);
+        let repaired = load();
+        checked(&repaired, &["types"]);
+        assert_eq!(repaired.modules["types"].read_k1db().unwrap(), bytes);
         checked(&load(), &[]);
     }
 }
@@ -682,8 +755,7 @@ fn tactic_cache_rejects_corrupt_counts() {
     let c = Cache::new();
     let load = || build(&c.0, &[("a", TACTIC_A), ("b", TACTIC_B)]).unwrap();
     let valid = load();
-    let path = valid.modules["a"].path();
-    let bytes = fs::read(path).unwrap();
+    let bytes = valid.modules["a"].read_k1db().unwrap();
     let db = store::Segment::open(&bytes).unwrap();
     for case in 0..3 {
         let mut rows: Vec<_> = (0..db.len()).map(|i| {
@@ -713,9 +785,10 @@ fn tactic_cache_rejects_corrupt_counts() {
             1 => { rows.remove(2); }
             _ => { rows.insert(2, store::Decl { ..rows[2] }); }
         }
-        fs::write(path, store::encode(&rows).unwrap()).unwrap();
-        checked(&load(), &["a"]);
-        assert_eq!(fs::read(path).unwrap(), bytes);
+        valid.modules["a"].overwrite_k1db(&store::encode(&rows).unwrap()).unwrap();
+        let repaired = load();
+        checked(&repaired, &["a"]);
+        assert_eq!(repaired.modules["a"].read_k1db().unwrap(), bytes);
         checked(&load(), &[]);
     }
 }
@@ -726,8 +799,7 @@ fn missing_entire_omega_installation_rebuilds() {
     let c = Cache::new();
     let load = || build(&c.0, &[("m", "theorem t(x: Nat): x == x { by omega }")]).unwrap();
     let original = load();
-    let path = original.modules["m"].path();
-    let bytes = fs::read(path).unwrap();
+    let bytes = original.modules["m"].read_k1db().unwrap();
     let db = store::Segment::open(&bytes).unwrap();
     assert_eq!(db.len(), 1 + 60 + 1);
     // Keep the key and the complete theorem row, then recompute K1DB checksums.
@@ -737,10 +809,10 @@ fn missing_entire_omega_installation_rebuilds() {
             interface: r.interface().unwrap(), body: r.body().unwrap() }
     });
     rows[0].interface = &rows[0].interface[..32];
-    fs::write(path, store::encode(&rows).unwrap()).unwrap();
+    original.modules["m"].overwrite_k1db(&store::encode(&rows).unwrap()).unwrap();
     let repaired = load();
     checked(&repaired, &["m"]);
-    assert_eq!(fs::read(path).unwrap(), bytes);
+    assert_eq!(repaired.modules["m"].read_k1db().unwrap(), bytes);
     repaired.verify_project_arena(FUEL).unwrap();
     repaired.verify_project_k1(FUEL).unwrap();
     let warm = load();
@@ -795,37 +867,22 @@ fn registry_sidecar_lifecycle_and_diamond_cutoff() {
     ]).unwrap();
     let cold = project("");
     let base = &cold.modules["core"];
-    assert!(base.registry_path().is_file());
+    assert!(base.path().is_file());
     assert_eq!(base.load_registry().unwrap(), base.registry_delta);
     let top = &cold.modules["top"];
-    assert!(!top.registry_path().exists());
-    top.write_registry(&base.registry_delta).unwrap();
+    assert!(top.registry_delta.is_empty());
+    assert_eq!(top.load_registry().unwrap(), top.registry_delta);
     let warm = project("");
     checked(&warm, &[]);
-    assert!(!top.registry_path().exists());
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::symlink;
-        symlink(cache.0.join("missing"), top.registry_path()).unwrap();
-        assert!(top.load_registry().is_err());
-        checked(&project(""), &[]);
-        assert!(fs::symlink_metadata(top.registry_path()).is_err());
-        let target = cache.0.join("saved");
-        fs::rename(base.registry_path(), &target).unwrap();
-        symlink(&target, base.registry_path()).unwrap();
-        assert!(base.load_registry().is_err());
-        checked(&project(""), &["core"]);
-        assert!(fs::symlink_metadata(base.registry_path()).unwrap().is_file());
-    }
     let rows = warm.modules["top"].registry_view.table("native");
     assert_eq!(rows.iter().map(|r| r.head.as_str()).collect::<Vec<_>>(), ["x", "z"]);
     assert_eq!(top.visible(rows[1].decl_id).unwrap().name, "z");
     assert_eq!(warm.modules["top"].registry_view, top.registry_view);
     for corrupt in [false, true] {
-        if corrupt { fs::write(base.registry_path(), b"broken").unwrap() }
-        else { fs::remove_file(base.registry_path()).unwrap() }
+        if corrupt { base.overwrite_k1db(b"broken").unwrap() }
+        else { base.remove_from_cache().unwrap() }
         checked(&project(""), &["core"]);
-        assert_eq!(base.load_registry().unwrap(), base.registry_delta);
+        assert_eq!(project("").modules["core"].load_registry().unwrap(), base.registry_delta);
     }
     let changed = project("register grind two_is;");
     checked(&changed, &["core"]);
@@ -857,9 +914,8 @@ fn linked_imports_track_reads_and_relocate_pure_hits() {
     checked(&warm, &["base"]);
     let pure = &warm.modules["pure"];
     let prior = &cold.modules["pure"];
-    assert_eq!(prior.path(), pure.path());
+    assert_eq!(prior.key(), pure.key());
     // No number in it depends on what else its imports have.
-    assert_eq!(prior.registry_path(), pure.registry_path());
     assert_eq!(prior.load_registry().unwrap(), prior.registry_delta);
     assert_eq!(pure.load_registry().unwrap(), pure.registry_delta);
     assert_eq!(pure.id("pure", "two"), Some(pure.registry_delta.entries[0].decl_id));
@@ -928,10 +984,8 @@ fn derivation_sidecars() {
     checked(&warm, &[]);
     warm.verify_segment_arena("app", 100_000_000).unwrap();
     assert_eq!(delta, warm.modules["proof"].registry_delta);
-    let mut bad = delta.clone();
-    bad.entries[0].payload_hash[0] ^= 1;
-    assert!(proof.write_registry(&bad).is_err());
-    fs::write(proof.registry_path(), bad.encode().unwrap()).unwrap();
+    // Corrupting the segment (which carries the inlined delta) triggers a clean recheck.
+    proof.overwrite_k1db(b"corrupt").unwrap();
     checked(&compile(src), &["proof"]);
     let changed = compile("struct P { x: Nat, y: Unit }");
     let new = &changed.modules["proof"].registry_delta;
@@ -1274,12 +1328,11 @@ fn an_import_from_disk_gives_the_same_bytes() {
     ];
     let cold = build(&cache.0, &sources).unwrap();
     checked(&cold, &["a", "b"]);
-    let path = cold.modules["b"].path();
-    let bytes = fs::read(path).unwrap();
-    fs::remove_file(path).unwrap();
+    let bytes = cold.modules["b"].read_k1db().unwrap();
+    cold.modules["b"].remove_from_cache().unwrap();
     let replayed = build(&cache.0, &sources).unwrap();
     checked(&replayed, &["b"]);
-    assert_eq!(fs::read(path).unwrap(), bytes);
+    assert_eq!(replayed.modules["b"].read_k1db().unwrap(), bytes);
     replayed.verify_project_arena(FUEL).unwrap();
     replayed.verify_project_k1(FUEL).unwrap();
 }
@@ -1408,7 +1461,7 @@ fn private_and_interface_diamond() {
     ] {
         let b = run(&src, app).unwrap();
         checked(&b, &["base"]);
-        assert_eq!(seg.path(), b.modules["app"].path());
+        assert_eq!(seg.key(), b.modules["app"].key());
         b.verify_project_k1(10_000_000).unwrap();
         b.verify_project_arena(10_000_000).unwrap();
         for name in ["base", "app"] {

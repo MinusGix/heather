@@ -1,0 +1,350 @@
+// File descriptors that stay open independently. Each handle owns its
+// channel. Only opening and closing need the disk. An unbuffered reader
+// fits in one word and fills the caller's buffer. A buffered reader borrows
+// the disk's input page until close, leaving its name page available.
+import self::channel;
+import self::copy;
+import self::disk;
+import self::error;
+import self::files;
+import self::input;
+import self::linux;
+import self::output;
+import self::read;
+import self::text;
+import self::thing;
+import self::write;
+import std::core::option_result;
+import std::core::result;
+import std::core::source;
+import std::data::list::list;
+import std::num;
+import std::word;
+
+struct SplitDisk {
+    pool: FilePool,
+    page: Text,
+    buffer: Text,
+    busy: Bool,
+}
+
+linear struct ReadFile {
+    fd: u64,
+    ch: FileChannel,
+}
+
+linear struct WriteFile {
+    fd: u64,
+    ch: FileChannel,
+}
+
+// One read into a page, with the state needed to retry it after a signal.
+struct FilePage {
+    fd: u64,
+    ch: FileChannel,
+    page: Text,
+}
+
+linear struct BufferedReadFile {
+    input: Input<File<FilePage>>,
+}
+
+namespace SplitDisk {
+    fn new(pool: FilePool, page, buffer: Text) → SplitDisk {
+        SplitDisk { pool: pool, page: page, buffer: buffer, busy: false }
+    }
+
+    fn left(disk: SplitDisk) → ℕ { disk.pool.control.left() }
+
+    fn opened(a: Answer<u64>, c: FileChannel) → Answer<u64 × FileChannel> {
+        match a {
+            Answer::did(fd) => if fd < 3 { Answer::failed(Error::impossible) } else { Answer::did((fd, c)) },
+            Answer::interrupted => Answer::interrupted,
+            Answer::failed(why) => Answer::failed(why),
+        }
+    }
+
+    fn ask(write: Bool, disk: SplitDisk) → Answer<u64 × FileChannel> × SplitDisk {
+        let call :=
+            if write { FilePool::open_write(disk.pool, disk.page) } else { FilePool::open(disk.pool, disk.page) };
+        (opened(Answer::of(call.fst.fst), call.fst.snd), disk with { pool = call.snd })
+    }
+
+    theorem less_opened(
+        from, after: SplitDisk, a: Answer<u64>, c: FileChannel,
+        less: Answer::Less(Thing::left, from.pool.control, (a, after.pool.control)),
+    ): Answer::Less(left, from, (opened(a, c), after)) {
+        match a {
+            Answer::did(fd) => { rw(opened); if fd < 3 { () } else { () } },
+            Answer::interrupted => less,
+            Answer::failed(_) => (),
+        }
+    }
+
+    // The pool still allocates a slot if the name page is too short.
+    priv theorem short_page(disk: SplitDisk): {
+        let slot := disk.pool.next;
+        let channel := FileChannel::mk(slot, disk.pool.files(slot));
+        let after := disk with { pool = disk.pool with { next = Succ(slot) } };
+        Answer::Less(left, disk, (opened(Answer::of(-22), channel), after))
+    } { rw(Answer::invalid_argument); () }
+
+    priv theorem less_read(disk: SplitDisk): Answer::Less(left, disk, ask(false, disk)) {
+        rw(ask, FilePool::open);
+        match Nat::le_bool(4096, disk.page.len()) {
+            true => less_opened(disk, _, _, _, Thing::asked_less(disk.pool.control, _)),
+            false => short_page(disk),
+        }
+    }
+
+    priv theorem less_write(disk: SplitDisk): Answer::Less(left, disk, ask(true, disk)) {
+        rw(ask, FilePool::open_write);
+        match Nat::le_bool(4096, disk.page.len()) {
+            true => less_opened(disk, _, _, _, Thing::asked_less(disk.pool.control, _)),
+            false => short_page(disk),
+        }
+    }
+
+    theorem less(write: Bool, disk: SplitDisk): Answer::Less(left, disk, ask(write, disk)) {
+        match write {
+            false => less_read(disk),
+            true => less_write(disk),
+        }
+    }
+
+    // The zero terminator must fit both the page and the Linux path limit.
+    fn acquire(mut disk: SplitDisk, name: Text, write: Bool) → Result<u64 × FileChannel, Error> × SplitDisk {
+        if has_zero(name) {
+            return (Err(Error::no_sense), disk);
+        }
+        if fits: name.len() < disk.page.len() && name.len() < 4096 {
+            disk.page := with_name(disk.page, name, fits.left);
+        } else {
+            return (Err(Error::long_name), disk);
+        }
+        insist(left, ask(write), less(write), disk)
+    }
+
+    fn open_read(self: &mut SplitDisk, name: Text) → split(self) Result<ReadFile, Error> {
+        let (answer, after) := acquire(self, name, false);
+        self := after;
+        let (fd, c) := answer?;
+        Ok(ReadFile::mk(fd, c))
+    }
+
+    fn close_read(self: &mut SplitDisk, file: merge(self) ReadFile) {
+        let _ := self.pool.close(file.ch, file.fd);
+    }
+
+    // Open for writing, creating a missing file and truncating an existing one.
+    fn open_write(self: &mut SplitDisk, name: Text) → split(self) Result<WriteFile, Error> {
+        let (answer, after) := acquire(self, name, true);
+        self := after;
+        let (fd, c) := answer?;
+        Ok(WriteFile::mk(fd, c))
+    }
+
+    // Linux may report delayed write failures on close. The descriptor
+    // has been released even on EINTR, so never retry this operation.
+    fn close_write(self: &mut SplitDisk, file: merge(self) WriteFile) → Result<Unit, Error> {
+        match Answer::of(self.pool.close(file.ch, file.fd)) {
+            Answer::did(n) => if n = 0 { Ok(()) } else { Err(Error::impossible) },
+            Answer::interrupted => Err(Error::mk(4)),
+            Answer::failed(why) => Err(why),
+        }
+    }
+
+    fn open_buffered(self: &mut SplitDisk, name: Text) → split(self) Result<BufferedReadFile, Error> {
+        if self.busy {
+            return Err(Error::too_many);
+        }
+        let file := self.open_read(name)?;
+        let page := self.buffer;
+        self.buffer := b"";
+        self.busy := true;
+        Ok(BufferedReadFile::mk(Input::new(File::mk(FilePage::mk(file.fd, file.ch, page)))))
+    }
+
+    fn close_buffered(self: &mut SplitDisk, file: merge(self) BufferedReadFile) {
+        let raw := file.input.inner.raw;
+        self.buffer := raw.page;
+        self.busy := false;
+        self.close_read(ReadFile::mk(raw.fd, raw.ch));
+    }
+}
+
+namespace WriteFile {
+    fn send(self: &mut WriteFile, t: Text) → Answer<u64> { Answer::of(self.ch.write(self.fd, t)) }
+
+    fn signals → WriteFile → ℕ { λ file => file.ch.thing.left() }
+
+    theorem less(file: WriteFile, t: Text): Answer::Less(signals, file, send(file, t)) {
+        rw(send, FileChannel::write);
+        match Nat::le_bool(3, file.fd.to_nat()) {
+            true =>
+                Answer::less_inside(thing = λ (f: WriteFile) => f.ch.thing, from = file, _, _, Thing::asked_less(file.ch.thing, _)),
+            false => Answer::refused(signals, file, file),
+        }
+    }
+}
+
+instance Send<WriteFile> {
+    send := WriteFile::send,
+    signals := WriteFile::signals,
+    less := WriteFile::less,
+}
+
+fn WriteFile::write(self: &mut WriteFile, t: Text) → Result<Unit, Error> { File::send_all(&mut self, t) }
+
+instance Write<WriteFile> { write := WriteFile::write }
+
+namespace FilePage {
+    fn ask(self: &mut FilePage) → Answer<u64> {
+        Answer::of(self.ch.read(self.fd, &mut self.page))
+    }
+
+    fn left → FilePage → ℕ { λ file => file.ch.thing.left() }
+
+    fn ask_at(at, most: u64, self: &mut FilePage) → Answer<u64> {
+        if fits: at.to_nat() + most.to_nat() <= self.page.len() {
+            Answer::of(self.ch.read_into(self.fd, at, most, &mut self.page, fits))
+        } else {
+            Answer::failed(Error::no_sense)
+        }
+    }
+
+    theorem fewer(at, most: u64, file: FilePage): Answer::Less(left, file, ask_at(at, most, file)) {
+        rw(ask_at);
+        if fits: at.to_nat() + most.to_nat() <= file.page.len() {
+            rw(FileChannel::read_into);
+            match Nat::le_bool(3, file.fd.to_nat()) {
+                true =>
+                    Answer::less_inside(thing = λ (f: FilePage) => f.ch.thing, from = file, _, _, Thing::asked_less(file.ch.thing, _)),
+                false => Answer::refused(left, file, file),
+            }
+        } else {
+            ()
+        }
+    }
+
+    fn receive(self: &mut FilePage) → Answer<Text> {
+        let got := self.ask();
+        StandardInput::given(got, self.page)
+    }
+
+    // A signal or a nonempty piece consumes one of this file's replies.
+    theorem less(file: FilePage): Received::Less(left, file, receive(file)) {
+        rw(receive, ask, FileChannel::read, FileChannel::read_into);
+        match Nat::le_bool(3, file.fd.to_nat()) {
+            false => Received::refused(left, file, file.page, file),
+            true => {
+                let most: u64 := BitVec::of_nat(file.page.len());
+                let request := Linux::Request::read(file.fd, most.to_nat());
+                let got := Thing::ask(file.ch.thing, request);
+                let page := Linux::in_part(file.page, (0: u64).to_nat(), most.to_nat(), got.fst.bytes);
+                let after := file with { ch = file.ch with { thing = got.snd }, page = page };
+                StandardInput::progress(left, file, after, page, got.fst.word, Thing::progress(file.ch.thing, request))
+            },
+        }
+    }
+}
+
+instance Receive<FilePage> {
+    receive := FilePage::receive,
+    left := FilePage::left,
+    less := FilePage::less,
+}
+
+namespace ReadFile {
+    // Read into the caller's page from at on. Only the first n bytes
+    // there belong to this read. A signal consumes no space in the page.
+    fn read_at(self: &mut ReadFile, at, most: u64, page: &mut Text) → Result<u64, Error> {
+        let (answer, after) := insist(FilePage::left, FilePage::ask_at(at, most), FilePage::fewer(at, most),
+            FilePage::mk(self.fd, self.ch, page));
+        self.fd := after.fd;
+        self.ch := after.ch;
+        page := after.page;
+        let n := answer?;
+        if n <= most { Ok(n) } else { Err(Error::impossible) }
+    }
+
+    fn read_into(self: &mut ReadFile, page: &mut Text) → Result<u64, Error> {
+        self.read_at(0, BitVec::of_nat(page.len()), &mut page)
+    }
+
+    // Stream the rest of this file through a caller-supplied scratch
+    // page. Returning the page and the updated channel on error matters
+    // just as much as on reaching the end of the file.
+    fn copy_to<W: Write>(self: &mut ReadFile, page: &mut Text, out: &mut W) → Result<Unit, Error> {
+        if page = b"" {
+            return Err(Error::no_sense);
+        }
+        let mut src := Input::new(File::mk(FilePage::mk(self.fd, self.ch, page)));
+        let result := copy(&mut src, &mut out);
+        self.fd := src.inner.raw.fd;
+        self.ch := src.inner.raw.ch;
+        page := src.inner.raw.page;
+        result.map_err(CopyError::why)
+    }
+
+    // Read through the next newline without reading ahead on this file.
+    // Some(0) is an empty line and None is the end of the file. The line
+    // and its newline must fit in the page.
+    fn read_line(self: &mut ReadFile, page: &mut Text) → Result<Option<u64>, Error> {
+        let mut pos: u64 := 0;
+        for _ in (BitVec::of_nat(page.len()): u64) {
+            let got := self.read_at(pos, 1, &mut page)?;
+            if got = 0 {
+                if pos = 0 {
+                    return Ok(None);
+                }
+                return Ok(Some(pos));
+            }
+            if fits: pos.to_nat() < page.len() {
+                if page[pos.to_nat()] = 10 {
+                    return Ok(Some(pos));
+                }
+            }
+            pos := pos + 1;
+        }
+        Err(Error::long_line)
+    }
+}
+
+namespace BufferedReadFile {
+    fn next(self: &mut BufferedReadFile) → Option<Result<Text, Error>> { self.input.next() }
+
+    fn left → BufferedReadFile → ℕ { λ file => Input::left(file.input) }
+
+    theorem less(file: BufferedReadFile): Source::Less(left, file, next(file)) {
+        have less := Input::less(file.input);
+        rw(next);
+        match Input::next(file.input) {
+            (None, _) => (),
+            (Some(_), _) => less,
+        }
+    }
+}
+
+instance Read<BufferedReadFile> {
+    next := BufferedReadFile::next,
+    left := BufferedReadFile::left,
+    less := BufferedReadFile::less,
+}
+
+instance Files<SplitDisk, BufferedReadFile> {
+    open := SplitDisk::open_buffered,
+    close := SplitDisk::close_buffered,
+}
+
+register resource_primitive SplitDisk::open_read;
+
+register resource_primitive SplitDisk::open_write;
+
+register resource_primitive SplitDisk::open_buffered;
+
+register resource_primitive SplitDisk::close_read;
+
+register resource_primitive SplitDisk::close_write;
+
+register resource_primitive SplitDisk::close_buffered;

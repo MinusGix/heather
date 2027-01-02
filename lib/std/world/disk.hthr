@@ -17,6 +17,7 @@ import self::thing;
 import std::core::loop;
 import std::core::option_result;
 import std::core::result;
+import std::data::bitvec::ring::{ BitVec::add_zero, BitVec::eq_neg_of_add, BitVec::neg_neg };
 import std::data::list::buffer;
 import std::data::list::copied;
 import std::data::list::list;
@@ -39,10 +40,67 @@ namespace LinuxDisk {
     // it isn't asked.
     fn wrong → u64 { BitVec::neg(22) }
 
+    // Classify a register once its negation is known. In particular, a
+    // rejected request always gives the same error and consumes no reply.
+    priv theorem answer_at(word, n: u64, negative: -word = n):
+        Answer::of(word) = if 1 <= n && n <= 4095 {
+            if n = 4 { Answer::interrupted } else { Answer::failed(Error { number: n }) }
+        } else {
+            Answer::did(word)
+        }
+    {
+        rw(Answer::of, negative);
+        Refl()
+    }
+
+    theorem wrong_failed: Answer::of(wrong) = Answer::failed(Error::no_sense) {
+        answer_at(wrong, 22, BitVec::neg_neg(22)).trans(Refl())
+    }
+
+    theorem wrong_insist<F>(
+        P: F → Result<u64, Error> × F → Sort, from: F,
+        ok: P(from, (Err(Error::no_sense), from)),
+    ): Insist(P, from, (Answer::of(wrong), from)) {
+        eq_subst_r(λ a => Insist(P, from, (a, from)), wrong_failed.symm, ok)
+    }
+
+    theorem wrong_less<F>(left: F → ℕ, from: F): Answer::Less(left, from, (Answer::of(wrong), from)) {
+        eq_subst_r(λ a => Answer::Less(left, from, (a, from)), wrong_failed.symm, ())
+    }
+
+    theorem wrong_receive<F>(left: F → ℕ, from: F, page: Text):
+        Received::Less(left, from, (StandardInput::given(Answer::of(wrong), page), from))
+    {
+        eq_subst_r(λ a => Received::Less(left, from, (StandardInput::given(a, page), from)), wrong_failed.symm, ())
+    }
+
+    theorem zero_answer: Answer::of(0) = Answer::did(0) {
+        have negative := BitVec::eq_neg_of_add((0: u64), 0, BitVec::add_zero(0));
+        answer_at(0, 0, negative.symm).trans(Refl())
+    }
+
+    // When there are no more replies the simulated read returns zero.
+    theorem zero_read<F>(
+        left: F → ℕ, from: F, page: Text, after: F,
+        end: Received::Less(left, from, (StandardInput::given(Answer::did(0), page), after)),
+    ): Received::Less(left, from, (StandardInput::given(Answer::of(0), page), after)) {
+        eq_subst_r(λ a => Received::Less(left, from, (StandardInput::given(a, page), after)), zero_answer.symm, end)
+    }
+
     // The name stands in the page, and a zero ends it. Linux looks at no more than 4096 bytes.
     fn open(self: &mut LinuxDisk, page: Text) → u64 {
         if 4096 <= page.len() {
             let answer := self.thing.ask(Linux::Request::open(Linux::name_in(page)));
+            answer.word
+        } else {
+            wrong
+        }
+    }
+
+    // Open a file for writing (create/truncate, mode 0o666). The name stands in the page, and a zero ends it.
+    fn open_write(self: &mut LinuxDisk, page: Text) → u64 {
+        if 4096 <= page.len() {
+            let answer := self.thing.ask(Linux::Request::open_write(Linux::name_in(page)));
             answer.word
         } else {
             wrong
@@ -71,6 +129,16 @@ namespace LinuxDisk {
         self.read_into(number, 0, BitVec::of_nat(page.len()), &mut page, whole_page(page))
     }
 
+    // Write `text` to an opened file descriptor (`3 <= number`).
+    fn write(self: &mut LinuxDisk, number: u64, text: Text) → u64 {
+        if 3 <= number.to_nat() {
+            let answer := self.thing.ask(Linux::Request::write(number, text));
+            answer.word
+        } else {
+            wrong
+        }
+    }
+
     fn close(self: &mut LinuxDisk, number: u64) → u64 {
         if 3 <= number.to_nat() {
             let answer := self.thing.ask(Linux::Request::close(number));
@@ -81,38 +149,45 @@ namespace LinuxDisk {
     }
 }
 
+// LinuxDisk and FilePool both reject invalid arguments with EINVAL.
+// A rejected call never consumes a reply and never retries.
+theorem Answer::invalid_argument: Answer::of(-22) = Answer::failed(Error::no_sense) {
+    Answer::of_error(22, by omega, by omega, λ eq => by omega)
+}
+
+theorem Answer::refused<F>(left: F → ℕ, from, after: F): Answer::Less(left, from, (Answer::of(-22), after)) {
+    rw(Answer::invalid_argument);
+    ()
+}
+
+theorem Received::refused<F>(left: F → ℕ, from: F, page: Text, after: F):
+    Received::Less(left, from, (StandardInput::given(Answer::of(-22), page), after))
+{
+    rw(Answer::invalid_argument);
+    ()
+}
+
 // Each answer is given once, so signals can't go on for ever.
 theorem Thing::asked_less(thing: Thing, r: Linux::Request):
     Answer::Less(Thing::left, thing, (Answer::of(Thing::ask(thing, r).fst.word), Thing::ask(thing, r).snd))
 {
-    match thing {
-        Thing::mk(answers, asked) => match answers {
-            [] => (),
-            [answer, ..rest] => {
-                let before := Thing { answers: [answer, ..rest], asked: asked };
-                let after := Thing { answers: rest, asked: asked ++ [r] };
-                have any: ∀ a: Answer<u64>, Answer::Less(Thing::left, before, (a, after)) := λ a => match a {
-                    Answer::interrupted => le_refl(Succ(rest.len())),
-                    _ => (),
-                };
-                any(Answer::of(answer.word))
-            },
-        },
-    }
+    let got := Thing::ask(thing, r);
+    Answer::progress(Thing::left, thing, got.snd, got.fst.word, Thing::progress(thing, r))
 }
 
 // # The disk
 
 struct StandardDisk {
+    // This bit stays with the owner while the open file holds the
+    // current state of the disk and its page.
+    busy: Bool,
     raw: LinuxDisk,
     page: Text,
-    // Whether a file is open, so that the page is with it.
-    busy: Bool,
 }
 
-struct OpenedFile {
-    raw: LinuxDisk,
+linear struct OpenedFile {
     number: u64,
+    raw: LinuxDisk,
     page: Text,
 }
 
@@ -147,7 +222,7 @@ namespace StandardDisk {
         match Nat::le_bool(4096, disk.page.len()) {
             true =>
                 Answer::less_inside(thing = λ (disk: StandardDisk) => disk.raw.thing, from = disk, _, _, Thing::asked_less(disk.raw.thing, _)),
-            false => (),
+            false => LinuxDisk::wrong_less(left, disk),
         }
     }
 
@@ -171,18 +246,32 @@ namespace StandardDisk {
     }
 
     // The file takes with it what Linux will answer, and the page.
-    fn open(self: &mut StandardDisk, name: Text) → Result<Input<File<OpenedFile>>, Error> {
+    fn open(self: &mut StandardDisk, name: Text) → split(self) Result<Input<File<OpenedFile>>, Error> {
         let number := self.number_of(name)?;
+        let page := self.page;
+        self.page := b"";
         self.busy := true;
-        Ok(Input::new(File { raw: OpenedFile { raw: self.raw, number: number, page: self.page } }))
+        Ok(Input::new(File { raw: OpenedFile { raw: self.raw, number: number, page: page } }))
     }
 
-    fn close(self: &mut StandardDisk, file: Input<File<OpenedFile>>) {
+    fn release(self: &mut StandardDisk, file: merge(self) Input<File<OpenedFile>>) {
         let opened := file.inner.raw;
         self := StandardDisk::new(opened.raw, opened.page);
         let _ := self.raw.close(opened.number);
     }
+
+    // Reunite the current stream and its page with the busy owner
+    // before crossing the routine boundary that consumes the handle.
+    fn close(self: &mut StandardDisk, file: merge(self) Input<File<OpenedFile>>) {
+        self.raw := file.inner.raw.raw;
+        self.page := file.inner.raw.page;
+        self.release(file);
+    }
 }
+
+register resource_primitive StandardDisk::open;
+
+register resource_primitive StandardDisk::release;
 
 namespace OpenedFile {
     fn receive(self: &mut OpenedFile) → Answer<Text> {
@@ -190,26 +279,23 @@ namespace OpenedFile {
         StandardInput::given(Answer::of(word), self.page)
     }
 
-    fn left(file: OpenedFile) → ℕ { file.raw.thing.left() }
+    fn left → OpenedFile → ℕ { λ file => file.raw.thing.left() }
 
     // Nothing came, and that is the end.
     theorem end(from: OpenedFile, page: Text, after: OpenedFile):
         Received::Less(left, from, (StandardInput::given(Answer::did(0), page), after))
     {
-        match page {
-            [] => (),
-            [_, .._] => (),
-        }
+        StandardInput::no_bytes(left, from, page, after)
     }
 
     // The answers end. If there is none left, that is the end of the file.
     theorem less(file: OpenedFile): Received::Less(left, file, receive(file)) {
         rw(receive, LinuxDisk::read, LinuxDisk::read_into);
         match Nat::le_bool(3, file.number.to_nat()) {
-            false => (),
+            false => LinuxDisk::wrong_receive(left, file, file.page),
             true => match file {
-                OpenedFile::mk(LinuxDisk::mk(Thing::mk(answers, asked)), number, page) => match answers {
-                    [] => end(_, _, _),
+                OpenedFile::mk(number, LinuxDisk::mk(Thing::mk(answers, asked)), page) => match answers {
+                    [] => LinuxDisk::zero_read(left, _, _, _, end(_, _, _)),
                     [a, ..rest] => {
                         let from :=
                             OpenedFile { raw: LinuxDisk { thing: Thing { answers: [a, ..rest], asked: asked } }, number: number, page: page };

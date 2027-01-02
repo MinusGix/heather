@@ -1,0 +1,177 @@
+// An ordinary routine still takes and returns its original arguments.
+// Its caller carries the disk around the call and rejoins the chosen exit.
+import self::file_routes;
+
+namespace Native::Owning::InFiles {
+    // The jump from an earlier exit skips the remaining blocks.
+    theorem pass_rest(D: Does, t: Table<Value>, now: FileNow, l: ℕ, ys: List<Value>, ways: Ways):
+        (to: List<ℕ>)
+            → (up: ℕ)
+            → (c, raw: Raw)
+            → ways_back_unplanned(ways)(to, up, now, c) = Some(raw)
+            → InHeap::RawGoes(D, c)(t, l + ways.len(), ys)
+            → InHeap::RawGoes(D, raw)(t, l, ys)
+    {
+        match ways {
+            [] => λ to up c raw => match to {
+                [] => λ is went => {
+                    have eq: c = raw := Option::some_inj(is);
+                    have zero: l + ([]: Ways).len() = l := by omega;
+                    rw(eq, zero) in went;
+                    went
+                },
+                [_, .._] => λ no _ => Option::none_ne_some(no),
+            },
+            [us, ..ways] with (ih) => λ to up c raw => match to {
+                [] => λ no _ => Option::none_ne_some(no),
+                [k, ..to] => λ is went => {
+                    let more := Raw::jump(k + up, [now.disk, ..Outline::from_on(now.size, us.len())]);
+                    have eq: l + [us, ..ways].len() = Succ(l + ways.len()) := by omega;
+                    rw(eq) in went;
+                    ih(to, up - 1, Raw::block(us, c, more), raw, is, ⟨Succ(l + ways.len()), ⟨ys, (went, (Refl(), Refl()))⟩⟩)
+                },
+            },
+        }
+    }
+
+    theorem disk_around(
+        D: Does, { t: Table<Value> }, now: FileNow, { d: Disk },
+        size: t.size = now.size,
+        there: t.get(now.disk) = Some(disk(d)),
+        l: ℕ, ys: List<Value>, ways: Ways,
+    ):
+        (to: List<ℕ>)
+            → (c, raw: Raw)
+            → (j: ℕ)
+            → ways_back_unplanned(ways)(to, ways.len() - 1, now, c) = Some(raw)
+            → ways.get(j) = Some(InHeap::types(ys))
+            → to.get(j) = Some(l)
+            → InHeap::RawGoes(D, c)(t, j, ys)
+            → InHeap::RawGoes(D, raw)(t, l, [disk(d), ..ys])
+    {
+        match ways {
+            [] => λ to c raw j is no _ _ => Option::none_ne_some(no),
+            [us, ..ways] with (ih) => λ to c raw j => match to {
+                [] => λ _ _ no _ => Option::none_ne_some(no),
+                [k, ..to] => λ is => {
+                    let up := [us, ..ways].len() - 1;
+                    let more := Raw::jump(k + up, [now.disk, ..Outline::from_on(now.size, us.len())]);
+                    let next := Raw::block(us, c, more);
+                    have step: ways_back_unplanned(ways)(to, up - 1, now, next) = Some(raw) := is;
+                    have len: up = ways.len() := by omega;
+                    match j {
+                        0 => λ ty which went => {
+                            have eq: us = InHeap::types(ys) := Option::some_inj(ty);
+                            have same_: k = l := Option::some_inj(which);
+                            have new: InHeap::vals_at(Table::push_all(ys)(t), Outline::from_on(now.size, us.len())) = Some(ys) := {
+                                rw(size.symm, eq, InHeap::types_long(ys));
+                                InHeap::newest_all(ys, t)
+                            };
+                            let disk_ := InHeap::grows_all(ys, t, now.disk, disk(d), there);
+                            have jump: InHeap::RawGoes(D, more)(Table::push_all(ys)(t), l + ways.len(), [disk(d), ..ys]) :=
+                                (by omega, InHeap::vals_cons(disk_, new));
+                            pass_rest(D, t, now, l, [disk(d), ..ys], ways, to, up - 1, next, raw, step, ⟨0, ⟨ys, (went, jump)⟩⟩)
+                        },
+                        j + 1 => λ ty which went => {
+                            have move_: ways_back_unplanned(ways)(to, ways.len() - 1, now, next) = Some(raw) :=
+                                carry(λ n => ways_back_unplanned(ways)(to, n - 1, now, next) = Some(raw), _, _, len, step);
+                            ih(to, next, raw, j, move_, ty, which, ⟨Succ(j), ⟨ys, (went, (Refl(), Refl()))⟩⟩)
+                        },
+                    }
+                },
+            },
+        }
+    }
+
+    struct Fixed(vs: List<Value>) {
+        xs: List<Atom>,
+        flat_: flats(xs) = vs,
+        zero: (i: ℕ) → count(xs, i) = 0,
+        held: (d: Disk) → (s: Streams) → Hold(d, s, xs)(vs),
+    }
+
+    theorem fixed_values(vs: List<Value>): has_file_tys(InHeap::types(vs)) = false → Fixed(vs) {
+        match vs {
+            [] => λ _ => Fixed::mk([], Refl(), λ _ => Refl(), λ _ _ => Refl()),
+            [v, ..vs] with (ih) => λ h => {
+                let pair := Bool::or_false_parts(is_file_ty(v.ty), has_file_tys(InHeap::types(vs)), h);
+                let rest := ih(pair.right);
+                let a := Atom::plain(v, pair.left);
+                Fixed::mk([a, ..rest.xs],
+                    cong_fn(λ (ws: List<Value>) => [v, ..ws], rest.flat_),
+                    λ i => { rw(count, owns, rest.zero(i)); Refl() },
+                    λ d s => (Refl(), rest.held(d, s)))
+            },
+        }
+    }
+
+    theorem fixed_way(os: Ways):
+        (j: ℕ) → (us: List<Ty>) → os.any(has_file_tys) = false → os.get(j) = Some(us) → has_file_tys(us) = false
+    {
+        match os {
+            [] => λ j us _ no => Option::none_ne_some(no),
+            [u, ..os] with (ih) => λ j us h => {
+                let pair := Bool::or_false_parts(has_file_tys(u), os.any(has_file_tys), h);
+                match j {
+                    0 => λ is => {
+                        have eq: u = us := Option::some_inj(is);
+                        rw(eq.symm);
+                        pair.left
+                    },
+                    j + 1 => ih(j, us, pair.right),
+                }
+            },
+        }
+    }
+
+    theorem unplanned_call(
+        { K: Translation }, { outs: Ways }, { ts: Scope }, { ls: List<List<ℕ>> }, { now: FileNow },
+        { b: Before(K, ts, ls, now) }, { r: Streams → Left(outs) }, { f: Native::Routine },
+        { ps: Native::Places(ts, f.params) }, { routes: Routes(outs, f.ways) },
+        h: Called(K, outs, ts, ls, now, b, r, f, ps, routes),
+        plain: Unplanned(K),
+        no: K.plans(f.name) = false,
+        not_ch: is_channel_call(f.name) = false, ok: (routine_has_file_tys(f) || is_door(f)) = false,
+        check: check_labels(ls, Outline::routes(outs, f.ways)(routes), now.ours) = Some(()),
+        ns: List<ℕ>,
+        find: find_all_here(now.places, InHeap::number_in(f.params, ps)) = Some(ns),
+        raw: Raw,
+        wrap: ways_back_unplanned(f.ways)(Outline::routes(outs, f.ways)(routes), f.ways.len() - 1, now,
+            Raw::call(f, ns, Outline::from_on(0, f.ways.len()))) = Some(raw),
+    ): Done(K, outs, ts, ls, now, raw, b, r) {
+        let free := Bool::or_false_parts(routine_has_file_tys(f), is_door(f), ok);
+        let part := Bool::or_false_parts(has_file_tys(f.params), f.ways.any(has_file_tys), free.left);
+        let seen := λ (s: Streams) => plain_args(b.ready(s), f.params, ps, ns, part.left, find, e = b.e(s));
+        let v := λ (s: Streams) => Native::read(f.params, b.e(s))(ps);
+        let x := h.x(quiet);
+        let z := InHeap::returned(f.ways)(x);
+        let ys := z.snd;
+        let j := z.fst;
+        let ty := InHeap::way_types(f.ways, x, j, ys, Refl());
+        let fixed := fixed_values(ys, fixed_way(f.ways, j, InHeap::types(ys), part.right, ty.fst));
+        have same_: (s: Streams) → h.x(s) = x := λ s => {
+            have eq := InHeap::listed_inj(f.params, v(s), v(quiet), Option::some_inj(seen(s).symm.trans(seen(quiet))));
+            have run := carry(λ a => source(K.p, b.depth(s))(f, a, h.x(s)), _, _, eq, h.run(s));
+            returns_on_one_way(channel_foreign, K.p, f, v(quiet), h.x(s), x, ⟨b.depth(s), run⟩, ⟨b.depth(quiet), h.run(quiet)⟩)
+        };
+        have agree: Agrees(f.ways, h.x, b.d, λ s => s, j, fixed.xs) := λ s =>
+            matches_at(_, ys, cong_fn(InHeap::returned(f.ways), same_(s)), fixed.held(b.d, s));
+        let to := Outline::routes(outs, f.ways)(routes);
+        let l := Places::at_or(to, 0)(j);
+        let at_ := route_in(outs, f.ways, routes, j, ty.snd);
+        let ran := plain(f, no, not_ch, free.right, b.depth(quiet), v(quiet), x, h.run(quiet));
+        have label: Outline::from_on(0, f.ways.len()).get(j) = Some(j) :=
+            Eq::trans(InHeap::nth_from(f.ways.len(), 0, j, ty.snd), cong_fn(Some::<ℕ>, { by omega }));
+        let c := Raw::call(f, ns, Outline::from_on(0, f.ways.len()));
+        have called: InHeap::RawGoes(Returns(K.q), c)(b.t, j, ys) :=
+            ⟨j, ⟨InHeap::listed(f.params)(v(quiet)), ((seen(quiet), label), ⟨v(quiet), ⟨x, ((Refl(), Refl()), ran)⟩⟩)⟩⟩;
+        have goes: InHeap::RawGoes(Returns(K.q), raw)(b.t, l, WithDisk(b.d, fixed.xs)) := {
+            rw(WithDisk, fixed.flat_);
+            disk_around(Returns(K.q), now, b.ready(quiet).size, b.ready(quiet).there, l, ys, f.ways, to, c, raw, j, wrap, ty.fst, at_, called)
+        };
+        have flow: Flow(b.d, b.d, λ s => s, b.a, now.ours, now.ours, fixed.xs) :=
+            Flow::mk(Travel::stay(b.d), λ _ m => m, λ i => { rw(fixed.zero(i)); by omega }, λ _ _ _ => Refl());
+        Done::mk(b.d, λ s => s, l, fixed.xs, goes, exit_to(flow, selected(ls, now.ours, to, j, l, at_, check)),
+            routed(outs, f.ways, routes, agree, h.same_))
+    }
+}

@@ -231,7 +231,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                         || self.ast.tokens.get(self.pos.0 as usize + 1).is_some_and(|t| t.kind == Theorem))
                     || matches!(self.word(),
                         "class" | "instance" | "section" | "export" | "def" | "designation" |
-                        "record" | "generate" | "prop")
+                        "record" | "generate" | "prop" | "linear")
                 ) => break,
                 Import | Inst | Fn | Theorem | Axiom | Inductive |
                 Coinductive | Struct | Mutual | Namespace => {

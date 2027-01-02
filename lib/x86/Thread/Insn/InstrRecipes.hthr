@@ -17,6 +17,7 @@ theorem Instr::recipe_runs(i: Instr): Recipe::Runs(i.exec(), i.recipe()) {
         bitOps(i) => BitOps::recipe_runs(i),
         exchange(i) => Exchange::recipe_runs(i),
         flag(i) => FlagInstr::recipe_runs(i),
+        cache(i) => CacheInstr::recipe_runs(i),
         simdMove(i) => SimdMove::recipe_runs(i),
         simdInt(i) => SimdInt::recipe_runs(i),
         simdCompare(i) => SimdCompare::recipe_runs(i),

@@ -67,7 +67,7 @@ impl crate::Module {
 
 impl Elab<'_, '_> {
     /// `None` when the goal is not about such a type.
-    pub(super) fn ordered_linarith(&mut self, expected: Local, args: &[Node<Arg>], d: usize) -> Result<Option<E>> {
+    pub(super) fn ordered_linarith(&mut self, expected: Local, args: &[Node<Arg>], d: usize) -> Result<Option<Local>> {
         if !self.module.has_orders() { return Ok(None) }
         let expected = self.a.beta(expected)?;
         // `linarith((8, h))` is about `Nat`, and has the weights written out.
@@ -100,8 +100,7 @@ impl Elab<'_, '_> {
         for (h, ty) in known { self.facts_in(&mut o, h, ty, 0, &mut facts)?; }
         let mut r = if o.has_sums() { self.reader(o.same)? } else { None };
         if r.is_none() && o.has_sums() { return Err(err("linarith needs a ring, and this order has none")) }
-        let Some(proof) = self.prove_ordered(&mut o, &mut r, expected, &facts, d, 0)? else { return Ok(None) };
-        self.kernel_term(proof).map(Some)
+        self.prove_ordered(&mut o, &mut r, expected, &facts, d, 0)
     }
 
     /// The order that a goal is about.
@@ -402,6 +401,56 @@ impl Elab<'_, '_> {
         if facts.len() > 12 { text += &format!("\n  and {} more", facts.len() - 12); }
         if facts.is_empty() { text = "linarith failed: nothing here says anything about this order".into(); }
         err(text)
+    }
+
+    /// Whether `t` is syntactically an application of a class `⁻¹` operator field.
+    fn is_inverse_head(&self, t: Local) -> bool {
+        let (S::Global(id, _), _) = self.a.head_args(t) else { return false };
+        let Some(&(class, _)) = self.module.observations.get(&id) else { return false };
+        let Some(f) = self.module.families.get(&class).filter(|f| f.class) else { return false };
+        f.operators.iter().any(|o| o.0 == crate::declared::INVERSE && o.1 == (id - class - 2) as usize)
+    }
+
+    pub(super) fn fact_poly(&mut self, r: &mut Reader, f: &Fact, d: usize) -> Result<(Poly, bool)> {
+        Ok((self.difference(r, f.left, f.right, d)?, f.strict))
+    }
+
+    /// Cheap proof-free feasibility check for `sum` using a persistent `Reader` and pre-read `fact_rows`.
+    pub(super) fn can_sum(&mut self, r: &mut Reader, goal: Goal, fact_rows: &[(Poly, bool)], d: usize) -> Result<bool> {
+        let goal_row = match goal {
+            Goal::Lt(x, y) => (self.difference(r, y, x, d)?, false),
+            Goal::Le(x, y) => (self.difference(r, y, x, d)?, true),
+            Goal::Never => (Poly::default(), false),
+        };
+        // With no facts, a single non-constant monomial containing a non-inverse atom
+        // cannot be canceled by `inverse_aliases`, `numeral_inverses`, or `0 < 1`.
+        if fact_rows.is_empty() {
+            let mut terms = goal_row.0.terms();
+            if let (Some((_, powers)), None) = (terms.next(), terms.next())
+                && powers.iter().enumerate().any(|(u, &k)| k > 0 && !self.is_inverse_head(r.unknown(u)))
+            {
+                return Ok(false);
+            }
+        }
+        let mut rows = Vec::with_capacity(fact_rows.len() + 2);
+        rows.extend(fact_rows.iter().cloned());
+        rows.push(goal_row);
+        rows.push((Poly::constant(1), true));
+        let aliases = self.inverse_aliases(r, d)?;
+        if aliases.iter().enumerate().any(|(i, &j)| i != j) {
+            for (row, _) in &mut rows {
+                let Some(remapped) = relation::remap_atoms(row, &aliases) else { return Ok(false) };
+                *row = remapped;
+            }
+        }
+        let numerals = self.numeral_inverses(r, d)?;
+        if !numerals.is_empty() {
+            for (row, _) in &mut rows {
+                let Some((s, _)) = scaled(row, &numerals) else { return Ok(false) };
+                *row = s;
+            }
+        }
+        Ok(contradiction(&columns(&rows)).is_some())
     }
 
     pub(super) fn sum(&mut self, o: &Order, r: &mut Reader, goal: Goal, facts: &[Fact], d: usize) -> Result<Option<Local>> {

@@ -26,6 +26,13 @@ enum Shape {
 #[derive(Clone, Copy)]
 pub(super) struct Change { pub ty: E, pub new: E, pub same: E }
 
+/// A test as written, or the end of a scope in which some tests occurred.
+/// Only a later proof that looks for a test needs its outer form.
+pub(super) enum Choice {
+    Test(Box<[E]>, Condition),
+    Supplied { first: usize, start: usize, proofs: Box<[E]> },
+}
+
 impl Condition {
     pub(super) fn is_bit(&self) -> bool { matches!(self.shape, Shape::Bit) }
 
@@ -55,7 +62,7 @@ impl Module {
             (&["||"], &["Condition::unless", "Condition::unless_left", "Condition::unless_right", "Condition::is_false"]),
             (&["while", "for"], &["Loop::run", "Pair::mk", "Pair::Named", "Loop::KeptState", "Loop::KeptState::mk", "And", "And::mk", "Nat::max", "Nat::min"]),
             (&["while"], &["sub"]),
-            (&["while"], &["Loop::repeat", "Loop::repeat_unfold", "Loop::repeat_next", "Condition::positive_if", "Condition::positive_unless"]),
+            (&["while"], &["Loop::repeat", "Loop::repeat_unfold", "Loop::repeat_next", "Loop::repeat_rule", "Condition::positive_if", "Condition::positive_unless"]),
             (&["mut"], &["Pair", "Pair::mk", "Pair::Named"]),
             (&["?", "return", "break", "continue"], &["Leaving", "Leaving::then", "Lower", "Lower::mk", "Loop::repeat_until", "Loop::repeat_until_unfold", "Loop::repeat_until_next",
                 "Loop::count_until", "Loop::count_until_unfold", "Loop::count_until_next", "Loop::count_by_until", "Loop::count_by_until_unfold", "Loop::count_by_until_next", "Loop::each_until", "Loop::each_until_unfold"]),
@@ -185,15 +192,19 @@ pub(super) fn parts(ast: &s::Ast<'_>, i: Index, out: &mut Vec<Index>, stmts: &mu
         }
         X::Block(ss, tail) => {
             for &id in ss {
-                stmts.push(id);
-                out.extend(decreases::loop_measure(ast, id));
-                match ast[id].kind {
-                    s::Stmt::Bind { value, .. } => out.push(value),
-                    s::Stmt::Assign(a, b) => out.extend([a, b]),
-                    s::Stmt::While(a, b) => out.extend([a, b]),
-                    s::Stmt::For { iter, body, .. } => out.extend([iter, body]),
-                    s::Stmt::Return(x) => out.extend(x),
-                    s::Stmt::Eval(x) => out.push(x),
+                let mut cur = id;
+                loop {
+                    stmts.push(cur);
+                    out.extend(decreases::loop_measure(ast, cur));
+                    match ast[cur].kind {
+                        s::Stmt::Bind { value, .. } => { out.push(value); break }
+                        s::Stmt::Assign(a, b) => { out.extend([a, b]); break }
+                        s::Stmt::While(a, b) => { out.extend([a, b]); break }
+                        s::Stmt::For { iter, body, .. } => { out.extend([iter, body]); break }
+                        s::Stmt::Return(x) => { out.extend(x); break }
+                        s::Stmt::Defer(inner) => { cur = inner; }
+                        s::Stmt::Eval(x) => { out.push(x); break }
+                    }
                 }
             }
             out.extend(tail);
@@ -301,13 +312,25 @@ impl Elab<'_, '_> {
 
     fn library_call_with(&mut self, home: &str, name: &str, given: &[(E, E)], named: &[(&str, (E, E))], all: bool) -> Result<(E, E)> {
         let id = self.library(home, name)?;
-        let (mut x, mut t) = self.global(id, None)?;
+        let head = self.global(id, None)?;
+        self.apply_library(id, head, given, named, all)
+    }
+
+    pub(super) fn apply_library(&mut self, id: u32, (mut x, mut t): (E, E), given: &[(E, E)], named: &[(&str, (E, E))], all: bool) -> Result<(E, E)> {
         let modes = self.module.modes.get(&id);
+        // Each domain sees the arguments before it. Substitute those
+        // together when we reach the domain, leaving later ones alone.
+        let mut values = Vec::with_capacity(given.len() + named.len());
         let mut given = given.iter();
         for i in 0.. {
             if given.as_slice().is_empty() { break }
-            t = self.a.whnf(self.module, t, 0)?;
+            if !matches!(self.a.get(t), Pi(..)) {
+                t = self.a.replace_at(t, &values, 0)?;
+                values.clear();
+                t = self.a.whnf(self.module, t, 0)?;
+            }
             let Pi(dom, cod) = self.a.get(t) else { return Err("library arity".into()) };
+            let dom = self.a.replace_at(dom, &values, 0)?;
             let param = modes.and_then(|m| m.get(i));
             let arg = if all || param.is_none_or(|p| p.mode == Mode::Explicit) {
                 let &(value, ty) = given.next().unwrap();
@@ -318,8 +341,10 @@ impl Elab<'_, '_> {
                 value
             } else { self.implicit(dom)? };
             x = self.a.put(App(x, arg))?;
-            t = self.a.sub(cod, arg)?;
+            values.push(arg);
+            t = cod;
         }
+        let t = self.a.replace_at(t, &values, 0)?;
         Ok((self.a.zonk(x)?, self.a.zonk(t)?))
     }
 
@@ -457,7 +482,77 @@ impl Elab<'_, '_> {
         Ok((self.a.put(Lam(says, y.bit))?, self.a.put(Pi(says, y.bool))?))
     }
 
-    pub(super) fn tested(&mut self, x: E, ty: E, d: usize) -> Result<Condition> { self.tested_by(x, ty, d, &mut |el, goal| el.algebra_instance(goal)) }
+    pub(super) fn tested(&mut self, x: E, ty: E, d: usize) -> Result<Condition> {
+        self.tested_by(x, ty, d, &mut |el, goal| {
+            if let Some(dec) = el.decide_relation(goal, d)? { return Ok(dec) }
+            el.algebra_instance(goal)
+        })
+    }
+
+    /// Fast path for `Decide<rel(a, b)>` and `Decide<a = b>` when `rel` (or the equality carrier)
+    /// is closed and hole-free, no local instances are in scope, and no current-file `Decide`
+    /// instance can specialize individual values: resolve and cache `∀ x y, Decide<rel(x, y)>`
+    /// once in `a.questions.instances` and apply it to `(a, b)`.
+    fn decide_relation(&mut self, goal: E, d: usize) -> Result<Option<E>> {
+        if !self.locals.is_empty() || self.module.lacks_import() { return Ok(None) }
+        let App(decide_head, claim) = self.a.get(goal) else { return Ok(None) };
+        if !self.a.is_ground(claim) { return Ok(None) }
+        let Some(decide_id) = self.module.library(BOOL, "Decide") else { return Ok(None) };
+        if self.module.instances.whnf_candidates(vec![instance::Head::Global(decide_id), instance::Head::Any])
+            .any(|e| self.module.names.own(e.0))
+        {
+            return Ok(None);
+        }
+        let (dom_a, dom_b, a, b, body_claim) = match self.a.get(claim) {
+            Id(ty, a, b) => {
+                if !self.a.is_closed(ty) || !self.a.is_ground(ty) || matches!(self.a.get(ty), Sort(_)) {
+                    return Ok(None);
+                }
+                let [v1, v0] = [self.a.put(Var(1))?, self.a.put(Var(0))?];
+                (ty, ty, a, b, self.a.put(Id(ty, v1, v0))?)
+            }
+            App(f, b) if let App(rel, a) = self.a.get(f) => {
+                if !self.a.is_closed(rel) || !self.a.is_ground(rel) { return Ok(None) }
+                let Ok(rel_ty) = self.neutral_type(rel, 0) else { return Ok(None) };
+                let rel_ty = self.a.whnf(self.module, rel_ty, d)?;
+                let Pi(dom_a, rest) = self.a.get(rel_ty) else { return Ok(None) };
+                if !self.a.is_closed(dom_a) || !self.a.is_ground(dom_a) || matches!(self.a.get(dom_a), Sort(_))
+                    || self.a.depends_on(rest, 0, d)?
+                {
+                    return Ok(None);
+                }
+                let rest = self.a.sub(rest, E::NAT)?;
+                let rest = self.a.whnf(self.module, rest, d)?;
+                let Pi(dom_b, cod) = self.a.get(rest) else { return Ok(None) };
+                if !self.a.is_closed(dom_b) || !self.a.is_ground(dom_b) || matches!(self.a.get(dom_b), Sort(_)) {
+                    return Ok(None);
+                }
+                let cod = self.a.whnf(self.module, cod, d)?;
+                if !matches!(self.a.get(cod), Sort(_)) { return Ok(None) }
+                let [v1, v0] = [self.a.put(Var(1))?, self.a.put(Var(0))?];
+                let body = self.a.apply(rel, &[v1, v0])?;
+                (dom_a, dom_b, a, b, body)
+            }
+            _ => return Ok(None),
+        };
+        let dec_app = self.a.put(App(decide_head, body_claim))?;
+        let inner = self.a.put(Pi(dom_b, dec_app))?;
+        let pi_ty = self.a.put(Pi(dom_a, inner))?;
+        let found = self.tried(|el| match el.algebra_instance(pi_ty) {
+            Err(e) if e.message == instance::TWO || e.message.starts_with("two instances") => {
+                Err(Box::new(Error { resource: false, ..*e }))
+            }
+            res => res,
+        })?;
+        match found {
+            Ok(decider) => {
+                let applied = self.a.apply(decider, &[a, b])?;
+                Ok(Some(self.a.beta(applied)?))
+            }
+            Err(e) if e.is_resource_error() => Err(e),
+            Err(_) => Ok(None),
+        }
+    }
 
     /// The same, where `find` finds the instances of `Decide`.
     pub(super) fn tested_by(&mut self, x: E, ty: E, d: usize, find: &mut dyn FnMut(&mut Self, E) -> Result<E>) -> Result<Condition> {
@@ -757,28 +852,11 @@ impl Elab<'_, '_> {
                 } else { self.a.sub(*x, proof)? };
             }
         }
-        // Outside, the terms have the proofs in place of the facts. A choice in
-        // them has to be recognised there.
-        if !facts.is_empty() {
-            for i in before..self.choices.len() {
-                let (ctx, c) = self.choices[i].clone();
-                if ctx.len() < start + facts.len() { continue }
-                let inner = &ctx[start + facts.len()..];
-                let put = |el: &mut Self, count: usize, x: E| -> Result<E> {
-                    let mut x = x;
-                    for &t in inner[..count].iter().rev() { x = el.a.put(Lam(t, x))? }
-                    for (i, &(proof, _)) in facts.iter().enumerate().rev() {
-                        let proof = el.a.shift(proof, i as u32)?;
-                        x = el.a.sub(x, proof)?;
-                    }
-                    for _ in 0..count { let Lam(_, b) = el.a.get(x) else { return Err("expected a function".into()) }; x = b; }
-                    Ok(x)
-                };
-                let mut types = ctx[..start].to_vec();
-                for (k, &t) in inner.iter().enumerate() { let t = put(self, k, t)?; types.push(t) }
-                let c = self.over(&c, &mut |el, x| put(el, inner.len(), x))?;
-                self.choices[i] = (types.into(), c);
-            }
+        // The terms outside this arm have the proofs in place of the
+        // facts. Record the substitution once for all tests in the arm.
+        if !facts.is_empty() && self.choices.len() > before {
+            let proofs = facts.iter().map(|&(p, _)| p).collect();
+            self.choices.push(Choice::Supplied { first: before, start, proofs });
         }
         self.ctx.truncate(start);
         self.facts.truncate(known);
@@ -870,6 +948,11 @@ impl Elab<'_, '_> {
         // In a proof, a fact can need the step that this arm allows.
         let proof = wants || self.proving && self.says_something(goal)? && !self.holds_data(goal, d)?;
         let [yes, no] = arms.map(|i| proof || self.wants_facts(i));
+        if !yes && !no && name.is_none() {
+            let yes = body(self, true, goal)?;
+            let no = body(self, false, goal)?;
+            return self.chosen_plain(c, goal, [yes, no], d);
+        }
         let yes = self.side(c, true, yes, name, goal, body)?;
         let no = self.side(c, false, no, name, goal, body)?;
         self.chosen(c, goal, [yes, no], d)
@@ -943,8 +1026,16 @@ impl Elab<'_, '_> {
         // The first arm gives the type, which can't mention its facts.
         let outer = self.ctx.len();
         let mut goal = None;
-        let wants = self.wants_facts(yes);
-        let first = self.side(&c, true, wants, name, E::NAT, &mut |el, _, _| {
+        let wants_yes = self.wants_facts(yes);
+        let wants_no = self.wants_facts(no);
+        if !wants_yes && !wants_no && name.is_none() {
+            let (first, t) = self.infer(yes, d)?;
+            let goal = self.a.zonk(t)?;
+            let second = arm(no)(self, false, goal)?;
+            let goal = self.a.zonk(goal)?;
+            return Ok((self.chosen_plain(&c, goal, [first, second], d)?, goal));
+        }
+        let first = self.side(&c, true, wants_yes, name, E::NAT, &mut |el, _, _| {
             let (x, t) = el.infer(yes, d)?;
             let mut t = el.a.zonk(t)?;
             for _ in outer..el.ctx.len() {
@@ -955,16 +1046,23 @@ impl Elab<'_, '_> {
             Ok(x)
         })?;
         let goal = goal.unwrap();
-        let wants = self.wants_facts(no);
-        let second = self.side(&c, false, wants, name, goal, &mut arm(no))?;
+        let second = self.side(&c, false, wants_no, name, goal, &mut arm(no))?;
         let goal = self.a.zonk(goal)?;
         Ok((self.chosen(&c, goal, [first, second], d)?, goal))
+    }
+
+    /// Plain choice on a condition bit when neither arm was elaborated under a condition binder.
+    fn chosen_plain(&mut self, c: &Condition, goal: E, arms: [E; 2], d: usize) -> Result<E> {
+        self.choices.push(Choice::Test(self.ctx.iter().map(|x| x.1).collect(), c.clone()));
+        let shape = self.state_shape(c.bool, false)?;
+        let elim = self.state_elim(c.bool, goal, d)?;
+        self.a.apply(elim, &if shape.base_first { [arms[1], arms[0], c.bit] } else { [arms[0], arms[1], c.bit] })
     }
 
     /// The choice itself, on arms under their proofs. If no arm uses its
     /// proof the term is a plain choice on the bit.
     pub(super) fn chosen(&mut self, c: &Condition, goal: E, mut arms: [E; 2], d: usize) -> Result<E> {
-        self.choices.push((self.ctx.iter().map(|x| x.1).collect(), c.clone()));
+        self.choices.push(Choice::Test(self.ctx.iter().map(|x| x.1).collect(), c.clone()));
         let used = self.a.depends_on(arms[0], 0, d)? || self.a.depends_on(arms[1], 0, d)?;
         let shape = self.state_shape(c.bool, false)?;
         if !used {
@@ -991,13 +1089,22 @@ impl Elab<'_, '_> {
 
     /// Prove that a measure went down. Where the new measure comes from an
     /// `if`, prove it for each arm, with what the condition says there.
-    pub(super) fn decrease(&mut self, goal: E, d: usize) -> Result<E> { self.decrease_in(goal, 6, d) }
+    pub(super) fn decrease(&mut self, goal: E, d: usize) -> Result<E> { self.decrease_in(goal, 0, d) }
 
     fn decrease_in(&mut self, goal: E, splits: usize, d: usize) -> Result<E> {
         self.a.tick(d)?;
         let goal = self.a.zonk(goal)?;
-        let Some(c) = (if splits == 0 { None } else { self.choice_in(goal)? }) else { return self.by_call("omega", &[], goal, d) };
-        self.chosen_in(&c, goal, None, &mut |el, _, goal| el.decrease_in(goal, splits - 1, d + 1), d)
+        if splits == 6 { return self.by_call("omega", &[], goal, d) }
+        let c = if let Some(c) = self.choice_in(goal)? { c }
+        else if splits > 0 && let Some(bit) = self.next_bit(goal)? {
+            // A nested test can use a proof supplied by an outer test.
+            // Its new proof variable replaces the original application.
+            // Read the test in this context, as for `if _`.
+            let id = self.library(BOOL, "Bool")?;
+            let bool = self.global(id, None)?.0;
+            self.read_test(bit, bool, d)?
+        } else { return self.by_call("omega", &[], goal, d) };
+        self.chosen_in(&c, goal, None, &mut |el, _, goal| el.decrease_in(goal, splits + 1, d + 1), d)
     }
 
     /// Prove a goal that chooses by `c`. Each arm gets the goal with its choice.
@@ -1186,10 +1293,40 @@ impl Elab<'_, '_> {
 
     /// The condition of an `if` in this declaration that has one of these bits.
     fn written_choice(&mut self, bits: &[E]) -> Result<Option<Condition>> {
+        if bits.is_empty() { return Ok(None) }
+        let mut pending: Vec<(usize, usize, Box<[E]>)> = vec![];
         for i in (0..self.choices.len()).rev() {
-            let (ctx, c) = &self.choices[i];
-            if ctx.len() > self.ctx.len() || !ctx.iter().zip(self.ctx.iter()).all(|(a, b)| *a == b.1) { continue }
-            let (by, c) = ((self.ctx.len() - ctx.len()) as u32, c.clone());
+            let (ctx, c) = match &self.choices[i] {
+                Choice::Supplied { first, start, proofs } => {
+                    pending.push((*first, *start, proofs.clone()));
+                    continue
+                }
+                Choice::Test(ctx, c) => (ctx, c),
+            };
+            // The marker follows its tests, so a backwards search sees
+            // outer scopes first. Restore the inside before the outside.
+            pending.retain(|&(first, ..)| first <= i);
+            let fits = |el: &Self, ctx: &[E]| ctx.len() <= el.ctx.len()
+                && ctx.iter().zip(el.ctx.iter()).all(|(a, b)| *a == b.1);
+            let (c, len) = if pending.is_empty() {
+                if !fits(self, ctx) { continue }
+                (c.clone(), ctx.len())
+            } else {
+                let (mut ctx, mut c) = (ctx.to_vec(), c.clone());
+                for &(_, start, ref proofs) in pending.iter().rev() {
+                    let end = start + proofs.len();
+                    if ctx.len() < end { continue }
+                    ctx.drain(start..end);
+                    for (k, ty) in ctx[start..].iter_mut().enumerate() {
+                        *ty = self.a.replace_at(*ty, proofs, k as u32)?;
+                    }
+                    let count = (ctx.len() - start) as u32;
+                    c = self.over(&c, &mut |el, x| el.a.replace_at(x, proofs, count))?;
+                }
+                if !fits(self, &ctx) { continue }
+                (c, ctx.len())
+            };
+            let by = (self.ctx.len() - len) as u32;
             let bit = self.a.shift(c.bit, by)?;
             for &x in bits { if self.a.alike(x, bit)? { return self.lifted(&c, by).map(Some) } }
         }

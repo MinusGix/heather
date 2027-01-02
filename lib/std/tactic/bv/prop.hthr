@@ -95,6 +95,19 @@ namespace BvDecide {
     }
 
     // Suppose the goal is false. Then its bit is false, and that can't be.
+    theorem conclude_packed(
+        P: Sort, b: Bool,
+        r: Reflects(P, b),
+        w: Wire, rest: Circuit, vars, stride: ℕ, place: ℕ → ℕ,
+        c: Clause(packed_problem(vars, stride, place, Also(says_true(Inverted(w)), rest))),
+        done: c.set.to_nat() = 0,
+        value: ℕ → ℕ → Bool,
+        h: BitIs(value, b, w),
+        g: All(value, rest),
+    ): P {
+        truth(P, b, r, λ e => no_world(packed_problem(vars, stride, place, Also(says_true(Inverted(w)), rest)), c, done, value, ⟨false_line(value, w, Eq::trans(h, e)), g⟩))
+    }
+
     theorem conclude(
         P: Sort, b: Bool,
         r: Reflects(P, b),
@@ -104,7 +117,7 @@ namespace BvDecide {
         h: BitIs(value, b, w),
         g: All(value, rest),
     ): P {
-        truth(P, b, r, λ e => no_world(problem(vars, stride, Also(says_true(Inverted(w)), rest)), c, done, value, ⟨false_line(value, w, Eq::trans(h, e)), g⟩))
+        conclude_packed(P, b, r, w, rest, vars, stride, λ i => i, c, done, value, h, g)
     }
 
     theorem holds_bit(P: Sort, b: Bool, r: Reflects(P, b), p: P): b = true {

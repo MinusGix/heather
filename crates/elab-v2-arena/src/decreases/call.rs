@@ -2,6 +2,16 @@
 use super::super::*;
 use super::{By, NOT_SMALLER, group::Group};
 
+/// A previously proved decrease. The trailing locals unused by both the
+/// goal and proof may differ between two arms. Keep the whole prefix
+/// through the last local used, including all its dependencies.
+pub(crate) struct Decrease {
+    prefix: Box<[E]>,
+    depth: usize,
+    goal: E,
+    proof: E,
+}
+
 /// The function being defined by a measure, or together with others, while its
 /// body is elaborated.
 #[derive(Clone, Copy)]
@@ -102,11 +112,46 @@ impl<'a> Elab<'a, '_> {
             ty = self.a.whnf(self.module, ty, d)?;
             let Pi(goal, cod) = self.a.get(ty) else { return Err("expected function".into()) };
             let goal = self.a.zonk(goal)?;
-            let proof = self.goes_down(goal, m.by, d).map_err(failed)?;
+            let proof = self.call_decreases(goal, m.by, d).map_err(failed)?;
             x = self.a.put(App(x, proof))?;
             ty = self.a.sub(cod, proof)?;
         }
         let trailing: Vec<_> = trailing.into_iter().map(|value| s::Node { span: self.ast[value].span, kind: s::Arg { name: None, value } }).collect();
         self.positional((x, ty), &trailing, &[], None, d)
     }
+
+    fn call_decreases(&mut self, goal: E, by: Option<By>, d: usize) -> Result<E> {
+        let about = self.a.about[goal.index()];
+        if by.is_some() || about.holes || self.module.explaining { return self.goes_down(goal, by, d) }
+        let depth = self.ctx.len();
+        if let Some(old) = self.a.decreases.last()
+            && depth >= old.depth
+            && old.prefix.iter().copied().eq(self.ctx[..old.prefix.len()].iter().map(|&(_, ty)| ty))
+        {
+            let (prior, proof, shift) = (old.goal, old.proof, (depth - old.depth) as u32);
+            let shifted = self.a.shift(prior, shift)?;
+            if self.a.same(goal, shifted)? { return self.a.shift(proof, shift) }
+        }
+        let proof = self.goes_down(goal, by, d)?;
+        let used = self.a.about[proof.index()];
+        let skip = (used.free | about.free).trailing_zeros().min(63) as usize;
+        if !used.holes && skip != 0 {
+            let prefix = self.ctx[..depth.saturating_sub(skip)].iter().map(|&(_, ty)| ty).collect();
+            self.a.decreases.push(Decrease { prefix, depth, goal, proof });
+        }
+        Ok(proof)
+    }
+}
+
+#[test]
+fn an_undone_decrease_cannot_refer_to_a_new_term_at_the_same_index() -> Result<()> {
+    let mut a = solve::Arena::default();
+    a.reset();
+    let mark = a.mark();
+    let proof = a.put(Var(1))?;
+    a.decreases.push(Decrease { prefix: Box::default(), depth: 2, goal: E::NAT, proof });
+    a.rollback(mark);
+    assert_eq!(a.put(Zero)?, proof);
+    assert!(a.decreases.is_empty());
+    Ok(())
 }

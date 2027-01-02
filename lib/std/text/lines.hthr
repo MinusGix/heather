@@ -278,7 +278,7 @@ namespace Line {
     ): stop(xs, n, i, fits).to_nat() = from.to_nat() + before.len() + line.len() {
         let end := from.to_nat() + before.len() + line.len();
         rw(stop);
-        apply Loop::repeat_rule(stop::loop(xs, n, i, fits), Refl(), λ (j: u64) => from.to_nat() + before.len() <= j.to_nat() ∧ (j.to_nat() < end ∨ j.to_nat() = n.to_nat() ∧ end = n.to_nat()), λ (j: u64) => (if j < n { j + 1 } else { n }).to_nat() = end);
+        apply Loop::repeat_rule(stop::loop(xs, n, fits), Refl(), λ (j: u64) => from.to_nat() + before.len() <= j.to_nat() ∧ (j.to_nat() < end ∨ j.to_nat() = n.to_nat() ∧ end = n.to_nat()), λ (j: u64) => (if j < n { j + 1 } else { n }).to_nat() = end);
         ?start := ⟨on, Inl(less)⟩;
         ?keeps := λ j more so_far => {
             have ⟨after, inside⟩ := so_far;

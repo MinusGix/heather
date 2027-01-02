@@ -1,0 +1,16 @@
+// Taking a channel reads a word and hands on its block. Both steps
+// must agree that the routine takes ownership of the original block.
+import native::channels;
+import native::machine::parts;
+import native::owning::asked_files;
+import native::owning::asked;
+
+namespace Native::Owning::InFiles::Examples {
+    fn take_part → Part { new_file_part(λ _ => true, Native::part_on(ch_take_slot::native), Refl()) }
+
+    theorem ok_take_in_heap:
+        InHeap::step_state(InHeap::uses_of([take_part]), InHeap::plans_of([take_part]), take_part) = 1
+    {
+        Refl()
+    }
+}

@@ -29,11 +29,16 @@ pub struct Diagnostic {
     pub span: s::Span,
     pub severity: Severity,
     pub message: String,
+    pub notes: Vec<(s::Span, String)>,
 }
 
 impl Diagnostic {
     fn error(span: s::Span, message: impl Into<String>) -> Self {
-        Self { span, severity: Severity::Error, message: message.into() }
+        Self { span, severity: Severity::Error, message: message.into(), notes: Vec::new() }
+    }
+
+    fn error_with_notes(span: s::Span, message: impl Into<String>, notes: Vec<(s::Span, String)>) -> Self {
+        Self { span, severity: Severity::Error, message: message.into(), notes }
     }
 }
 
@@ -89,10 +94,15 @@ struct Found {
 }
 
 impl Found {
-    fn new(path: &Path, roots: &files::Roots, written: Vec<String>, files: &[files::Source], began: SystemTime) -> Self {
-        // A file that is as new as the look at it can change once more without
-        // a new time.
-        let stamps = files.iter().map(|file| stamp(&file.path).filter(|(time, _)| *time + Duration::from_secs(2) < began)).collect();
+    fn new(path: &Path, roots: &files::Roots, written: Vec<String>, files: &[files::Source],
+        overlays: &BTreeMap<PathBuf, String>, began: SystemTime) -> Self {
+        let stamps = files.iter().map(|file| {
+            // The stamp on disk says nothing about unsaved text. Read the
+            // file again when the editor closes it.
+            if overlays.contains_key(&file.path) { return None }
+            // A file as new as the look at it can change once more without a new time.
+            stamp(&file.path).filter(|(time, _)| *time + Duration::from_secs(2) < began)
+        }).collect();
         Self { path: path.to_owned(), roots: roots.clone(), written, stamps }
     }
 
@@ -141,7 +151,7 @@ struct Start {
 }
 
 impl Start {
-    fn of<'r>(text: &str, ast: &s::Ast<'_>, runs: impl Iterator<Item = (&'r str, &'r Vec<String>)>, view: &RegistryView, scope: Option<Symbols>, skip_spans: &[s::Span]) -> Self {
+    fn of<'r>(text: &str, ast: &s::Ast<'_>, runs: impl Iterator<Item = (&'r str, &'r [String])>, view: &RegistryView, scope: Option<Symbols>, skip_spans: &[s::Span]) -> Self {
         Self {
             needs: lazy::Needs::of(text, ast, &implied_by(text, ast, runs, skip_spans), view, skip_spans),
             scope,
@@ -497,6 +507,7 @@ fn collect_walk_info(
                         span: w.span(),
                         severity: Severity::Error,
                         message: w.message(text),
+                        notes: Vec::new(),
                     });
                 }
             }
@@ -540,7 +551,7 @@ impl PinnedUpstream {
             let (slots, deps) = import_plan(&pinned.order, &project, &pinned.build.modules)?;
             let slot_ids = Arc::new(Slots::of(&slots));
             let (_, view) = registry_cache::registered(&pinned.order, &pinned.build.modules, &slot_ids)?;
-            let runs = deps.iter().flat_map(|d| &d.unit.runs).map(|(name, tactics)| ((*name).to_owned(), tactics.clone())).collect();
+            let runs = deps.iter().flat_map(|d| &d.segment.meta.runs).map(|(name, tactics)| (name.clone(), tactics.to_vec())).collect();
             (slots, slot_ids, view, runs)
         };
         pinned.slot_names = slots.iter().filter(|s| !s.is_helper() && !s.is_lifted()).map(|s| s.text().to_owned()).collect();
@@ -648,8 +659,9 @@ impl EditorSession {
 
     /// What the declaration at a byte of the text says about its parts: goals,
     /// types and what is in scope. Just that one is elaborated again, from the
-    /// checkpoint before it.
+    /// checkpoint before it. A stopped request has no answer.
     pub fn info_at(&mut self, text: &str, pos: u32, stop: &Stop) -> Arc<Vec<InfoItem>> {
+        if stop.asked() { return Arc::default() }
         let mut ast = scoped_ast(text);
         ast.errors.clear();
         let mut roots = std::mem::take(&mut ast.roots);
@@ -687,8 +699,11 @@ impl EditorSession {
             ast.roots.clone_from(&roots);
             found = upstream.within(text, &ast, &[], state.start.scope.as_ref(), Some(fork), run);
         }
+        // A stopped elaboration can leave a goal from an earlier attempt,
+        // for example before the elaborator found what a loop keeps.
+        if stop.asked() { return Arc::default() }
         let items = Arc::new(found.unwrap_or_default());
-        if !stop.asked() { self.info = Some((k, hash, items.clone())); }
+        self.info = Some((k, hash, items.clone()));
         items
     }
 
@@ -735,7 +750,7 @@ impl EditorSession {
             // An import that wasn't found may be there next time.
             if !found.errors.is_empty() { written.clear(); }
             errors.extend(found.errors.iter().map(|(span, message)| Diagnostic::error(*span, message)));
-            self.found = Some(Arc::new(Found::new(path, roots, written, &found.upstream, began)));
+            self.found = Some(Arc::new(Found::new(path, roots, written, &found.upstream, overlays, began)));
             (found.module_name, found.direct_imports, Some(found.upstream))
         };
         result.upstream = upstream.as_deref().or(kept.as_ref().map(|p| &p.files[..])).unwrap_or_default().iter().map(|f| f.path.clone()).collect();
@@ -763,7 +778,7 @@ impl EditorSession {
 
         ast.errors.clear();
         ast.roots.clone_from(&roots);
-        let runs = upstream.runs.iter().map(|(name, tactics)| (name.as_str(), tactics));
+        let runs = upstream.runs.iter().map(|(name, tactics)| (name.as_str(), tactics.as_slice()));
         let shadowed = own.iter().filter(|name| upstream.slot_names.contains(*name)).cloned().collect();
         let start = Arc::new(Start { shadowed, skip: skip.clone(), ..Start::of(text, &ast, runs, &upstream.view, scope, &[]) });
         let infos: Vec<_> = roots.iter().map(|&root| RootInfo::of(text, &ast, root)).collect();
@@ -903,7 +918,7 @@ pub(super) fn every_error(name: &str, project: &impl Sources, done: &impl Finish
         return Ok(Mistakes { errors: hidden.into_iter().map(|(span, message)| Diagnostic::error(span, message)).collect(), left_out: vec![] })
     }
     ast.roots.clone_from(&roots);
-    let runs = deps.iter().flat_map(|d| &d.unit.runs).map(|(name, tactics)| (*name, tactics));
+    let runs = deps.iter().flat_map(|d| &d.segment.meta.runs).map(|(name, tactics)| (name.as_str(), tactics.as_ref()));
     let start = Arc::new(Start::of(text, &ast, runs, &view, scope, &skip_spans));
     let infos: Vec<_> = roots.iter().map(|&root| RootInfo::of(text, &ast, root)).collect();
     let index = lazy::Index::new(&deps, &slots, slot_ids, start.scope.as_ref(), &view)?;
@@ -1118,7 +1133,11 @@ impl<'w> Walk<'w> {
     fn placed(&self, diagnostics: &[(usize, Diagnostic)]) -> impl Iterator<Item = Diagnostic> {
         diagnostics.iter().map(|(root, d)| {
             let by = self.infos[*root].span.start;
-            Diagnostic { span: s::Span { start: d.span.start.wrapping_add(by), end: d.span.end.wrapping_add(by) }, ..d.clone() }
+            let notes = d.notes.iter().map(|(ns, m)| {
+                let s = if ns.end == 0 { *ns } else { s::Span { start: ns.start.wrapping_add(by), end: ns.end.wrapping_add(by) } };
+                (s, m.clone())
+            }).collect();
+            Diagnostic { span: s::Span { start: d.span.start.wrapping_add(by), end: d.span.end.wrapping_add(by) }, notes, ..d.clone() }
         })
     }
 
@@ -1162,7 +1181,7 @@ impl<'w> Walk<'w> {
         };
         let failed = !found.is_empty();
         let said = self.m.take_warnings().into_iter().filter(|_| !failed)
-            .map(|w| Diagnostic { span: w.span(), severity: Severity::Error, message: w.message(self.text) });
+            .map(|w| Diagnostic { span: w.span(), severity: Severity::Error, message: w.message(self.text), notes: Vec::new() });
         if self.stop.asked() { return Ok(None) }
         let slot_delta = self.m.len().saturating_sub(count);
         let (stmt_known, stmt_hash) = if info.is_theorem && slot_delta == 1 { statement(self.m, &batch) } else { (None, None) };
@@ -1175,8 +1194,12 @@ impl<'w> Walk<'w> {
                 let inside = |j: &usize| { let at = self.infos[*j].span; at.start <= d.span.start && d.span.end <= at.end };
                 let root = Some(i).filter(inside).or_else(|| (0..i).find(inside)).unwrap_or(i);
                 let by = self.infos[root].span.start;
+                let notes = d.notes.into_iter().map(|(ns, m)| {
+                    let s = if ns.end == 0 { ns } else { s::Span { start: ns.start.wrapping_sub(by), end: ns.end.wrapping_sub(by) } };
+                    (s, m)
+                }).collect();
                 // The parameters of a `namespace` are before the first one, and in none.
-                (root, Diagnostic { span: s::Span { start: d.span.start.wrapping_sub(by), end: d.span.end.wrapping_sub(by) }, ..d })
+                (root, Diagnostic { span: s::Span { start: d.span.start.wrapping_sub(by), end: d.span.end.wrapping_sub(by) }, notes, ..d })
             }).collect(),
             pointed_at: false,
         }))
@@ -1188,21 +1211,22 @@ impl<'w> Walk<'w> {
         let info = &infos[i];
         let place = |span: s::Span| if span.end == 0 { info.span } else { span };
         let (span, message) = (place(e.span), e.to_string());
+        let notes: Vec<_> = e.notes.iter().map(|(ns, m)| (*ns, m.clone())).collect();
         if let Some(broken) = self.m.take_missed() {
-            let hint = Diagnostic { span, severity: Severity::Hint, message: format!("depends on broken declaration `{broken}`") };
+            let hint = Diagnostic { span, severity: Severity::Hint, message: format!("depends on broken declaration `{broken}`"), notes: Vec::new() };
             // What is wrong with the parameters of a group is said already.
             if !broken.ends_with("::#arguments") { self.follows.insert(i, broken); }
             return Ok(vec![hint])
         }
-        if !e.is_hole() { return Ok(vec![Diagnostic::error(span, message)]) }
+        if !e.is_hole() { return Ok(vec![Diagnostic::error_with_notes(span, message, notes)]) }
         // Go on after each hole, as if something of its type was there.
         self.m.list_holes(true);
         let answer = self.root(i, true, stop);
         let holes = self.m.take_holes();
         self.m.list_holes(false);
         let after = answer?.err().filter(|e| !e.is_from_hole());
-        let mut found: Vec<_> = holes.into_iter().chain(after).map(|e| Diagnostic::error(place(e.span), e.to_string())).collect();
-        if !found.iter().any(|d| d.span == span) { found.push(Diagnostic::error(span, message)) }
+        let mut found: Vec<_> = holes.into_iter().chain(after).map(|e| Diagnostic::error_with_notes(place(e.span), e.to_string(), e.notes)).collect();
+        if !found.iter().any(|d| d.span == span) { found.push(Diagnostic::error_with_notes(span, message, notes)) }
         found.sort_by_key(|d| (d.span.start, d.span.end));
         Ok(found)
     }
@@ -1381,8 +1405,8 @@ fn detect_unused_imports(source: &str, ast: &s::Ast<'_>, build: &Build, imports:
         let Some(seg) = build.modules.get(dep.as_str()) else { continue };
         // Check if any public symbol exported by `dep` (or its transitive chain) is mentioned.
         let mut used = false;
-        for sym in &seg.visible {
-            if seg.hidden.contains(sym) || sym.name.starts_with(['#', '$']) {
+        for sym in seg.public().list() {
+            if sym.is_synthetic() {
                 continue;
             }
             if let Some(sel) = &filter.selection && !sel.contains(&sym.name) {
@@ -1402,7 +1426,7 @@ fn detect_unused_imports(source: &str, ast: &s::Ast<'_>, build: &Build, imports:
             continue;
         }
         // Check registries (operators, instances, tactics, omega/grind rules) in `dep` and its deps.
-        for mod_name in std::iter::once(dep).chain(seg.dependencies.iter()) {
+        for mod_name in std::iter::once(dep).chain(seg.dependencies().iter()) {
             let Some(mseg) = build.modules.get(mod_name.as_str()) else { continue };
             let delta = &mseg.registry_delta;
             if delta.designations.iter().any(|d| tokens.contains(d.op.as_str())) {

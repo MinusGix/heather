@@ -61,36 +61,26 @@ impl MentionTable {
 /// What the elaborator can ask for while it runs.
 struct Catalog {
     ids: Arc<Slots>,
-    /// The first slot with a name, and for each slot the next one with its name.
-    names: HashMap<&'static str, u32>,
-    next: Vec<u32>,
     access: Vec<Access>,
     view: Arc<RegistryView>,
     /// Theorems for `omega`, with the slots that each name in its term can mean.
     facts: MentionTable,
 }
 
-const END: u32 = u32::MAX;
-
 impl Catalog {
     fn new(slots: &[Symbol], ids: Arc<Slots>, scope: Option<&Symbols>, private: &[bool], view: Arc<RegistryView>) -> Self {
-        let mut names = HashMap::with_capacity_and_hasher(slots.len(), Default::default());
-        let mut next = vec![END; slots.len()];
-        for (i, s) in slots.iter().enumerate().rev() {
-            if s.is_helper() || s.is_lifted() { continue }
-            next[i] = names.insert(s.text(), i as u32).unwrap_or(END);
-        }
         let access = slots.iter().zip(private).map(|(s, &private)| access(scope.is_none_or(|scope| scope.contains(s)), private)).collect();
-        let mut catalog = Self { ids, names, next, access, view, facts: MentionTable::new() };
+        let mut catalog = Self { ids, access, view, facts: MentionTable::new() };
         let omega = catalog.view.table("omega");
         if !omega.is_empty() {
+            let table_guard = Symbol::read_table();
             let mut table = MentionTable::new();
             let mut cache: HashMap<&str, (u32, u32)> = HashMap::default();
             for row in omega {
                 let Some((fact_names, _)) = row.fact() else { continue };
                 let gs = table.groups.len() as u32;
                 for name in fact_names {
-                    let range = catalog.intern_meanings(name, &mut cache, &mut table.slots);
+                    let range = catalog.intern_meanings_in(&table_guard, name, &mut cache, &mut table.slots);
                     table.groups.push(range);
                 }
                 let ge = table.groups.len() as u32;
@@ -101,26 +91,56 @@ impl Catalog {
         catalog
     }
 
-    fn intern_meanings<'n>(&self, name: &'n str, cache: &mut HashMap<&'n str, (u32, u32)>, out: &mut Vec<u32>) -> (u32, u32) {
+    fn intern_meanings_in<'n>(
+        &self,
+        table: &symbol::SymbolTable<'_>,
+        name: &'n str,
+        cache: &mut HashMap<&'n str, (u32, u32)>,
+        out: &mut Vec<u32>,
+    ) -> (u32, u32) {
         if let Some(&range) = cache.get(name) { return range }
         let start = out.len() as u32;
-        self.each(name, &mut |id| out.push(id));
+        self.each_in(table, name, &mut |id| out.push(id));
         let range = (start, out.len() as u32);
         cache.insert(name, range);
         range
     }
 
-    // Slots for a source name, including a full module path to one of them.
+    // Slots for a source name, including a full module path to one of them,
+    // yielded in deterministic ascending slot order.
     fn each(&self, name: &str, found: &mut dyn FnMut(u32)) {
-        let mut id = self.names.get(name).copied().unwrap_or(END);
-        if id == END {
-            for (i, _) in name.match_indices("::") {
-                if let Some(id) = Symbol::find(&name[..i], &name[i + 2..]).and_then(|s| self.ids.get(&s)) { found(id) }
+        let table = Symbol::read_table();
+        self.each_in(&table, name, found);
+    }
+
+    fn each_in(&self, table: &symbol::SymbolTable<'_>, name: &str, found: &mut dyn FnMut(u32)) {
+        let syms = table.named(name);
+        if !syms.is_empty() {
+            let mut first = None;
+            let mut extra: Option<Vec<u32>> = None;
+            for &s in syms {
+                if s.is_helper() || s.is_lifted() { continue }
+                let Some(id) = self.ids.get(&s) else { continue };
+                if let Some(list) = &mut extra {
+                    list.push(id);
+                } else if let Some(prev) = first {
+                    extra = Some(vec![prev, id]);
+                } else {
+                    first = Some(id);
+                }
+            }
+            if let Some(mut list) = extra {
+                list.sort_unstable();
+                for id in list { found(id) }
+                return;
+            }
+            if let Some(id) = first {
+                found(id);
+                return;
             }
         }
-        while id != END {
-            found(id);
-            id = self.next[id as usize];
+        for (i, _) in name.match_indices("::") {
+            if let Some(id) = table.find(&name[..i], &name[i + 2..]).and_then(|s| self.ids.get(&s)) { found(id) }
         }
     }
 }
@@ -141,13 +161,14 @@ impl Imports for Catalog {
     }
 
     fn classes_with(&self, member: &str, found: &mut dyn FnMut(u32)) {
+        let table = Symbol::read_table();
         let mut buf = String::new();
         for class in self.view.all_instances().keys() {
             buf.clear();
             buf.push_str(class);
             buf.push_str("::");
             buf.push_str(member);
-            self.named(&buf, found);
+            self.each_in(&table, &buf, &mut |id| if self.access[id as usize] != Access::Private { found(id) });
         }
     }
 
@@ -232,11 +253,17 @@ impl Needs {
         let operators = tokens.iter().copied().filter(known).map(str::to_owned).collect();
         let declared = tokens.iter().flat_map(|token| Module::declared_rows(token)).filter(known).collect();
         // `read` takes whatever is registered for native code, `extern C fn`s, and no `spec fn`.
-        if reads { tables.extend(["native", "rule", "spec", "extern_c"]); }
+        if reads { tables.extend(["native", "rule", "spec", "extern_c", "resource_primitive"]); }
+        if !view.table("resource_primitive").is_empty() { tables.insert("resource_primitive"); }
         if signs { tables.insert("positivity"); }
         if ["rw", ":rw", ":rw_in"].iter().any(|name| uses(name)) {
             tables.insert("rw");
-            for name in ["Setoid::same_of_eq", "Decide::bit_of", "Decide::bit_of_not", "Bool::not"] { add(name); }
+            for name in [
+                "Setoid::same_of_eq", "Setoid::statements",
+                "Decide::bit_of", "Decide::bit_of_not", "Bool::not",
+                "Iff", "iff_refl", "iff_sym", "iff_trans", "iff_of",
+                "iff_forall_congr", "iff_imp_congr", "iff_squash_congr",
+            ] { add(name); }
         }
         if uses(":calc") && tokens.contains("≈") { add("Setoid::same_of_eq"); }
         let arithmetic = ast.exprs.iter().any(|e| !in_spans(e.span, skip_spans) && matches!(e.kind,
@@ -366,7 +393,7 @@ impl<'a> Index<'a> {
             }
             let mut locals = dep.rows.iter().peekable();
             for root in dep.roots.clone() {
-                let width = dep.unit.widths[root];
+                let width = usize::from(dep.segment.meta.widths[root]);
                 if width == 0 { continue }
                 while let Some(&local) = locals.peek().filter(|&&i| dep.segment.local_symbol(i).is_helper()) {
                     let first = rows.len();
@@ -393,7 +420,7 @@ impl<'a> Index<'a> {
         let mut tactics = HashMap::<_, Vec<_>>::default();
         let mut rules = HashMap::<_, Vec<_>>::default();
         for row in view.table("tactic").iter().chain(view.table("GrindRule"))
-            .chain(view.table("grind").iter().filter(|r| r.grind_rule().is_some())).chain(view.table("native")).chain(view.table("rule")).chain(view.table("spec")).chain(view.table("extern_c")).chain(view.table("omega"))
+            .chain(view.table("grind").iter().filter(|r| r.grind_rule().is_some())).chain(view.table("native")).chain(view.table("rule")).chain(view.table("spec")).chain(view.table("resource_primitive")).chain(view.table("extern_c")).chain(view.table("omega"))
             .chain(LAWS.iter().flat_map(|t| view.table(t))) {
             let target = if let Some((_, name)) = row.tactic() {
                 tactics.entry(name.rsplit("::").next().unwrap()).or_default().push(row);
@@ -405,7 +432,7 @@ impl<'a> Index<'a> {
                 name
             } else if let Some((name, _)) = row.extern_c() {
                 name
-            } else if matches!(&*row.table, "native" | "rule" | "spec") {
+            } else if matches!(&*row.table, "native" | "rule" | "spec" | "resource_primitive") {
                 row.head.as_str()
             } else if let Some((_, name)) = row.fact() {
                 name
@@ -418,16 +445,17 @@ impl<'a> Index<'a> {
         let catalog = Arc::new(Catalog::new(slots, slot_ids, scope, &private_slots(deps), Arc::clone(view)));
         let mut instances = MentionTable::new();
         {
+            let table_guard = Symbol::read_table();
             let mut cache: HashMap<&str, (u32, u32)> = HashMap::default();
             for (class, class_rows) in view.all_instances() {
-                let class_range = catalog.intern_meanings(class, &mut cache, &mut instances.slots);
+                let class_range = catalog.intern_meanings_in(&table_guard, class, &mut cache, &mut instances.slots);
                 for row in class_rows {
                     let gs = instances.groups.len() as u32;
                     instances.groups.push(class_range);
                     // A type that no import declares is always there.
                     for head in &row.heads {
                         if head == "_" { continue }
-                        let range = catalog.intern_meanings(head, &mut cache, &mut instances.slots);
+                        let range = catalog.intern_meanings_in(&table_guard, head, &mut cache, &mut instances.slots);
                         if range.0 != range.1 {
                             instances.groups.push(range);
                         }
@@ -662,7 +690,7 @@ impl<'a> Index<'a> {
                 let heads = ver.head_keys.as_ref().and_then(|h| {
                     h.remap(&mut |s| map.get(s as usize).copied().filter(|&g| g != u32::MAX))
                 });
-                if m.import_verified_term(slot, name, form, learned, &ver.entry, dep_buf, heads.as_ref(), global)
+                if m.import_verified_term(slot, name, form, learned, &ver.entry, dep_buf, heads.as_ref(), Some(&ver.calling), global)
                     .map_err(invalid)?
                 {
                     if hashes_ok
@@ -719,7 +747,7 @@ impl<'a> Index<'a> {
         }
         let map = self.part_slots(r.part);
         let mut global = |id: u32| map.get(id as usize).copied().filter(|&g| g != u32::MAX).ok_or(k::Error::Unknown(id));
-        match &dep.unit.forms[&r.root] {
+        match &dep.forms()?[&r.root] {
             Shape::Block(form) => {
                 if let Some(ver) = seg.verified(r.local).get() {
                     dep_buf.clear();
@@ -777,15 +805,19 @@ impl<'a> Index<'a> {
                     TermsKind::Measured => (left == 3, Some(2)),
                 };
                 let equation = eq_offset.filter(|_| main && sig.reducible());
-                let form = if main {
-                    Form { equation, ..form.clone() }
+                let form: std::borrow::Cow<'_, Form> = if main {
+                    if equation == form.equation {
+                        std::borrow::Cow::Borrowed(form)
+                    } else {
+                        std::borrow::Cow::Owned(Form { equation, ..form.clone() })
+                    }
                 } else if left == 1 {
-                    Form { lends: None, notation: None, called: None, opaque: false, ..form.clone() }
+                    std::borrow::Cow::Owned(Form { lends: None, notation: None, called: None, opaque: false, ..form.clone() })
                 } else if matches!(kind, TermsKind::Opaque | TermsKind::ExternLen) && left == 3 {
-                    Form { private: true, ..Form::default() }
+                    std::borrow::Cow::Owned(Form { private: true, ..Form::default() })
                 } else {
                     // Only a loop has parameters there.
-                    Form { private: form.private, params: learned.map_or_else(Vec::new, |l| l.params.clone()), ..Form::default() }
+                    std::borrow::Cow::Owned(Form { private: form.private, params: learned.map_or_else(Vec::new, |l| l.params.clone()), ..Form::default() })
                 };
                 let anonymous = sig.name.starts_with('$').then(|| format!("$instance{}", slot_idx as u32));
                 self.import_one_term(m, seg, local, slot_idx, anonymous.as_ref().unwrap_or(&sig.name), &form, learned, live, map, &mut global, compared, dep_buf)
@@ -793,7 +825,11 @@ impl<'a> Index<'a> {
             Shape::Together(forms) => forms.iter().enumerate().try_for_each(|(j, form)| {
                 let local = r.local + j;
                 let sig = &seg.declarations()[local];
-                let form = if sig.reducible() { form.clone() } else { Form { equation: None, ..form.clone() } };
+                let form: std::borrow::Cow<'_, Form> = if sig.reducible() || form.equation.is_none() {
+                    std::borrow::Cow::Borrowed(form)
+                } else {
+                    std::borrow::Cow::Owned(Form { equation: None, ..form.clone() })
+                };
                 self.import_one_term(m, seg, local, i + j, &sig.name, &form, None, live, map, &mut global, compared, dep_buf)
             }),
         }
@@ -979,9 +1015,9 @@ impl Opened<'_> {
         let seg = self.modules.get(name).ok_or_else(|| invalid("missing client"))?;
         let original = &self.project[name];
         if original.filters.iter().any(|f| f.export) { return Err(invalid("expected non-exporting client")) }
-        let (slots, deps) = import_plan(&seg.dependencies, &self.project, &self.modules)?;
+        let (slots, deps) = import_plan(seg.dependencies(), &self.project, &self.modules)?;
         if slots != seg.imported() { return Err(invalid("stale import plan")) }
-        let index = Index::new(&deps, &slots, Arc::new(Slots::of(&slots)), seg.scope.as_ref(), &seg.registry_view)?;
+        let index = Index::new(&deps, &slots, Arc::new(Slots::of(&slots)), seg.scope.as_ref(), seg.registry_view.arc())?;
         run(&Client { name: name.to_owned(), warn_unary: self.project.entry(name), index, original, kept: Default::default(), answers: self.build._folders.as_ref().map(folder::Folders::answers) })
     }
 }
@@ -994,9 +1030,9 @@ impl Extended<'_, '_, '_> {
         if original.filters.iter().any(|f| f.export) { return Err(invalid("expected non-exporting client")) }
         let projects = LayeredProject { base: Some(&self.base.project), extra: &self.project };
         let modules = LayeredModules { base: Some(&self.base.build.modules), extra: &self.build.modules };
-        let (slots, deps) = import_plan(&seg.dependencies, &projects, &modules)?;
+        let (slots, deps) = import_plan(seg.dependencies(), &projects, &modules)?;
         if slots != seg.imported() { return Err(invalid("stale import plan")) }
-        let index = Index::new(&deps, &slots, Arc::new(Slots::of(&slots)), seg.scope.as_ref(), &seg.registry_view)?;
+        let index = Index::new(&deps, &slots, Arc::new(Slots::of(&slots)), seg.scope.as_ref(), seg.registry_view.arc())?;
         run(&Client { name: name.to_owned(), warn_unary: projects.entry(name), index, original, kept: Default::default(), answers: self.build._folders.as_ref().map(folder::Folders::answers) })
     }
 }
@@ -1025,7 +1061,7 @@ impl Statements<'_> {
     pub fn read_back(&self, name: &str) -> Result<Vec<(String, heather_elab_v2_arena::ReadBack)>> {
         let modules = &self.build.modules;
         let seg = modules.get(name).ok_or_else(|| invalid("missing module"))?;
-        let (slots, deps) = import_plan(&seg.dependencies, &self.project, modules)?;
+        let (slots, deps) = import_plan(seg.dependencies(), &self.project, modules)?;
         let resolved;
         let unit = if self.project[name].derives.is_empty() { &self.project[name] } else {
             resolved = Unit::parse_in(&seg.source, &slots)?;
@@ -1038,7 +1074,7 @@ impl Statements<'_> {
         let ast = unit.ast();
         if !ast.roots.iter().any(|&root| states(&ast, root)) { return Ok(vec![]) }
         let mut parts = vec![];
-        imports(unit, seg, &mut parts);
+        imports(&self.project, seg, &mut parts);
         let run = |_, m: &mut Module, load: &mut dyn Load| {
             let mut ast = unit.ast();
             let roots = std::mem::take(&mut ast.roots);
@@ -1076,11 +1112,156 @@ impl Statements<'_> {
             }
             Ok(found)
         };
-        Ok(Index::new(&deps, &slots, Arc::new(Slots::of(&slots)), seg.scope.as_ref(), &seg.registry_view)?.within(name, unit, false, None, run)?.value)
+        Ok(Index::new(&deps, &slots, Arc::new(Slots::of(&slots)), seg.scope.as_ref(), seg.registry_view.arc())?.within(name, unit, false, None, run)?.value)
+    }
+}
+
+/// Elaborated linear-resource and Option B metadata across all modules visible to a [`Client`].
+/// Read directly from checked `Unit.forms` and `RegistryView` without re-parsing source ASTs.
+#[derive(Clone, Debug, Default)]
+pub struct ResourceSummary {
+    /// Canonical paths (`module::path::Name`) of every `linear` nominal family.
+    pub linear_types: BTreeSet<String>,
+    /// Canonical paths of every function explicitly registered via `register resource_primitive`.
+    pub primitives: BTreeSet<String>,
+    /// Canonical path -> elaborated function metadata (`module`, `params`, `generic`, `lends`, `resources`).
+    pub fns: BTreeMap<String, ResourceFnSummary>,
+}
+
+/// Elaborated parameter/lending/resource metadata for one function in [`ResourceSummary`].
+#[derive(Clone, Debug)]
+pub struct ResourceFnSummary {
+    pub slot_id: u32,
+    pub module: String,
+    pub params: Vec<(s::Mode, String)>,
+    pub generic: usize,
+    pub lends: Option<Lends>,
+    pub resources: Option<ResourceSig>,
+}
+
+impl ResourceSummary {
+    pub fn is_empty(&self) -> bool {
+        self.linear_types.is_empty()
+            && self.primitives.is_empty()
+            && !self.fns.values().any(|f| f.resources.is_some())
     }
 }
 
 impl Client<'_> {
+    /// Collect all `linear` nominal types, `register resource_primitive` entries, and elaborated
+    /// function `Form` metadata (`params`, `generic`, `lends`, `resources`) across all dependencies.
+    pub fn resource_summary(&self) -> ResourceSummary {
+        self.resource_summary_for(None)
+    }
+
+    /// Like [`Self::resource_summary`], optionally restricting function `Form` collection (`fns`)
+    /// to modules in `fn_modules` (in addition to any module containing Option B resource keywords)
+    /// so settled dependencies that define neither `linear` types nor called functions need not be parsed.
+    pub fn resource_summary_for(&self, fn_modules: Option<&HashSet<&str>>) -> ResourceSummary {
+        let mut out = ResourceSummary::default();
+        for row in self.index.view.table("resource_primitive") {
+            if let Some(sym) = self.index.slots.get(row.decl_id as usize) {
+                out.primitives.insert(format!("{}::{}", sym.module, sym.name));
+            }
+        }
+        let has_res_kw = |src: &str| {
+            ["steady", "split", "merge", "pin", "unpin", "forward"]
+                .iter()
+                .any(|kw| src.contains(kw))
+        };
+        // Fast precheck: can any dependency declare a `linear` nominal block or Option B `ResourceSig`?
+        let mut any_candidate = !out.primitives.is_empty();
+        if !any_candidate {
+            for dep in self.index.deps {
+                let seg = dep.segment;
+                if (!seg.blocks.is_empty() && seg.source.contains("linear")) || has_res_kw(&seg.source) {
+                    any_candidate = true;
+                    break;
+                }
+            }
+        }
+        if !any_candidate {
+            return out;
+        }
+        let mut i = 0usize;
+        while i < self.index.rows.len() {
+            let r = self.index.rows[i];
+            let next_i = (r.first + r.width).max(i + 1);
+            let dep = &self.index.deps[r.part];
+            let seg = dep.segment;
+            let mod_str = self.index.slots[r.first].module_str();
+            let may_have_linear = !seg.blocks.is_empty() && seg.source.contains("linear");
+            let want_fns = fn_modules.is_none_or(|m| m.contains(mod_str)) || has_res_kw(&seg.source);
+            if !may_have_linear && !want_fns {
+                i = next_i;
+                continue;
+            }
+            let Ok(forms) = dep.forms() else {
+                i = next_i;
+                continue;
+            };
+            match forms.get(&r.root) {
+                Some(Shape::Block(bf)) => {
+                    for mname in bf.linear_members() {
+                        out.linear_types.insert(format!("{mod_str}::{mname}"));
+                    }
+                }
+                Some(Shape::Terms(form, kind)) if want_fns => {
+                    let non_lifted: Vec<usize> = (r.first..r.first + r.width)
+                        .filter(|&slot_idx| !self.index.slots[slot_idx].is_lifted())
+                        .collect();
+                    let main_idx = match kind {
+                        TermsKind::Plain => non_lifted.last().copied(),
+                        TermsKind::Opaque | TermsKind::ExternLen => {
+                            non_lifted.len().checked_sub(2).map(|k| non_lifted[k])
+                        }
+                        TermsKind::Measured => {
+                            non_lifted.len().checked_sub(3).map(|k| non_lifted[k])
+                        }
+                    };
+                    if let Some(slot_idx) = main_idx {
+                        let sym = &self.index.slots[slot_idx];
+                        let full = format!("{}::{}", sym.module, sym.name);
+                        out.fns.insert(
+                            full,
+                            ResourceFnSummary {
+                                slot_id: slot_idx as u32,
+                                module: mod_str.to_owned(),
+                                params: form.params.clone(),
+                                generic: form.generic,
+                                lends: form.lends.clone(),
+                                resources: form.resources.clone(),
+                            },
+                        );
+                    }
+                }
+                Some(Shape::Together(forms)) if want_fns => {
+                    let non_lifted: Vec<usize> = (r.first..r.first + r.width)
+                        .filter(|&slot_idx| !self.index.slots[slot_idx].is_lifted())
+                        .collect();
+                    for (&slot_idx, form) in non_lifted.iter().zip(forms) {
+                        let sym = &self.index.slots[slot_idx];
+                        let full = format!("{}::{}", sym.module, sym.name);
+                        out.fns.insert(
+                            full,
+                            ResourceFnSummary {
+                                slot_id: slot_idx as u32,
+                                module: sym.module.to_owned(),
+                                params: form.params.clone(),
+                                generic: form.generic,
+                                lends: form.lends.clone(),
+                                resources: form.resources.clone(),
+                            },
+                        );
+                    }
+                }
+                _ => {}
+            }
+            i = next_i;
+        }
+        out
+    }
+
     /// Elaborate an edit against the pinned imports. Returns the number of
     /// imported slots in the checking arena. No segment is published.
     pub fn check(&self, source: &str) -> Result<usize> {
@@ -1099,7 +1280,7 @@ impl Client<'_> {
     /// and `extern C fn` declarations even when `source` does not invoke `by read`.
     pub fn elaborate_native(&self, source: &str) -> Result<Elaborated<'_>> {
         let unit = self.unit(source)?;
-        let (out, module) = self.compile_with(&unit, &["native", "spec", "extern_c"])?;
+        let (out, module) = self.compile_with(&unit, &["native", "spec", "extern_c", "resource_primitive"])?;
         self.elaborated(&unit, out, module)
     }
 
@@ -1221,6 +1402,7 @@ impl Elaborated<'_> {
     /// How many declarations the source has.
     #[allow(clippy::len_without_is_empty)]
     pub fn len(&self) -> usize { self.output.len() }
+    pub fn module(&self) -> &Module { &self.module }
 
     /// The declaration with this name, if any.
     pub fn find(&self, name: &str) -> Option<usize> {
@@ -1763,6 +1945,7 @@ mod tests {
             library: false,
             entry: false,
             refused: vec![],
+            ..Default::default()
         };
         let base_files = [
             src("a", "fn two → Nat { 2 }", &[]),

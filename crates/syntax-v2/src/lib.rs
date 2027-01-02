@@ -142,6 +142,27 @@ impl Ast<'_> {
     pub fn is_opaque(&self, id: DeclId) -> bool {
         self.syntax.iter().any(|s| matches!(s, Surface::OpaqueFn(d) if *d == id))
     }
+
+    /// Whether this `struct` or `inductive` was declared `linear`.
+    pub fn is_linear(&self, id: DeclId) -> bool {
+        self.syntax.iter().any(|s| matches!(s, Surface::Linear(d) if *d == id))
+    }
+
+    /// Option B resource mode attached to a parameter type expression, if any.
+    pub fn param_resource(&self, ty: ExprId) -> Option<ResourceParam> {
+        self.syntax.iter().find_map(|s| match *s {
+            Surface::ParamResource(e, res) if e == ty => Some(res),
+            _ => None,
+        })
+    }
+
+    /// Option B return resource mode attached to a `fn` or `extern fn`, if any.
+    pub fn return_resource(&self, id: DeclId) -> Option<ResourceReturn> {
+        self.syntax.iter().find_map(|s| match *s {
+            Surface::ReturnResource(d, res) if d == id => Some(res),
+            _ => None,
+        })
+    }
 }
 
 impl<'s> Ast<'s> {
@@ -243,8 +264,14 @@ pub enum Surface {
     Class(DeclId, Vec<(ExprId, Option<Name>)>),
     /// `prop inductive` or `prop struct`.
     Prop(DeclId),
+    /// `linear inductive` or `linear struct`.
+    Linear(DeclId),
     /// `prop field:` inside a `struct` or `class`.
     PropField(Name),
+    /// Option B resource mode on a parameter type (`&mut steady T`, `merge(p) T`, `unpin T`, `forward T`).
+    ParamResource(ExprId, ResourceParam),
+    /// Option B resource mode on a function return type (`-> split(p) T`, `-> pin(t) T`, `-> forward(p) T`).
+    ReturnResource(DeclId, ResourceReturn),
     /// `opaque fn`.
     OpaqueFn(DeclId),
     /// `extern <abi> fn <name> [as "<sym>"](...) [-> Ret];`.
@@ -265,6 +292,30 @@ pub enum Surface {
     /// The type of the arguments of these functions, which call each other.
     Arguments(DeclId, Vec<DeclId>),
     Alias(Name, Name),
+}
+
+/// Option B parameter resource mode written on a function signature.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResourceParam {
+    /// `&mut steady T` — address-stable mutable borrow permitted while pinned.
+    Steady,
+    /// `merge(parent) T` — consumes a child handle back into `parent`.
+    Merge(Name),
+    /// `unpin T` — consumes a pin guard and releases its pin.
+    Unpin,
+    /// `forward T` — consumes a linear resource to return it unchanged (`-> forward(x) T`).
+    Forward,
+}
+
+/// Option B return resource mode written after `->` on a function signature.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResourceReturn {
+    /// `-> split(parent) T` — splits a child resource dependent on `parent`.
+    Split(Name),
+    /// `-> pin(target) T` — produces a pin guard pinning `target`.
+    Pin(Name),
+    /// `-> forward(param) T` — returns the obligation forwarded from `param`.
+    Forward(Name),
 }
 
 macro_rules! index {
@@ -458,5 +509,6 @@ pub enum Stmt {
     Return(Option<ExprId>),
     While(ExprId, ExprId),
     For { iter: ExprId, capture: Name, body: ExprId },
+    Defer(StmtId),
     Eval(ExprId),
 }

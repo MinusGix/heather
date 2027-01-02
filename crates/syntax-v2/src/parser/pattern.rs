@@ -315,6 +315,11 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     tail = Some(self.apply(start)?);
                     break;
                 }
+                Ident if self.word() == "defer" && self.starts_defer_stmt() => {
+                    self.bump();
+                    let inner = self.defer_stmt()?;
+                    Stmt::Defer(inner)
+                }
                 k if matches!(k, Let | Const | Var) || (k == Ident
                     && &self.source[self.ast[self.pos].span] == "have"
                     && matches!(self.ast[TokId(self.pos.0+1)].kind, Ident | LAngle)) => {
@@ -447,6 +452,97 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         let tail = tail.map(|x| self.run_first(base, x));
         let id = self.push(open, Expr::Block(stmts, tail));
         if !fills.is_empty() { self.ast.syntax.push(Surface::Fills(id, fills)); }
+        Ok(id)
+    }
+
+    pub(super) fn starts_defer_stmt(&self) -> bool {
+        let Some(tok) = self.ast.tokens.get(self.pos.0 as usize + 1) else { return false };
+        match tok.kind {
+            For | While | Let | Const | Var | LBrace | If | Match | Return => true,
+            Ident => !matches!(
+                &self.source[tok.span],
+                "in" | "as" | "with" | "else" | "generalizing" | "decreases" | "decreasing"
+            ),
+            _ => false,
+        }
+    }
+
+    pub(super) fn defer_stmt(&mut self) -> Parsed<StmtId> {
+        let start = self.start();
+        let lifts_base = self.lifts.len();
+        let kind = match self.kind() {
+            Return => return self.error("`return` is not allowed inside `defer`"),
+            k if matches!(k, Let | Const | Var) => {
+                let binding = match self.bump().kind {
+                    Let if self.eat(Mut) => Binding::Var,
+                    Let => Binding::Let,
+                    Const => Binding::Const,
+                    _ => Binding::Var,
+                };
+                let name = if k == Let && matches!(self.kind(), Hole | Fn | By | Inductive | Where | Theorem) {
+                    self.symbol()
+                } else {
+                    self.name()?
+                };
+                let ty = if self.eat(Colon) {
+                    Some(self.nested(|p| p.pratt(Context::Binding))?)
+                } else {
+                    None
+                };
+                if !self.eat(Define) { self.need(Assign, "`:=` or `=`")?; }
+                let value = self.type_expr()?;
+                self.need(Semi, ";")?;
+                Stmt::Bind { binding, name, ty, value }
+            }
+            While => {
+                self.bump();
+                let cond = self.nested(|p| p.pratt(Context::WhileGuard))?;
+                let measure = if self.keyword("decreases") || self.keyword("decreasing") { Some(self.expr()?) } else { None };
+                let body = self.block()?;
+                if let Some(e) = measure {
+                    self.ast.syntax.push(Surface::LoopMeasure(StmtId(self.ast.stmts.len() as u32), e));
+                }
+                Stmt::While(cond, body)
+            }
+            For => {
+                self.bump();
+                let (iter, capture) = if matches!(self.kind(), Ident | Hole)
+                    && self.ast.tokens.get(self.pos.0 as usize + 1).is_some_and(|t| &self.source[t.span] == "in")
+                {
+                    let name = self.symbol();
+                    self.bump();
+                    (self.expr()?, name)
+                } else {
+                    (self.nested(|p| p.pratt(Context::Capture))?, self.capture()?)
+                };
+                Stmt::For { iter, capture, body: self.block()? }
+            }
+            _ => {
+                let e = self.nested(|p| p.pratt(Context::Statement))?;
+                let op = matches!(self.kind(), Plus | Minus | Star | Slash).then(|| self.symbol());
+                let stmt = if let Some(op) = op {
+                    self.need(Assign, "= after compound operator")?;
+                    let value = self.expr()?;
+                    self.ast.syntax.push(Surface::CompoundAssign(StmtId(self.ast.stmts.len() as u32), op));
+                    Stmt::Assign(e, value)
+                } else if self.eat(Assign) || self.eat(Define) {
+                    Stmt::Assign(e, self.expr()?)
+                } else {
+                    Stmt::Eval(e)
+                };
+                let block_like = matches!(stmt, Stmt::Eval(_))
+                    && matches!(self.ast[e].kind, Expr::Block(..) | Expr::If { .. } | Expr::Match(..));
+                if !self.eat(Semi) && !block_like {
+                    return self.error("`;` after `defer` statement");
+                }
+                stmt
+            }
+        };
+        if self.lifts.len() > lifts_base {
+            return self.error("`<-` action cannot escape a `defer` statement");
+        }
+        let id = StmtId(self.ast.stmts.len() as u32);
+        self.ast.stmts.push(self.node(start, kind));
         Ok(id)
     }
 }

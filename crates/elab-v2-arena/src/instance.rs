@@ -4,7 +4,7 @@ use heather_k1::hash::HashSet;
 use super::*;
 use std::{cell::{Cell, RefCell}, cmp::Reverse, collections::BinaryHeap};
 
-#[derive(Clone, Copy, Debug, Hash, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Hash, Eq, PartialEq, PartialOrd, Ord)]
 pub(super) enum Head {
     Global(u32),
     Fst(u32),
@@ -19,7 +19,8 @@ type Size = (usize, usize);
 type Entry = (u32, Vec<Mode>, i32, u8);
 #[derive(Clone, Default)]
 struct Branch {
-    edges: HashMap<Head, u32>,
+    /// Sorted by `Head`; `Head::Any` (if present) is always the last element.
+    edges: Vec<(Head, u32)>,
     entries: Vec<usize>,
 }
 #[derive(Clone, Default)]
@@ -40,10 +41,15 @@ impl Trie {
         let mut node = 0;
         for &h in key {
             let next = nodes.len() as u32;
-            node = *nodes[node].edges.entry(h).or_insert(next) as usize;
-            if node == nodes.len() {
-                nodes.push(Branch::default())
-            }
+            let edges = &mut nodes[node].edges;
+            node = match edges.binary_search_by_key(&h, |&(k, _)| k) {
+                Ok(pos) => edges[pos].1 as usize,
+                Err(pos) => {
+                    edges.insert(pos, (h, next));
+                    nodes.push(Branch::default());
+                    next as usize
+                }
+            };
         }
         nodes[node].entries.push(entry_idx);
     }
@@ -105,10 +111,14 @@ impl Trie {
             for i in frontier.drain(..) {
                 let edges = &nodes[i as usize].edges;
                 if h == Head::Any {
-                    next.extend(edges.values().copied())
+                    next.extend(edges.iter().map(|&(_, dst)| dst));
                 } else {
-                    next.extend(edges.get(&h).copied());
-                    next.extend(edges.get(&Head::Any).copied())
+                    if let Ok(pos) = edges.binary_search_by_key(&h, |&(k, _)| k) {
+                        next.push(edges[pos].1);
+                    }
+                    if let Some(&(Head::Any, dst)) = edges.last() {
+                        next.push(dst);
+                    }
                 }
             }
             std::mem::swap(&mut frontier, &mut next);
@@ -644,6 +654,15 @@ impl Elab<'_, '_> {
     }
 
     pub fn defer(&mut self, ty: E) -> Result<E> {
+        if self.locals.is_empty()
+            && self.a.is_closed(ty)
+            && self.a.is_ground(ty)
+            && !self.module.lacks_import()
+            && let Some(ck) = self.a.closed_kernel_expr(ty)?
+            && let Some(Some((val_k, _))) = self.a.questions.instances.get(&ck).cloned()
+        {
+            return self.a.proof(self.module, &val_k, &mut HashMap::default(), 0);
+        }
         let hole = self.a.fresh(self.ctx, ty)?;
         self.a.asked_about(ty)?;
         self.pending.push(Goal {
@@ -657,9 +676,12 @@ impl Elab<'_, '_> {
     }
     /// The same for the function `h`, called with these arguments.
     pub(super) fn defer_for(&mut self, ty: E, h: Index, args: &[s::Node<s::Arg>]) -> Result<E> {
+        let before = self.pending.len();
         let hole = self.defer(ty)?;
-        let number = args.iter().map(|a| a.kind.value).find(|&i| matches!(self.ast[i].kind, X::Nat(_)));
-        self.pending.last_mut().unwrap().call = Some((h, number));
+        if self.pending.len() > before {
+            let number = args.iter().map(|a| a.kind.value).find(|&i| matches!(self.ast[i].kind, X::Nat(_)));
+            self.pending.last_mut().unwrap().call = Some((h, number));
+        }
         Ok(hole)
     }
     /// Nothing gives what `goal` asks for, or it was too deep to tell.
@@ -709,6 +731,7 @@ impl Elab<'_, '_> {
     /// Find the instances whose classes are known already. A comparison may
     /// need the operations they supply. Tells whether there were any.
     pub fn resolve_known(&mut self) -> Result<bool> {
+        let _phase = trace::phase_of("elab", "instances");
         let mut found = false;
         loop {
             let (mut ready, mut waiting) = (vec![], vec![]);
@@ -872,19 +895,28 @@ impl Elab<'_, '_> {
     }
 
     pub fn resolve(&mut self) -> Result<()> {
+        let _phase = trace::phase_of("elab", "instances");
         let (mut found, mut goals) = (vec![], std::collections::VecDeque::from(std::mem::take(&mut self.pending)));
         let mut reads = vec![];
+        let mut all_settled = false;
         while !goals.is_empty() {
             // What waited for the others can tell which class this is.
-            if !found.is_empty() {
+            if !all_settled && !found.is_empty() {
                 let mut any_open = false;
                 for g in &goals { if self.a.unsolved(g.ty)? != 0 { any_open = true; break } }
-                if any_open { self.fill_found(&mut found)?; }
+                if any_open { self.fill_found(&mut found)?; } else { all_settled = true; }
             }
             // Before any instance is taken for a type that nothing tells.
-            if goals.iter().any(|g| self.a.is_about_a_hole(g.ty)) { self.a.types_from_equations(self.module)?; }
-            if !self.a.any_known(&goals, |g| g.ty)? && self.guess_structure()? { continue }
-            let Some(mut goal) = self.a.next_known(self.module, &mut goals, |g| g.ty)? else { break };
+            if !all_settled && !self.a.waiting.is_empty() && goals.iter().any(|g| self.a.is_about_a_hole(g.ty)) {
+                self.a.types_from_equations(self.module)?;
+            }
+            let mut goal = if all_settled || self.a.is_ground(goals[0].ty) {
+                goals.pop_front().unwrap()
+            } else {
+                if !self.a.any_known(&goals, |g| g.ty)? && self.guess_structure()? { continue }
+                let Some(goal) = self.a.next_known(self.module, &mut goals, |g| g.ty)? else { break };
+                goal
+            };
             let ty = goal.ty;
             if let Some(list) = self.in_scope(&mut goal, |el| el.open_list(ty))? { reads.push((list, goal)); continue }
             match self.in_scope(&mut goal, |el| el.algebra_instance(ty)) {
@@ -916,7 +948,7 @@ pub(super) const NONE: &str = "no instance";
 /// How many instances may need one another in a row.
 const DEPTH: usize = 24;
 pub(super) const DEEP: &str = "the search stops after 24 instances that need one another";
-const TWO: &str = "this has two meanings";
+pub(super) const TWO: &str = "this has two meanings";
 
 /// Something has two meanings that differ. Nothing else is tried after this:
 /// a line would then mean something new because of an import, without a word.
@@ -1014,7 +1046,7 @@ type Path = Vec<Within>;
 /// A goal with its class and its size, and what the candidate that is tried for it says.
 /// That can be larger than the goal, if the goal has a name for something long. The goal
 /// is `under` so many variables.
-struct Within { class: Head, size: Size, goal: E, said: Option<E>, under: usize }
+struct Within { class: Head, size: Cell<Option<Size>>, goal: E, said: Option<E>, under: usize }
 
 impl<'a> Search<'a> {
     fn new(ctx: &'a [(Option<SymId>, E)], locals: &'a [usize]) -> Self {
@@ -1103,7 +1135,46 @@ impl<'a> Search<'a> {
         a.tick(path.len())?;
         let ty = a.zonk(ty)?;
         let shown = a.whnf(module, ty, 0)?;
-        if matches!(a.get(shown), Pi(..)) { return self.below(module, a, (ty, shown), path, hit_cycle) }
+        if matches!(a.get(shown), Pi(..)) {
+            let can_cache = self.locals.is_empty()
+                && self.ways.is_none()
+                && self.alike.is_empty()
+                && !self.asking.get()
+                && !module.lacks_import()
+                && a.is_closed(ty)
+                && a.is_ground(ty);
+            let cache_key = if can_cache { a.closed_kernel_expr(ty)? } else { None };
+            if let Some(ref ck) = cache_key && let Some(cached) = a.questions.instances.get(ck).cloned() {
+                return match cached {
+                    Some((val_k, used_ids)) => {
+                        let val = a.proof(module, &val_k, &mut HashMap::default(), 0)?;
+                        self.used.borrow_mut().extend(used_ids);
+                        Ok(val)
+                    }
+                    None => Err(NONE.into()),
+                };
+            }
+            let used_start = self.used.borrow().len();
+            let was_deep = self.deep.get();
+            let mut local_cycle = false;
+            let res = self.below(module, a, (ty, shown), path, &mut local_cycle);
+            *hit_cycle |= local_cycle;
+            match &res {
+                Ok(val) if !module.lacks_import() && self.conflict.borrow().is_none() => {
+                    if let Some(ck) = cache_key && let Some(val_k) = a.closed_kernel_expr(*val)? {
+                        let used_ids = self.used.borrow()[used_start..].to_vec();
+                        a.questions.instances.insert(ck, Some((val_k, used_ids)));
+                    }
+                }
+                Err(e) if e.message == NONE && !local_cycle && self.deep.get() == was_deep && !module.lacks_import() => {
+                    if let Some(ck) = cache_key {
+                        a.questions.instances.insert(ck, None);
+                    }
+                }
+                _ => {}
+            }
+            return res;
+        }
         let key = a.key(module, shown)?;
         let claim = match self.ways {
             Some(ways) if matches!(key[0], Head::Global(id) if Some(id) == ways.borrow().class) && a.unsolved(ty)? == 0 => a.pattern_key(ty),
@@ -1243,32 +1314,69 @@ impl<'a> Search<'a> {
                 }
             }
         }
+        let can_cache = self.locals.is_empty()
+            && self.ways.is_none()
+            && self.alike.is_empty()
+            && !self.asking.get()
+            && !module.lacks_import()
+            && a.is_closed(ty)
+            && a.is_ground(ty);
+        let cache_key = if can_cache { a.closed_kernel_expr(ty)? } else { None };
+        if let Some(ref ck) = cache_key && let Some(cached) = a.questions.instances.get(ck).cloned() {
+            return match cached {
+                Some((val_k, used_ids)) => {
+                    let val = a.proof(module, &val_k, &mut HashMap::default(), 0)?;
+                    self.used.borrow_mut().extend(used_ids);
+                    Ok(val)
+                }
+                None => {
+                    module.missing.no_instance(&key);
+                    Err(NONE.into())
+                }
+            };
+        }
         // Every instance fits a need such as `Compare<?>`, also `Compare<List<?>>`,
         // which has the same need again, without end.
-        if path.iter().any(|w| w.class == key[0]) && a.is_vague(module, ty)? {
+        let same_class_in_path = path.iter().any(|w| w.class == key[0]);
+        if same_class_in_path && a.is_vague(module, ty)? {
             *hit_cycle = true;
             return Err("the type of an instance isn't known".into())
         }
-        let memo_key = a.pattern_key(ty);
+        let memo_key = if path.is_empty() { None } else { a.pattern_key(ty) };
         if let Some(ref mk) = memo_key && failed.contains(mk) {
             return Err(NONE.into());
         }
-        let weight = a.weight(ty)?;
+        let mut my_weight: Option<Size> = None;
         let mut decreases = path.len() < DEPTH;
         if !decreases { self.deep.set(true); }
-        for i in 0..path.len() {
-            if !decreases { break }
-            let &Within { class, size, goal, .. } = &path[i];
-            decreases = class != key[0] || weight < size
-                || a.unfolded_weight(module, ty)? < a.unfolded_weight(module, goal)?
-                || self.is_part_of(a, ty, &path[i..])?;
+        if decreases && same_class_in_path {
+            let weight = a.weight(ty)?;
+            my_weight = Some(weight);
+            for i in 0..path.len() {
+                if !decreases { break }
+                let &Within { class, goal, .. } = &path[i];
+                if class != key[0] { continue }
+                let size = match path[i].size.get() {
+                    Some(s) => s,
+                    None => {
+                        let s = a.weight(goal)?;
+                        path[i].size.set(Some(s));
+                        s
+                    }
+                };
+                decreases = weight < size
+                    || a.unfolded_weight(module, ty)? < a.unfolded_weight(module, goal)?
+                    || self.is_part_of(a, ty, &path[i..])?;
+            }
         }
         if !decreases {
             *hit_cycle = true;
             return Err("non-decreasing instance search".into());
         }
         let start = self.start();
-        path.push(Within { class: key[0], size: weight, goal: ty, said: None, under: self.ctx.len() });
+        let used_start = self.used.borrow().len();
+        let was_deep = self.deep.get();
+        path.push(Within { class: key[0], size: Cell::new(my_weight), goal: ty, said: None, under: self.ctx.len() });
         let (mut found, direct_len) = if self.ways.is_none()
             && let Head::Global(class) = key[0]
             && module.instances.has_surface_class(module, class)
@@ -1323,11 +1431,24 @@ impl<'a> Search<'a> {
         // With one in this file, two others would be no trouble.
         if found.as_ref().is_err_and(|e| e.message == TWO) { module.missing.no_instance(&key); }
         let (found, local_cycle) = found?;
-        if let Some(x) = found { return Ok(x) }
+        if let Some(x) = found {
+            if let Some(ck) = cache_key && !module.lacks_import() && self.conflict.borrow().is_none()
+                && let Some(val_k) = a.closed_kernel_expr(x)?
+            {
+                let used_ids = self.used.borrow()[used_start..].to_vec();
+                a.questions.instances.insert(ck, Some((val_k, used_ids)));
+            }
+            return Ok(x);
+        }
         if local_cycle {
             *hit_cycle = true;
-        } else if let Some(mk) = memo_key && start.is_none() {
-            failed.insert(mk);
+        } else {
+            if let Some(mk) = memo_key && start.is_none() {
+                failed.insert(mk);
+            }
+            if let Some(ck) = cache_key && start.is_none() && self.deep.get() == was_deep && !module.lacks_import() {
+                a.questions.instances.insert(ck, None);
+            }
         }
         module.missing.no_instance(&key);
         Err(NONE.into())
@@ -1494,7 +1615,7 @@ impl<'a> Search<'a> {
     fn oldest(&self, module: &Module, a: &mut Arena, (ty, x): (E, E), candidates: &[&Entry], relation: bool, i: usize, open: Option<&[(usize, usize)]>,
         used: usize, path: &mut Path) -> Result<usize>
     {
-        let about = module.homes(&a.mentioned(ty)?);
+        let mut about: Option<Vec<&str>> = None;
         let mut homes = vec![module.homes(&self.used.borrow()[used..])];
         let mut best = (module.age_of(&self.used.borrow()[used..]), i);
         let conflict = |other: usize, terms| {
@@ -1512,7 +1633,11 @@ impl<'a> Search<'a> {
             self.relation.set(relation);
             let found = self.ask(module, a, ty, candidates[j], path, |a, y, used| {
                 let home = module.homes(used);
-                if homes.iter().any(|h| module.come_together(&about, h, &home)) { return Ok(()) }
+                let about = match &about {
+                    Some(ab) => ab,
+                    None => about.insert(module.homes(&a.mentioned(ty)?)),
+                };
+                if homes.iter().any(|h| module.come_together(about, h, &home)) { return Ok(()) }
                 if !self.alike.contains(&ids) && !a.equal_within(module, x, y) { return Err(conflict(j, Some([x, y]))) }
                 homes.push(home);
                 best = best.min((module.age_of(used), j));

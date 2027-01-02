@@ -4,7 +4,7 @@
 //! that needs it gets the memory (`new_part_of` in lib/native/owning/program_on_linux.hthr), and the program starts with
 //! it. The proof says: it does what `main` says, or Linux gave no more memory, and then it says `out of memory`
 //! (lib/native/promised.hthr).
-use super::{program::{Lent, Options, Program, Shape, StackMode}, *};
+use super::{program::{Build, Lent, Program, Shape, StackMode}, *};
 
 /// What such a program is made with, and what the proof is about.
 pub(super) const MEMORY: [&[&str]; 3] = [&["native", "room_vec"], &["native", "owning", "program_on_linux"], &["native", "owning", "asked"]];
@@ -69,14 +69,16 @@ fn whole_def(questions: &Questions, code: &Code, stack: StackMode) -> String {
 }
 
 /// Compile a program that needs memory. `None` if it doesn't need any.
-pub(super) fn make(questions: &Questions, client: &Client<'_>, main: &Export<'_>, function: &mut Compiled<'_>, shape: &Shape, code: &mut Code, options: Options) -> io::Result<Option<Program>> {
+pub(super) fn make(build: Build<'_, '_>, function: &mut Compiled<'_>, code: &mut Code, files: Option<&with_files::Files>) -> io::Result<Option<Program>> {
+    let Build { questions, client, main, shape, options } = build;
     let refuse = |why: &str| refusal(main, why);
-    let Some(steps) = steps(questions, client, main, function, code)? else { return Ok(None) };
+    let Some(steps) = steps(questions, client, main, function, code, files)? else { return Ok(None) };
     questions.has_memory.set(true);
     if shape.lent.contains(&Lent::Memory) { return Err(refuse("it has a vector, which gets its memory from Linux by itself, and it takes `memory: &mut Growing` too. A program has one of these")) }
     let mut start = 9000;
     while code.called.iter().any(|c| c.number == Some(start)) { start += 1 }
-    function.after = definitions(&steps, shape, code, start);
+    let entry = if files.is_some() { "file_entry.name" } else { "main::native.routine.name" };
+    function.after += &definitions(&steps, shape, code, start, entry);
     questions.begin(client, natives(function, code))?;
 
     // The memory's own routines come first, then those of the program, and then the start.
@@ -86,11 +88,11 @@ pub(super) fn make(questions: &Questions, client: &Client<'_>, main: &Export<'_>
     let mut all = Vec::new();
     for &c in &steps.heap {
         let Called { of, number, calls, .. } = &code.called[c];
-        all.push(Routine { name: of.clone(), part: code.called[c].part(), about: format!("A part of the memory: `{of}`."), number: *number, calls: calls.clone(), ..Routine::default() });
+        all.push(Routine { name: of.clone(), part: code.part_at(c), about: format!("A part of the memory: `{of}`."), number: *number, calls: calls.clone(), ..Routine::default() });
     }
     for (k, &c) in steps.olds.iter().enumerate() {
         let Called { of, number, .. } = &code.called[c];
-        let (part, calls, with) = if steps.changed[k] { (format!("new_{k}"), needs(c, &callable), " with the memory") } else { (code.called[c].part(), needs(c, &[]), "") };
+        let (part, calls, with) = if steps.changed[k] { (format!("new_{k}"), needs(c, &callable), " with the memory") } else { (code.part_at(c), needs(c, &[]), "") };
         all.push(Routine { name: of.clone(), part, about: format!("The code of `{of}`{with}."), number: *number, calls, ..Routine::default() });
     }
     let last_words = code.called.iter().position(|c| c.of.ends_with(NEEDED[4])).expect("asked for");
@@ -103,27 +105,26 @@ pub(super) fn make(questions: &Questions, client: &Client<'_>, main: &Export<'_>
 
     let whole = whole_def(questions, code, options.stack);
     let emitted = program::emit_program(questions, client, main, &whole, options)?;
-    let proof = proof(questions, function, shape, code, &steps, &emitted, options);
-    ask(client, "check the proof", &proof).map_err(|e| code.unproved(questions, exports, &e))?;
-    let contract = match emitted.contract {
-        Some(bytes) => String::from_utf8(bytes).map_err(|_| io::Error::other("the contract the compiler made isn't text"))?,
-        None => String::new(),
-    };
-    Ok(Some(Program { file: emitted.file, contract, proof: questions.alone(proof) }))
+    let proof = proof(build, function, code, &steps, &emitted, files)?;
+    build.finish(code, emitted, proof).map(Some)
 }
 
 /// Find all routines of the program, and which of them need the memory.
-fn steps(questions: &Questions, client: &Client<'_>, main: &Export<'_>, function: &Compiled<'_>, code: &mut Code) -> io::Result<Option<Steps>> {
+fn steps(questions: &Questions, client: &Client<'_>, main: &Export<'_>, function: &Compiled<'_>, code: &mut Code, files: Option<&with_files::Files>) -> io::Result<Option<Steps>> {
     let refuse = |why: &str| refusal(main, why);
     let before = code.called.len();
     let needed = natives_of(questions, client, code, &NEEDED).map_err(|e| refuse(&e))?;
-    // `main` is one of the old routines, too.
-    let number = function.number;
-    code.called.push(Called { id: MAIN, name: format!("{}::native", function.name), of: function.path.clone(), number, is_on: false, calls: function.calls.clone(), direct_needs: vec![], leaves: false, enters: false });
+    // A file program has already installed the wrapper that takes a single disk.
+    let entry = if let Some(files) = files {
+        files.start
+    } else {
+        code.called.push(Called { id: MAIN, name: format!("{}::native", function.name), of: function.path.clone(), number: function.number, is_on: false, calls: function.calls.clone(), direct_needs: vec![], leaves: false, enters: false });
+        code.called.len() - 1
+    };
     let (mut olds, mut heap) = (vec![], vec![]);
     code.reach(needed[4], &mut olds);
-    code.reach(code.called.len() - 1, &mut olds);
-    let parts = |code: &Code, of: &[usize]| of.iter().map(|&c| code.called[c].part()).collect::<Vec<_>>().join(", ");
+    code.reach(entry, &mut olds);
+    let parts = |code: &Code, of: &[usize]| of.iter().map(|&c| code.part_at(c)).collect::<Vec<_>>().join(", ");
     let ask_bytes = |about: &str, declarations: &str| {
         let mut trial = ask(client, about, &questions.question(declarations))?;
         let last = trial.len() - 1;
@@ -180,8 +181,8 @@ impl Code {
 }
 
 /// The old program, what becomes of its routines, and where the new one starts.
-fn definitions(steps: &Steps, shape: &Shape, code: &Code, start: u64) -> String {
-    let parts: Vec<_> = steps.olds.iter().map(|&c| code.called[c].part()).collect();
+fn definitions(steps: &Steps, shape: &Shape, code: &Code, start: u64, entry: &str) -> String {
+    let parts: Vec<_> = steps.olds.iter().map(|&c| code.part_at(c)).collect();
     let news: String = parts.iter().enumerate().filter(|&(k, _)| steps.changed[k])
         .map(|(k, part)| format!("    fn new_{k} → Native::Part {{ {HERE}::new_part_of(uses, plans, {part}, Refl()) }}\n\n")).collect();
     let lent: Vec<_> = shape.lent.iter().map(|k| k.written()).collect();
@@ -196,45 +197,61 @@ fn definitions(steps: &Steps, shape: &Shape, code: &Code, start: u64) -> String 
 {news}    // Where the program starts: the new `main` gets the memory, and all else that Linux lends.
     fn there → {HERE}::MainOn {{ {HERE}::MainOn::mk({}, {start}, {}, [{}], {errors}, uses) }}
 
-    fn start_part → Native::Part {{ there.part(Refl()) }}\n\n", parts.join(", "), written(&steps.uses), format_args!("main::native.routine.name"), shape.room(), lent.join(", "))
+    fn start_part → Native::Part {{ there.part(Refl()) }}\n\n", parts.join(", "), written(&steps.uses), entry, shape.room(), lent.join(", "))
 }
 
 /// The module that says what the file is.
-fn proof(questions: &Questions, main: &Compiled<'_>, shape: &Shape, code: &Code, steps: &Steps, emitted: &program::Emitted, options: Options) -> String {
+fn proof(build: Build<'_, '_>, main: &Compiled<'_>, code: &Code, steps: &Steps, emitted: &program::Emitted, files: Option<&with_files::Files>) -> io::Result<String> {
+    let Build { questions, shape, options, .. } = build;
     let whole = format!("{}{}", questions.natives.borrow(), whole_def(questions, code, options.stack));
-    let source = program::said_of(main, shape, "old", "source", "source_does");
+    let source = if let Some(files) = files {
+        files.proof(main, shape, code, "olds", &steps.olds)?
+    } else {
+        program::said_of(main, shape, "old", "source", "source_does")
+    };
     let place = |part: &str, number: Option<u64>| code.routines.iter().position(|r| r.part == part || number.is_some() && r.number == number).expect("compiled");
-    let at = |c: usize| place(&code.called[c].part(), code.called[c].number);
+    let at = |c: usize| place(&code.part_at(c), code.called[c].number);
     let numbers = |of: &[usize]| format!("{:?}", of.iter().map(|&c| at(c)).collect::<Vec<_>>());
     let forall2 = |of: Vec<String>| format!("{}Triv{}", of.iter().map(|x| format!("⟨{x}, ")).collect::<String>(), "⟩".repeat(of.len()));
     let (heap, items) = steps.heap.split_at(steps.heap.len() - 4 * steps.uses.iter().filter(|used| **used).count());
     let there = |of: &[usize]| forall2(of.iter().map(|_| "Refl()".into()).collect());
     let stepped = forall2((0..steps.olds.len()).map(|k| format!("stepped_{k}")).collect());
-    let each_step: String = steps.olds.iter().enumerate().map(|(k, &c)| format!("    theorem stepped_{k}: {HERE}::Stepped(uses, plans, Native::routines(all), {}, {}) {{ ⟨Refl(), Refl()⟩ }}\n\n", code.called[c].part(), at(c))).collect();
-    let links: String = steps.olds.iter().map(|&k| {
+    let each_step: String = steps.olds.iter().enumerate().map(|(k, &c)| format!("    theorem stepped_{k}: {HERE}::Stepped(uses, plans, Native::routines(all), {}, {}) {{ ⟨Refl(), Refl()⟩ }}\n\n", code.part_at(c), at(c))).collect();
+    let last_words = code.called.iter().position(|c| c.of.ends_with(NEEDED[4])).expect("asked for");
+    let mut last_calls = vec![];
+    code.reach(last_words, &mut last_calls);
+    let old_program = if files.is_some() { "memory_program" } else { "program" };
+    let prefix = if files.is_some() { "memory_called" } else { "called" };
+    let links: String = steps.olds.iter().filter(|k| files.is_none() || last_calls.contains(k)).map(|&k| {
         let Called { name, calls, leaves, enters, .. } = &code.called[k];
         let needs = if *leaves { "Refl()".into() } else if *enters { format!("(Refl(), called_{})", calls[0]) } else { linked(calls) };
-        format!("    theorem called_{k}: Native::LinkedCode(_, _, {name}, program) {{ Native::link({name}, program, Refl(), {needs}) }}\n\n")
+        let needs = needs.replace("called_", &format!("{prefix}_"));
+        format!("    theorem {prefix}_{k}: Native::LinkedCode(_, _, {name}, {old_program}) {{ Native::link({name}, {old_program}, Refl(), {needs}) }}\n\n")
     }).collect();
-    let last_words = code.called.iter().position(|c| c.of.ends_with(NEEDED[4])).expect("asked for");
     let (each, made) = made(code, true);
     // With only an output, the promise is one in the words of the source.
-    let (says, kept) = if shape.lent[..] == [Lent::Output, Lent::Errors] {
+    let (says, kept) = if let Some(files) = files {
+        let at = files.disk_at;
+        let f = "Native::Owning::InFiles";
+        (format!("{f}::promise_on_linux(there, olds, main::native.routine.name, {at}, source, words, o, r)"),
+            format!("{f}::keeps_with_files_on_linux(all.compiled(), file_tests, tests, source, source_does, main = main::native.routine.name, disk_at = {at})"))
+    } else if shape.lent[..] == [Lent::Output, Lent::Errors] {
         (format!("AllOrOutOfMemory({HERE}::told(source(words, o)), {HERE}::told_on(r), {HERE}::LinuxShort(there, olds, words, o, {HERE}::linux_on(r)))"),
             format!("whole.keeps_less({HERE}::keeps_on_linux(all.compiled(), tests, source, source_does), λ words o r kept => {HERE}::all_or_refused(source(words, o), _, r, kept))"))
     } else {
         (format!("{HERE}::EndsOn(there, olds, words, o, Inl(source(words, o)), r)"), format!("{HERE}::keeps_on_linux(all.compiled(), tests, source, source_does)"))
     };
-    let tail = program::proof_tail(emitted, options, true);
-    format!("// `heather build` wrote this together with a program. It says what that file is, and
+    let tail = program::proof_tail(questions, emitted, options, true);
+    let res_proof = questions.resource_proof.borrow();
+    Ok(format!("// `heather build` wrote this together with a program. It says what that file is, and
 // `heather check` proves it again.
 {}
 namespace Proof {{
-{whole}    // # What the source says
+{whole}{res_proof}    // # What the source says
     // It is a program too, for which there is always memory.
     fn old → Native::Standalone {{ there.old(olds, all.compiled()) }}
 
-    fn program → Native::Program {{ Native::program_of(olds) }}
+    fn {old_program} → Native::Program {{ Native::program_of(olds) }}
 
 {links}{source}
     // # What the program does
@@ -248,7 +265,7 @@ namespace Proof {{
     }}
 
     theorem entry_config: {HERE}::EntryConfig(there, plans, olds, Native::routines(all)) {{
-        {HERE}::EntryConfig::mk(Refl(), {}, Refl(), Refl(), Refl(), called_{last_words}, Refl())
+        {HERE}::EntryConfig::mk(Refl(), {}, Refl(), Refl(), Refl(), {prefix}_{last_words}, Refl())
     }}
 
     theorem tests: {HERE}::OnLinux(there, plans, olds, Native::routines(all)) {{
@@ -268,5 +285,5 @@ namespace Proof {{
     theorem right: whole.Right() {{ λ ok => Native::pieces_compile(rules, all, {made}, tested(ok)) }}
 
 {tail}}}
-", questions.head, numbers(heap), there(heap), numbers(items), there(items), numbers(&steps.olds), place("start_part", None))
+", questions.head, numbers(heap), there(heap), numbers(items), there(items), numbers(&steps.olds), place("start_part", None)))
 }

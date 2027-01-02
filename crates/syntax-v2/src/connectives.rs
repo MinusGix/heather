@@ -448,6 +448,7 @@ impl<'a> Rewriter<'a> {
                 self.expr(iter, FREE);
                 self.expr(body, FREE);
             }
+            Stmt::Defer(inner) => self.stmt(inner),
             Stmt::Eval(x) => self.expr(x, FREE),
         }
     }

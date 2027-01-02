@@ -91,11 +91,14 @@ namespace Native::Owning {
     }
 
     fn no_value(k: Kind) → Held(k) {
+        let nothing := std::world::thing::Thing::mk([], []);
         match k {
             place => None,
             look => None,
             owners => Thing::end,
             block(_) => [],
+            disk_pool => std::world::channel::FilePool::mk(nothing, 0, λ _ => nothing),
+            channel => std::world::channel::FileChannel::mk(0, nothing),
         }
     }
 
@@ -393,6 +396,8 @@ namespace Native::Owning {
                     look => [does(Places::Op::same(d, r, true))],
                     owners => [],
                     block(_) => [],
+                    disk_pool => [],
+                    channel => [],
                 },
                 thing(_) => [],
                 _ => [does(Places::Op::word(d, first_number, [r]))],
@@ -439,9 +444,9 @@ namespace Native::Owning {
         fn is_ref(t: Ty) → Bool {
             match t {
                 owning(k) => match k {
-                    owners => false,
-                    block(_) => false,
-                    _ => true,
+                    place => true,
+                    look => true,
+                    _ => false,
                 },
                 _ => false,
             }
@@ -450,9 +455,11 @@ namespace Native::Owning {
         fn is_thing(t: Ty) → Bool {
             match t {
                 thing(_) => true,
-                // Blocks are in the heap when the outline is made.
+                // Blocks and file channels are erased before the outline is made.
                 owning(k) => match k {
                     block(_) => true,
+                    disk_pool => true,
+                    channel => true,
                     _ => false,
                 },
                 _ => false,
@@ -673,6 +680,7 @@ namespace Native::Owning {
                 take_block(_) => Stepped::no(Not::outside(n)),
                 write_block(_) => Stepped::no(Not::outside(n)),
                 read_block(_) => Stepped::no(Not::outside(n)),
+                clear_block(_) => Stepped::no(Not::outside(n)),
                 size_of_block(_) => Stepped::no(Not::outside(n)),
                 part_of_block(_) => Stepped::no(Not::outside(n)),
             }

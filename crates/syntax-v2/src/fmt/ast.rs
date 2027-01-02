@@ -13,7 +13,10 @@ struct Annotations<'a> {
     forms: HashMap<DeclId, &'a Surface>,
     modifiers: HashMap<DeclId, Name>,
     props: HashSet<DeclId>,
+    linears: HashSet<DeclId>,
     prop_fields: HashSet<u32>,
+    param_resources: HashMap<ExprId, ResourceParam>,
+    return_resources: HashMap<DeclId, ResourceReturn>,
     opaque_fns: HashSet<DeclId>,
     extern_fns: HashMap<DeclId, (Name, Option<Name>)>,
     decreases: HashMap<DeclId, ExprId>,
@@ -36,7 +39,10 @@ impl<'a> From<&'a [Surface]> for Annotations<'a> {
             match *entry {
                 Modifier(id, name) => { a.modifiers.insert(id, name); }
                 Prop(id) => { a.props.insert(id); }
+                Linear(id) => { a.linears.insert(id); }
                 PropField(n) => { a.prop_fields.insert(n.span.start); }
+                ParamResource(id, res) => { a.param_resources.insert(id, res); }
+                ReturnResource(id, res) => { a.return_resources.insert(id, res); }
                 OpaqueFn(id) => { a.opaque_fns.insert(id); }
                 ExternFn(id, abi, symbol) => { a.extern_fns.insert(id, (abi, symbol)); }
                 Decreases(id, e) => { a.decreases.insert(id, e); }
@@ -144,7 +150,16 @@ impl<'a> Printer<'a> {
                 self.text(" as "); self.name(op);
             }
             if params.get(i+1).is_none_or(|next| next.kind.ty != n.kind.ty) {
-                self.annotation(Some(n.kind.ty));
+                self.text(": ");
+                if let Some(&res) = self.notes.param_resources.get(&n.kind.ty) {
+                    match res {
+                        ResourceParam::Steady => {}
+                        ResourceParam::Merge(parent) => { self.text("merge("); self.name(parent); self.text(") "); }
+                        ResourceParam::Unpin => self.text("unpin "),
+                        ResourceParam::Forward => self.text("forward "),
+                    }
+                }
+                self.expr(n.kind.ty);
                 if let Some(&value) = self.defaults.get(&n.kind.ty) {
                     self.text(" := ");
                     self.expr(value);
@@ -226,6 +241,7 @@ impl<'a> Printer<'a> {
         if d.public { self.text("export "); }
         if let Some(&name) = self.notes.modifiers.get(&id) { self.name(name); self.text(" "); }
         if self.notes.props.contains(&id) { self.text("prop "); }
+        if self.notes.linears.contains(&id) { self.text("linear "); }
         if self.notes.opaque_fns.contains(&id) { self.text("opaque "); }
         if d.instance && !matches!(form, Some(Surface::Instance(_))) { self.text("inst "); }
         match &d.item {
@@ -273,7 +289,11 @@ impl<'a> Printer<'a> {
             }
             Fn(h, ty, body) => {
                 self.header("fn ", h);
-                if !matches!(form, Some(Surface::ImplicitUnit(_))) { self.text(" -> "); self.expr(*ty); }
+                if !matches!(form, Some(Surface::ImplicitUnit(_))) {
+                    self.text(" -> ");
+                    self.return_resource(id);
+                    self.expr(*ty);
+                }
                 self.measure(id);
                 self.text(" "); self.expr(*body);
             }
@@ -311,7 +331,11 @@ impl<'a> Printer<'a> {
                 }
                 self.parameters(&h.params);
                 if h.params.iter().all(|p| p.kind.generic) && self.notes.brackets.contains(&h.name.span.start) { self.text("()"); }
-                if !matches!(form, Some(Surface::ImplicitUnit(_))) { self.text(" -> "); self.expr(*ty); }
+                if !matches!(form, Some(Surface::ImplicitUnit(_))) {
+                    self.text(" -> ");
+                    self.return_resource(id);
+                    self.expr(*ty);
+                }
                 self.text(";");
             }
             Axiom(h, ty) => { self.header("axiom ", h); self.annotation(Some(*ty)); self.text(";"); }
@@ -376,6 +400,16 @@ impl<'a> Printer<'a> {
     fn measure(&mut self, id: DeclId) {
         if let Some(&value) = self.notes.decreases.get(&id) {
             self.text(" decreases "); self.expr(value);
+        }
+    }
+
+    fn return_resource(&mut self, id: DeclId) {
+        if let Some(&res) = self.notes.return_resources.get(&id) {
+            match res {
+                ResourceReturn::Split(parent) => { self.text("split("); self.name(parent); self.text(") "); }
+                ResourceReturn::Pin(target) => { self.text("pin("); self.name(target); self.text(") "); }
+                ResourceReturn::Forward(param) => { self.text("forward("); self.name(param); self.text(") "); }
+            }
         }
     }
 
@@ -479,6 +513,11 @@ impl<'a> Printer<'a> {
                 if self.ast[capture.kind] == "_" { self.text("_ in "); self.expr(iter); }
                 else { self.expr(iter); self.capture(capture); }
                 self.text(" "); self.expr(body); return;
+            }
+            Defer(inner) => {
+                self.text("defer ");
+                self.stmt(inner);
+                return;
             }
         }
         self.text(";");
@@ -675,7 +714,10 @@ impl<'a> Printer<'a> {
                 Call(f, args) if let Some(form) = self.notes.extra.get(&id) => {
                     let first = E(args[0].kind.value);
                     match form {
-                        Surface::BorrowMut(_) => todo.extend([S("&mut "), first]),
+                        Surface::BorrowMut(_) => {
+                            let steady = matches!(self.notes.param_resources.get(&id), Some(ResourceParam::Steady));
+                            todo.extend([S(if steady { "&mut steady " } else { "&mut " }), first]);
+                        }
                         Surface::Index(_) => todo.extend([first, S("["), E(args[1].kind.value), S("]")]),
                         Surface::Each(_, all) => {
                             let Lambda(_, inner) = &self.ast[args[0].kind.value].kind else { unreachable!() };

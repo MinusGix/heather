@@ -440,6 +440,30 @@ fn a_file_behind_an_import_is_read_again_when_its_time_changes() {
 }
 
 #[test]
+fn closing_an_unsaved_import_restores_the_text_on_disk() {
+    let dir = temp_dir("close-import").canonicalize().unwrap();
+    let (cache, path, base) = (dir.join("cache"), dir.join("main.hthr"), dir.join("base.hthr"));
+    // Use a file old enough for the editor to rely on its timestamp.
+    fs::write(&base, "fn value -> Nat { 1 }\n").unwrap();
+    let old = SystemTime::now() - Duration::from_secs(3600);
+    fs::File::options().write(true).open(&base).unwrap().set_modified(old).unwrap();
+    let text = "import base;\ntheorem one: value == 1 { Refl() }\n";
+    let roots = Roots::new(&dir, &Ok(repo_root().join("lib"))).unwrap();
+    let (skip, control) = (BTreeSet::new(), CheckControl::default());
+    let mut session = EditorSession::default();
+    let mut errors = |open: &BTreeMap<PathBuf, String>| {
+        session.check(&cache, &path, text, &roots, open, &skip, &control, &mut |_| {}).diagnostics.len()
+    };
+    let mut open = BTreeMap::new();
+    assert_eq!(errors(&open), 0);
+    open.insert(base.clone(), "fn value -> Nat { 2 }\n".to_owned());
+    assert_eq!(errors(&open), 1);
+    open.remove(&base);
+    assert_eq!(errors(&open), 0);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn goals_follow_an_edit_above_them() {
     use heather_elab_v2_arena::{Stop, goal_at};
     let dir = temp_dir("goals");
@@ -451,7 +475,12 @@ fn goals_follow_an_edit_above_them() {
     let mut kind_of_y = |text: &str, check: bool| {
         if check { assert_eq!(session.check(&cache, &path, text, &roots, &overlays, &skip, &control, &mut |_| {}).diagnostics, vec![]); }
         let at = text.find("Refl").unwrap() as u32;
+        let stopped = Stop::default();
+        stopped.flag.store(true, Relaxed);
+        assert!(session.info_at(text, at, &stopped).is_empty());
         let items = session.info_at(text, at, &Stop::default());
+        // Even when the declaration is cached, an old request gets no answer.
+        assert!(session.info_at(text, at, &stopped).is_empty());
         let goal = goal_at(&items, at).unwrap();
         goal.context.iter().find(|(name, _)| name == "y").unwrap().1.clone()
     };
