@@ -2,6 +2,8 @@
 import std::algebra;
 import std::num;
 import std::tactic::arith::ring;
+import std::tactic::arith::word;
+import std::data::bitvec::core;
 
 // # Powers and numbers with an unknown in them
 
@@ -84,3 +86,18 @@ inst fn NatExpr::reads_triple(
 }
 
 theorem triple_product(m, n: Nat): triple(m * n + 1) = triple(m) * n + 3 { by ring }
+
+// The instance for BitVec(n) also applies when the goal uses an alias.
+fn next_word(n: ℕ) → Sort { BitVec(n + 1) }
+
+theorem signed_terms({ n: ℕ }, x, y: BitVec(n)): x - y + y = x { by ring }
+
+theorem wrap(x, y: u32): (x - y) * 33 = x * 33 - y * 33 { by ring }
+
+theorem scaled(x, y: next_word(15)): (x - y) * 2 = 2 * x - y - y { by ring }
+
+theorem no_flags(x, y: u64): x ⊕ x = y - y { by ring }
+
+theorem flags(x, y: u16): x.bor(x) + (0 ⊕ y) = y + x { by ring }
+
+theorem clear(x, y: u32): BitVec::bor(0, x) + (y ⊕ 0) = y.bor(0) + x { by ring }

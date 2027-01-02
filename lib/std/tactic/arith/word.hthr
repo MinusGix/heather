@@ -1,0 +1,55 @@
+// Normalize arithmetic on words in the ring of integers modulo 2^n.
+// Read simple bitwise identities first. Leave other bitwise expressions
+// intact as atoms rather than assuming they distribute over arithmetic.
+export import std::tactic::arith::ring;
+export import std::data::bitvec::ring;
+import std::data::bitvec::bits;
+import std::data::bitvec::nat;
+import std::num::int;
+import std::data::list::core;
+
+namespace RingExpr({ n: ℕ }, { xs: List<BitVec(n)> }, { x: BitVec(n) }) {
+    inst fn reads_word_sub(
+        { y: BitVec(n) },
+        inst a: Reads<BitVec(n)>(xs, x),
+        inst b: Reads<BitVec(n)>(xs, y),
+    ) → Reads<BitVec(n)>(xs, x - y) {
+        have ma: a.expr.value(xs) = x := a.means;
+        have mb: b.expr.value(xs) = y := b.means;
+        have h: a.expr.value(xs) + -b.expr.value(xs) = x - y := { rw(ma, mb); BitVec::sub_eq_add_neg(x, y).symm };
+        Reads::mk(RAdd(a.expr, RNeg(b.expr)), h)
+    }
+
+    inst fn reads_word_bor_zero_r(inst a: Reads<BitVec(n)>(xs, x)) → Reads<BitVec(n)>(xs, x.bor(0)) {
+        have h: a.expr.value(xs) = x := a.means;
+        have e: x.bor(0) = x := { rw(BitVec::of_nat_zero(n)); BitVec::bor_zero_r(n, x) };
+        Reads::mk(a.expr, h.trans(e.symm))
+    }
+
+    inst fn reads_word_bor_zero_l(inst a: Reads<BitVec(n)>(xs, x)) → Reads<BitVec(n)>(xs, BitVec::bor(0, x)) {
+        have h: a.expr.value(xs) = x := a.means;
+        have e: BitVec::bor(0, x) = x := { rw(BitVec::of_nat_zero(n)); BitVec::bor_zero_l(n, x) };
+        Reads::mk(a.expr, h.trans(e.symm))
+    }
+
+    inst fn reads_word_bxor_zero_r(inst a: Reads<BitVec(n)>(xs, x)) → Reads<BitVec(n)>(xs, x.bxor(0)) {
+        have h: a.expr.value(xs) = x := a.means;
+        have e: x.bxor(0) = x := { rw(BitVec::of_nat_zero(n)); BitVec::bxor_zero_r(n, x) };
+        Reads::mk(a.expr, h.trans(e.symm))
+    }
+
+    inst fn reads_word_bxor_zero_l(inst a: Reads<BitVec(n)>(xs, x)) → Reads<BitVec(n)>(xs, BitVec::bxor(0, x)) {
+        have h: a.expr.value(xs) = x := a.means;
+        have e: BitVec::bxor(0, x) = x := { rw(BitVec::of_nat_zero(n)); BitVec::bxor_zero_l(n, x) };
+        Reads::mk(a.expr, h.trans(e.symm))
+    }
+
+    inst fn reads_word_bor_self(inst a: Reads<BitVec(n)>(xs, x)) → Reads<BitVec(n)>(xs, x.bor(x)) {
+        have h: a.expr.value(xs) = x := a.means;
+        Reads::mk(a.expr, h.trans(BitVec::bor_self(n, x).symm))
+    }
+
+    inst fn reads_word_bxor_self → Reads<BitVec(n)>(xs, x.bxor(x)) {
+        Reads::mk(RConst(OfNat(0)), BitVec::of_nat_zero(n).trans(BitVec::xor_self(n, x).symm))
+    }
+}

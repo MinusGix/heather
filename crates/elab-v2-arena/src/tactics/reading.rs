@@ -307,7 +307,17 @@ impl Elab<'_, '_> {
     fn given_places(&mut self, rule: &Rule, levels: &[u32], given: &[E]) -> Result<(u32, Option<Vec<Option<E>>>)> {
         let ls = self.a.levels.list(rule.levels.iter().map(|&i| levels[i]).collect())?;
         let mut places = vec![None; rule.parts.len()];
-        for (shape, &x) in rule.given.iter().zip(given) { if !self.fits_shape(shape, x, ls, &mut places, false)? { return Ok((ls, None)) } }
+        for (shape, &x) in rule.given.iter().zip(given) {
+            // A rule for `BitVec(n)` also reads a term of type `u32`. Look
+            // through an alias on a class argument only when the written
+            // application didn't match. It may have filled some places.
+            let before = matches!(shape, Shape::App(..)).then(|| places.clone());
+            if self.fits_shape(shape, x, ls, &mut places, false)? { continue }
+            let Some(old) = before else { return Ok((ls, None)) };
+            places = old;
+            let y = self.a.whnf(self.module, x, 0)?;
+            if y == x || !self.fits_shape(shape, y, ls, &mut places, false)? { return Ok((ls, None)) }
+        }
         Ok((ls, Some(places)))
     }
 
