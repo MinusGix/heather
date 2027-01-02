@@ -1,4 +1,4 @@
-"""Check edits to the activate contract against the same loaded modules."""
+"""Check edits to record contracts against the same loaded modules."""
 
 import argparse
 from itertools import permutations
@@ -13,6 +13,7 @@ from k1 import HERE, ROOT, check, require, verify_replay
 from lift_libuv import save
 from rapid import EXAMPLES, slice_proof
 from read import sha256
+from record_text import read
 from record_proof import PREFIX
 
 
@@ -131,6 +132,16 @@ def object_edits(client, labels=CALLS):
             return f"object{k}_{name}", "namespace " + body, marker
         yield change("start", r"(::object, )(\d+),", lambda m: m[1] + str(int(m[2]) + 1) + ",", "type mismatch")
         yield change("extent", r"(::object, \d+, )(\d+),", lambda m: m[1] + str(int(m[2]) - 1) + ",", "type mismatch")
+        if "by c_dispatch(" in scope:
+            yield change("old", r"c_dispatch\(old_file,", "c_dispatch(new_file,", "type mismatch")
+            yield change("root", r'a, b"p", ', 'a, b"data", ', "type mismatch")
+            yield change("no_events", r"observed\.events\(v\)", "[]", "type mismatch")
+            yield change("fields", r"(?:description|Request::fields)\(model, a(?:, x)?\)", "[]", "type mismatch")
+            if "describes(a)" in scope:
+                yield change("wrong_input", r"describes\(a\)", "reordered(a)", "type mismatch")
+            else:
+                yield change("wrong_input", r"activate_before\(a, x\)", "activate_after(a, x)", "type mismatch")
+            continue
         yield change("old", "old_file", "new_file", "type mismatch")
         yield change("arg", r"Option::some_inj\(done\)", "p", "type mismatch")
         yield change("uninit", "⟨init, Triv⟩", "⟨Triv, Triv⟩", "type mismatch")
@@ -148,14 +159,27 @@ def verify(folder):
     report = json.loads((folder / "report.json").read_text())
     client = folder / "client.hthr"
     require(report["entry"] == client.name and set(report["models"]) == {"lp64", "llp64"},
-            "expected an activate client on both data models")
-    for k in ("before", "after"):
-        require(report["inputs"][k] == sha256((HERE / "record" / f"{k}.c").read_bytes()), k)
+            "expected a record client on both data models")
     inputs = report["client"]["inputs"]
     objects = report["objects"]
-    named = inputs["client"]["sha256"] == sha256((HERE / "record/activate.inc").read_bytes())
+    source = HERE / "record"
+    packet = inputs["client"]["sha256"] == sha256((source / "packet.inc").read_bytes())
+    require(report["inputs"]["before"] != report["inputs"]["after"], "identical benchmark inputs")
+    order = {}
+    for k in ("before", "after"):
+        path = (source / "packet" if packet else source) / f"{k}.c"
+        data = path.read_bytes()
+        require(report["inputs"][k] == sha256(data), k)
+        order[k] = read(data).paths
+    require(order["before"] != order["after"] == order["before"][::-1],
+            "expected the benchmark to reverse the field order")
+    named = packet or inputs["client"]["sha256"] == sha256((source / "activate.inc").read_bytes())
     labels = CALLS
-    if named:
+    if named and objects and inputs["client_2"]["sha256"] == sha256((source / "dispatch_imports.inc").read_bytes()):
+        files = dict(client="packet.inc" if packet else "activate.inc", client_2="dispatch_imports.inc",
+                     each_object="packet_call.inc" if packet else "activate_dispatch.inc")
+    elif named:
+        require(not packet, "expected the compiled packet example")
         files = {"client": "activate.inc"}
         if objects:
             files.update(client_2="activate_imports.inc", each_object="activate_call.inc")
@@ -266,7 +290,7 @@ def replay_orders(out, client, cases):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("folder", type=Path, help="output of record_edits.py with an activate client")
+    cli.add_argument("folder", type=Path, help="output of record_edits.py with an activate or packet client")
     cli.add_argument("--out", required=True, type=Path, help="fresh directory in the checkout")
     try:
         args = cli.parse_args()

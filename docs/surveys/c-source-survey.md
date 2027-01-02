@@ -2732,6 +2732,19 @@ proposals, with no change to the priority of other work.
 | Proof authoring and checking | Typed positions, the statement compiler, [loop rules](../../examples/c/reductions.hthr), the arena checker and the smaller independent kernel | Generate proof obligations per statement, with source locations. Factor word arithmetic from control flow and share computations in conversion. Independently recheck both the small models and the large proofs. |
 | Cross-system reuse | [The K1 trust boundary](../trust-base.md) and the [export proposal](../../work/export-proofs.md) | Begin by aligning a single expression, a load and a loop step in two systems. A portable certificate needs a checked interpreter or sound translation in the receiving system and an assumptions report. An exported Rocq term cannot be cited in Heather today. |
 
+An authoring test comes from [`c_dispatch`](../../examples/c/tactic/dispatch.hthr).
+It checks the ABI argument, source contract, instruction requests and
+return in one application. The proof can share the
+[byte coverage argument](../../examples/c/tactic/coverage.hthr) with
+`c_inspect`. A default proof argument currently cannot invoke a
+user theorem with the earlier arguments of its enclosing declaration.
+It would be useful to let a checked default such as
+`by c_inspect(h, cert, actual)` run after the caller has supplied those
+arguments. The test is to keep the same surface call, blame the first
+uncovered byte on the actual caller, and replay both exports in K1.
+[Current edit costs](../../examples/c/record/README.md#time-a-complete-caller-proof)
+give a baseline including the cold start.
+
 One [reproducible cost](../../issues/x86-closed-decoder-consumer.md)
 appears between reading an instruction and using it. Heather can derive
 the instructions of GCC's IPv6 guard from bytes alone. The execution

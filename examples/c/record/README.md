@@ -523,6 +523,93 @@ Both kernels replayed 1,862 entries for the source proofs and the
 coverage results. See [the interval argument](../tactic/README.md#find-the-missing-byte)
 for the address bounds needed to turn a missing offset into a proof.
 
+## Find the destination from the C signature
+
+The [packet setter](packet/before.c) takes four arguments. Its
+destination pointer is **third**. The [edit](packet/after.c) reverses
+all three assignments. The [caller](packet_call.inc) writes the
+following line once per source, with no register names, offsets, store
+order or field widths.
+
+```heather
+by c_dispatch(old_file, describes(a), observed.requests(v))
+```
+
+The [contract](packet.inc) specifies the final values of `p->kind`,
+`p->length` and `p->data` from the arguments. It uses the width of
+`unsigned long` in the selected model. There is no premise on the
+previous contents of any of those fields. The caller supplies the
+argument binding for the declared parameters.
+
+| What the compiler must implement | Linux x86-64 | Windows x64 |
+| --- | --- | --- |
+| `p` | RDX | R8 |
+| `p->kind = kind` | 4 bytes from EDI at offset 0 | 4 bytes from ECX at offset 0 |
+| `p->length = length` | 8 bytes from RSI at offset 8 | 4 bytes from EDX at offset 4 |
+| `p->data = data` | 8 bytes from RCX at offset 16 | 8 bytes from R9 at offset 8 |
+| Bytes following `kind` | Four padding bytes outside the write grant | Start of `length` |
+| Return | Read 8 bytes at RSP | Read 8 bytes at RSP |
+
+In particular the upper bits of a register holding a four-byte
+argument are unconstrained. On Windows the instruction `4d 89 48 08`
+[extends both registers](../decode/README.md#decode-an-argument-store).
+It transfers R9 to the slot beginning at R8 + 8. The first two
+arguments cannot supply the address of that slot.
+
+```sh
+python3 examples/c/record_edits.py examples/c/record/packet/before.c \
+  examples/c/record/packet/after.c --out target/packet --compile all \
+  --require-both --controls --client examples/c/record/packet.inc \
+  --client examples/c/record/dispatch_imports.inc \
+  --each-object examples/c/record/packet_call.inc --prove-each before --prove-each after
+```
+
+[`c_parameter`](../tactic/position.hthr) pairs the parameters with the
+ABI registers in order. It checks that the chosen name designates a
+record root. [The controls](../record_checks.py) put two parameters of
+the same pointer type into the same signature. Selecting the register
+for the other one fails even though their pointee types agree.
+
+[`c_dispatch`](../tactic/dispatch.hthr) uses that address for two
+different proofs. To apply [the result](dispatch.hthr), give it the
+allocation space, the memory representation, the interface, a proof
+that the source declares it and the actual argument binding.
+
+* `accesses` describes the ordered data requests. The field reads
+  cover the named counters exactly. The writes cover the named fields
+  exactly, and the final stack read is separate. For `describe` the
+  counter set is empty.
+* `returns` needs the usual [entry conditions](ready.hthr), including
+  loaded code, a valid call, a live writable C object, a matching
+  memory and the named byte rights clear of the return word. Supply
+  old values only for counter updates. It proves an eventual return,
+  the typed values, the corresponding machine bytes and preservation
+  outside the write set.
+
+A single proof can therefore accept different instruction counts and
+orders. Access order itself remains visible in `observed.events(v)`.
+These examples concern sequential, ordinary memory and arguments
+passed in registers.
+
+We checked each object against both C files. The Windows builds use
+MinGW GCC, MinGW Clang and Clang targeting the MSVC ABI. The Linux
+builds use GCC and Clang. Two of the ten queue objects use the
+[extracted definitions](#check-libuvs-queue-initializer).
+
+| Function | Source and object pairs | Arena entries | Selected roots | Entries in both kernels | Rejected controls |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [`describe`](packet_call.inc) | 20 | 30,010 | 176 | 15,118 | 148 |
+| [`activate`](activate_dispatch.inc) | 20 | 30,045 | 178 | 15,308 | 156 |
+| [`uv__queue_init`](../queue_return.py) | 20 | 32,602 | 277 | 15,533 | 166 |
+
+These are three runs with shared dependencies. The roots include the
+applications along with their source and object certificates. Both
+kernels checked the selected proofs with no axioms, unfinished
+declarations or dependent gaps. All five compiler configurations for `describe` wrote
+the fields in source order for each input, so all five machine traces
+reversed the three writes after the edit. The same return contract
+held for both orders.
+
 ## State a caller's contract once
 
 Suppose a caller knows only the old count `x`. After `activate(p, done)`,
@@ -752,6 +839,40 @@ with all 40 theorems took 1.08 seconds to check. Its export matched
 the standalone proof byte for byte. Export and reference replay are
 outside these timings.
 
+### Time a complete caller proof
+
+The [packet example](#find-the-destination-from-the-c-signature) and
+the [counter example](activate_dispatch.inc) use identical
+[`c_dispatch`](../tactic/dispatch.hthr) rules. To compare their costs,
+build `target/packet` above and run the following commands.
+
+```sh
+python3 examples/c/record_edits.py examples/c/record/before.c \
+  examples/c/record/after.c --out target/dispatch --compile all \
+  --require-both --controls --client examples/c/record/activate.inc \
+  --client examples/c/record/dispatch_imports.inc \
+  --each-object examples/c/record/activate_dispatch.inc --prove-each before --prove-each after
+python3 examples/c/record_trials.py target/dispatch --out target/dispatch-edits
+python3 examples/c/record_trials.py target/packet --out target/packet-edits
+```
+
+Each [trial](../record_trials.py) checks that the two source files have
+distinct hashes and reversed lists of field destinations. The editor
+keeps the source, object and contract proofs loaded, then checks one
+application at a time. Each application proves both exact access sets
+and the return. These are warm arena measurements. The full reference
+replay is a separate check.
+
+| Example | Shared entries | Open | Applications | Median edit | Rejected edits | Repair and export |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `activate` | 30,005 | 20.18 s | 20 | 161.5 ms | 70 | 1.15 s |
+| `describe` | 29,970 | 21.71 s | 20 | 107.9 ms | 70 | 0.46 s |
+
+The controls change the offset, extent, source file, parameter, event
+list, field list or source certificate. Both final exports matched the
+original standalone checks byte for byte. The edit counts are separate
+from the incorrect layout, metadata and trace checks above.
+
 ## Check libuv's queue initializer
 
 Run at the repository root with a fresh output directory. Set `LIBUV` to
@@ -834,15 +955,16 @@ The caller does not name a layout, a size or an initial value for
 either link. `old_links` checks this specification against the first
 file. `new_links` transfers it through the revision. For each object,
 `old_call` and `new_call` prove the two source reads and corresponding
-machine values after return. The following proof works for every build.
+machine values after return. [The generated proofs](../queue_return.py)
+use [the same tactic as the four-argument setter](#find-the-destination-from-the-c-signature).
 
 ```heather
-λ own v s a m map start live q =>
-    by c_named_call(old_file, old_links(a), start, live, Triv, ⟨q, Triv⟩, q)
+by c_dispatch(old_file, old_links(a), observed.requests(v))
 ```
 
-This proof checks the two logical pointer updates against fields in the
-declaration. For GCC, the separate [instruction proof](../tactic/fuse.hthr)
+The caller specializes this rule to the declared interface and the
+argument `q`. Its `accesses` component relates the two logical pointer
+updates to the bytes the instructions write. For GCC, the separate [instruction proof](../tactic/fuse.hthr)
 combines their permissions for the vector store. The ring proof above
 gives the abstract data structure invariant.
 
@@ -863,6 +985,7 @@ discharge that premise.
 |---|---|---|
 | `objects.hthr`, `old_with` and `new_with` | The source and object certificates for any proof of [`Program::Rule(lines)`](../object/follow.hthr) for those instructions | Both |
 | `client.hthr`, `before_with` and `after_with` | All 20 complete caller postconditions under that same rule | Both |
+| `old_dispatch` and `new_dispatch` | Joint call and request proof with `q` resolved by name. `old_call` and `new_call` apply it to a live queue | Both |
 | `inspect_before` and `inspect_after` | [Exact request bytes for both source contracts](#match-the-machine-requests-to-the-c-fields) | Both |
 | `Program::rule` | Supply the rule for arbitrary code using the library theorem [`Program::follow`](../../../lib/x86/Thread/Program.hthr) | Both |
 | `old_file`, `new_file`, `before` and `after` | Apply that rule, leaving only the caller premises above | Both |
@@ -870,9 +993,9 @@ discharge that premise.
 The rule converts a placed, decoded program and a proof of all its
 path obligations into `Eventually`. It works for every placement,
 start state and postcondition. It knows nothing about queues or C.
-Including the field contracts, the arena replayed 32,517 entries
-in `proof/client.k1`. The 257 named results in `proof/report.json`
-select 15,468 entries in `proof/client/proof.k1`. Both kernels replayed
+Including the field contracts, the arena replayed 32,602 entries
+in `proof/client.k1`. The 277 named results in `proof/report.json`
+select 15,533 entries in `proof/client/proof.k1`. Both kernels replayed
 that file with zero axioms, unfinished declarations or dependent gaps.
 Inspect `proof/client/slots.tsv` to see which declarations support the
 proof. The [cost breakdown](../../../issues/small-kernel-c-loops.md#the-machine-rule-for-a-complete-call)

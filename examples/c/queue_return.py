@@ -10,7 +10,7 @@ import self::objects;
 import examples::c::queue::initialized;
 import examples::c::queue::empty_links;
 import examples::c::record::transfer;
-import examples::c::tactic::inspect;
+import examples::c::tactic::dispatch;
 import examples::c::tactic::effect;
 import examples::c::tactic::rights;
 import std::core::option;
@@ -58,14 +58,28 @@ def instance(s):
         {image(s)}
     }}
 
+    theorem old_dispatch(a: Args, v: View):
+        Named::Dispatch({t}, Old::Expanded::file, selected, old_file.machine.code.lines,
+            a, b"q", Links::Queue::empty_links(a), v, observed.events(v))
+    {{
+        by c_dispatch(old_file, old_links(a), observed.requests(v))
+    }}
+
     theorem old_call: Links::Queue::ByName({t}, Old::Expanded::file, selected) {{
         λ own v s a m map start live q =>
-            by c_named_call(old_file, old_links(a), start, live, Triv, ⟨q, Triv⟩, q)
+            old_dispatch(a, v, s, map, interface, old.signature_of(declared), arg(s, map, a, v, q)).returns(own, m, start, live, Triv)
+    }}
+
+    theorem new_dispatch(a: Args, v: View):
+        Named::Dispatch({t}, New::Expanded::file, selected, new_file.machine.code.lines,
+            a, b"q", Links::Queue::empty_links(a), v, observed.events(v))
+    {{
+        by c_dispatch(new_file, new_links(a), observed.requests(v))
     }}
 
     theorem new_call: Links::Queue::ByName({t}, New::Expanded::file, selected) {{
         λ own v s a m map start live q =>
-            by c_named_call(new_file, new_links(a), start, live, Triv, ⟨q, Triv⟩, q)
+            new_dispatch(a, v, s, map, interface, new.signature_of(declared), arg(s, map, a, v, q)).returns(own, m, start, live, Triv)
     }}
 
     theorem inspect_before(a: Args, v: View):
@@ -118,7 +132,8 @@ def proof(models, samples):
     for s in samples:
         parts.append(instance(s))
         roots.append(scope(s) + "::within")
-        names = ("before_with", "after_with", "before", "after", "old_call", "new_call", "inspect_before", "inspect_after")
+        names = ("before_with", "after_with", "before", "after", "old_call", "new_call",
+                 "old_dispatch", "new_dispatch", "inspect_before", "inspect_after")
         roots.extend(scope(s) + "::" + key for key in names)
     return "\n\n".join(parts) + "\n", roots
 
