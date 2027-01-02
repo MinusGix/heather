@@ -139,6 +139,8 @@ struct Graph<'p> {
     behind: Vec<usize>,
     receipts: Vec<(Hash, Option<Receipt>)>,
     previous: Vec<Option<Receipt>>,
+    /// The starting point of this run's deltas, before any receipt is updated in place.
+    prior_offers: Vec<Option<Offer>>,
     deltas: Vec<Option<Arc<Delta>>>,
     case_b_skipped: Vec<bool>,
     /// How many imports have not yet said what they offer.
@@ -193,14 +195,16 @@ impl<'p> Graph<'p> {
         let n = order.len();
         let mut receipts = Vec::with_capacity(n);
         let mut previous = Vec::with_capacity(n);
+        let mut prior_offers = Vec::with_capacity(n);
         for name in &order {
             let (text, valid, prev) = receipts_in.remove(name).expect("every text was read");
+            prior_offers.push(valid.as_ref().or(prev.as_ref()).map(|r| r.offer));
             receipts.push((text, valid));
             previous.push(prev);
         }
         Self {
             unsettled: imports.iter().map(Vec::len).collect(),
-            order, place, all, all_imports, imports, users, behind, receipts, previous,
+            order, place, all, all_imports, imports, users, behind, receipts, previous, prior_offers,
             deltas: vec![None; n],
             case_b_skipped: vec![false; n],
             offers: vec![None; n],
@@ -213,6 +217,27 @@ impl<'p> Graph<'p> {
             Dep::Local(idx) => (self.order[idx], self.offers[idx].expect("settled first")),
             Dep::Base(name, offer) => (name, offer),
         }).collect()
+    }
+
+    /// A separate check may already have updated an import without
+    /// checking this module. Only apply a change to the offer it starts at.
+    fn same_start(&self, i: usize, old: &Receipt) -> bool {
+        let mut prior = Vec::with_capacity(self.all_imports[i].len());
+        for dep in &self.all_imports[i] {
+            let (name, offer) = match *dep {
+                Dep::Local(idx) => (self.order[idx], self.prior_offers[idx]),
+                Dep::Base(name, offer) => (name, Some(offer)),
+            };
+            // An edit can add an import. Omit genuinely new dependencies
+            // when reconstructing the old stamp. The stamp checks both
+            // the order and the entire list of direct imports.
+            if old.text != self.receipts[i].0 && old.own().is_some_and(|o| !o.dependencies.iter().any(|d| d == name)) {
+                continue
+            }
+            let Some(offer) = offer else { return false };
+            prior.push((name, offer));
+        }
+        old.matches(receipt::stamp(self.order[i], old.text, &prior))
     }
 
     fn merge_import_deltas(&self, i: usize) -> Option<Arc<Delta>> {
@@ -269,9 +294,9 @@ impl<'p> Graph<'p> {
                 next.extend(self.settle(i, offer));
                 continue
             }
-            if !self.all && self.receipts[i].1.is_some()
+            if !self.all && let Some(old) = self.receipts[i].1.as_ref()
                 && let Some(delta) = self.merge_import_deltas(i)
-                && self.receipts[i].1.as_ref().unwrap().can_skip(&delta, &offered)
+                && old.can_skip(&delta, &offered) && self.same_start(i, old)
             {
                 let deps_changed = !delta.new_dep_modules.is_empty() || !delta.removed_dep_modules.is_empty();
                 let updated_deps = if deps_changed {
@@ -510,6 +535,7 @@ impl<'p> Graph<'p> {
             if !self.all {
                 self.deltas[i] = match &self.previous[i] {
                     Some(old) if old.offer == offer => None,
+                    Some(old) if !self.same_start(i, old) => Some(Arc::new(Delta::unknown())),
                     Some(old) => match (old.own(), receipt.own()) {
                         (Some(old_own), Some(new_own)) => {
                             let diff = self.diff_opened(i, old_own, new_own, seg, done);

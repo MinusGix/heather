@@ -370,6 +370,36 @@ fn the_cache_knows_what_comes_with_a_type() {
     assert!(check("cache").unwrap().is_empty());
 }
 
+// The last check of a dependency can be newer than the last check of
+// its user. A harmless edit on another edge does not explain both.
+#[test]
+fn partial_checks_do_not_hide_an_earlier_edit() {
+    for through_facade in [false, true] {
+        let p = Project::new("partial-checks");
+        p.write("left", "fn read() → Nat { 1 }\n");
+        p.write("right", "fn unused() → Nat { 0 }\n");
+        let top = if through_facade {
+            p.write("mid", "export import left;\nimport right;\n");
+            "import mid;"
+        } else {
+            "import left;\nimport right;"
+        };
+        p.write("top", &format!("{top}\ntheorem sees: read() == 1 {{ Refl() }}\n"));
+        p.check("top");
+        p.write("left", "fn read() → Nat { 2 }\n");
+        p.check("left");
+        p.write("right", "fn unused() → Nat { 0 }\ntheorem spare(x: Nat): x == x { Refl() }\n");
+        if through_facade {
+            // Force a fresh facade, whose own new declaration is unrelated.
+            p.write("mid", "export import left;\nimport right;\nfn another → Nat { 3 }\n");
+        }
+        let error = |cache| p.run(|dir, files| check_files(dir, files), cache, "top").err();
+        let cold = error("cold").expect("the result has changed");
+        assert!(cold.contains("Refl"), "{cold}");
+        assert_eq!(error("cache").as_ref(), Some(&cold), "through facade: {through_facade}");
+    }
+}
+
 #[test]
 fn new_theorem_leaves_importers_and_facades_closed() {
     let p = Project::new("new-theorem-skip");
