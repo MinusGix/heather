@@ -7,6 +7,7 @@ from k1 import check, require
 from rapid import slice_proof
 import record_client
 import record_infer
+import record_questions
 from record_proof import PREFIX, client
 from record_text import read
 
@@ -307,6 +308,42 @@ namespace C::Source::Records::Comparison::LP64 {
     return len(rejected) + 1
 
 
+def questions(tmp):
+    """Resolve the same question against each revision. No compiler or editor required."""
+    out = tmp / "questions"
+    out.mkdir()
+    first = read(change(b"head->count++;head->next=tail;"))
+    second = read(change(b"head->next=tail;head->count++;"))
+    module, roots = client(first, second, {"lp64": PROPOSAL}, selectors=True)
+    (out / "comparison.hthr").write_text(module)
+    p = record_infer.propose(first, "lp64", PROPOSAL)
+    parts, names, summary = record_infer.proof({"lp64": p}, True, [])
+    (out / "contracts.hthr").write_text(parts["contracts.hthr"])
+    ctx = record_questions.Context.load("lp64", summary["lp64"], [])
+    top = record_questions.header(False)
+    good = top
+    roots.extend(names)
+    for i, q in enumerate(("head->count == old + 1", "head->next == tail")):
+        body, goals = record_questions.buffer(q, i, [ctx], True)
+        require(len(goals) == 2, goals)
+        roots.extend(goals)
+        good += body
+    path, wire = out / "answers.hthr", out / "answers.k1"
+    path.write_text(good)
+    check(path, wire=wire, seconds=900, arena_fuel=3_000_000_000)
+    slice_proof(path, wire, roots, allow_partial=False, ref_fuel=250_000_000)
+    bad, names = top, []
+    for i, q in enumerate(("head->count == old-1", "head->next == head", "head->next == 0",
+                           "head->count == old+2", "head->next == old+1", "head->count == 4294967296")):
+        body, _ = record_questions.buffer(q, i, [ctx], True)
+        name = f"prediction{i}"
+        names.append(name)
+        bad += body.split("\n\n", 1)[0].replace("theorem resolve(", f"theorem {name}(") + "\n"
+    errors = refuses(out / "wrong.hthr", bad, names, marker="c_predict")
+    require(all("there is no instance" in e for e in errors), errors)
+    return len(names)
+
+
 def parameters(tmp):
     """Two record parameters have the same type. Only their names distinguish their roles."""
     code = """import self::nodes;
@@ -505,4 +542,4 @@ def exercise(tmp):
         errors = refuses(tmp / f"{goal}.hthr", code, goal, marker="c_record_body")
         require(f"assignment {position}" in errors[0], errors)
     return (len(cases) + len(invalid) + schedule(tmp) + linkage(tmp) + effects(tmp)
-            + contracts(tmp) + members(tmp) + clients(tmp) + parameters(tmp) + inference(tmp) + preserved(tmp))
+            + contracts(tmp) + members(tmp) + clients(tmp) + parameters(tmp) + inference(tmp) + preserved(tmp) + questions(tmp))

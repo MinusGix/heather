@@ -1,0 +1,83 @@
+// Interpret a proposed value in the function's own scope. Keep an
+// actual typed read of the old field in a counter prediction.
+export import self::source_result;
+export import examples::c::record::expect;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Records::Named {
+    class Meaning(f: Interface, a: Args, fs: Fields, q: Text, want: Expect, value: Reading) {
+        proof: (model: DataModel) → (src: Text) → interface_of(model, src) = Some(f)
+            → (m: Store::Pointers::Heap) → Initial(model, src, a, m, fs)
+                → Matches(model, src, a, m, q, want, value),
+    }
+
+    inst fn argument_value(
+        { f: Interface },
+        { a: Args },
+        { fs: Fields },
+        { q, name: Text },
+        { value: Reading },
+        inst resolve: Tactic::Query::Found(argument(f, a, name), value),
+    ) → Meaning(f, a, fs, q, Expect::input(name), value) {
+        Meaning::mk(λ _ _ sig _ _ => { rw(Matches, given, sig, Option::bind_ret_l); resolve.eq })
+    }
+
+    inst fn constant_value(
+        { f: Interface },
+        { a: Args },
+        { fs: Fields },
+        { q: Text },
+        { n: ℕ },
+        { p: Place },
+        { value: Reading },
+        inst read: Tactic::Query::Located(f, q, p),
+        inst resolve: Tactic::Query::Found(numeral(p.snd.kind, n), value),
+        inst check: Tactic::Query::Found(numeral(kind(value), n), value),
+    ) → Meaning(f, a, fs, q, Expect::constant(n), value) {
+        Meaning::mk(λ _ _ _ _ _ => check.eq)
+    }
+
+    inst fn counter_value(
+        { f: Interface },
+        { a: Args },
+        { fs: Fields },
+        { q: Text },
+        { up: Bool },
+        { n, w: ℕ },
+        { x: BitVec(8 * w) },
+        inst prior: Tactic::Query::Pick(before(fs), (q, Init::Input::unsigned(w, x))),
+    ) → Meaning(f, a, fs, q, Expect::delta(up, n), shifted(x, up, n)) {
+        Meaning::mk(λ model src _ m initial =>
+            ⟨w, x, Each::lookup(P := Member(model, src, a, m), initial, prior.at), Refl()⟩)
+    }
+
+    fn Ensures(model: DataModel, src: Text, a: Args, id: Text, fs: Fields, q: Text, want: Expect) → Sort {
+        (s: Store::Space) → (m: Store::Pointers::Heap) → Writable(model, src, a, s, id)
+            → Initial(model, src, a, m, fs)
+            → Answer(model, src, a, s, m, fs, q, want)
+    }
+
+    theorem Predicts::source(
+        { model: DataModel }, { src, id, q: Text }, { a: Args }, { fs: Fields }, { want: Expect },
+        h: Predicts(model, src, a, fs, q, want),
+        cert: Certified(model, src, a, id, fs),
+    ): Ensures(model, src, a, id, fs, q, want) {
+        λ s m live init => {
+            have result := cert.execute(live, init);
+            Answer::mk(result, h.value, h.meaning(m, init),
+                Each::lookup(P := Member(model, src, a, result.out), result.fields, h.found))
+        }
+    }
+}
+
+theorem c_predict(
+    { model: C::DataModel }, { src, q: C::Source::Text }, { f: C::Source::Records::Interface },
+    { a: C::Source::Records::Args }, { fs: C::Source::Records::Named::Fields },
+    { want: C::Source::Records::Named::Expect }, { value: C::Source::Records::Reading },
+    sig: C::Source::Records::interface_of(model, src) = Some(f),
+    inst expected: C::Source::Records::Named::Meaning(f, a, fs, q, want, value),
+    inst pick: C::Tactic::Query::Pick(C::Source::Records::Named::after(fs), (q, value)),
+): C::Source::Records::Named::Predicts(model, src, a, fs, q, want) {
+    C::Source::Records::Named::Predicts::mk(value, pick.at, expected.proof(model, src, sig))
+}

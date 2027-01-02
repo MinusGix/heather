@@ -1,0 +1,70 @@
+// Resolve an expectation once per source. A proof for any of its
+// compiled calls now needs only that resolution and the dispatch.
+export import self::predict;
+export import self::read_result;
+export import examples::c::record::dispatch;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Source::Records::Named {
+    struct Response(t: Object::Target, src: Text, a: Args, id: Text, fs: Fields,
+        s: Store::Space, m: Store::Pointers::Heap, map: Object::Transfer::Layout(s), v: View,
+        q: Text, want: Expect, u: View) {
+        value: Reading,
+        matches: Matches(Call::model(t), src, a, m, q, want, value),
+        actual: ReadBack(t, src, a, id, fs, s, m, map, v, q, value, u),
+    }
+
+    struct AnswersAt(t: Object::Target, src: Text, image: Call::Image, code: x86::Thread::Path::Code,
+        a: Args, id: Text, fs: Fields, v: View, xs: List<Object::Straight::Access>, q: Text, want: Expect,
+        s: Store::Space, map: Object::Transfer::Layout(s)) {
+        call: AtCall(t, src, image, code, a, id, fs, v, xs, s, map),
+        returns: (own: Rights) → (m: Store::Pointers::Heap)
+            → Ready(t, src, image, map.at(a.base(id)), fs, s, m, map, own, v)
+                → Writable(Call::model(t), src, a, s, id)
+                → Initial(Call::model(t), src, a, m, fs)
+                → Eventually(own, Response(t, src, a, id, fs, s, m, map, v, q, want), v),
+    }
+
+    fn Answers(
+        t: Object::Target,
+        src: Text,
+        image: Call::Image,
+        code: x86::Thread::Path::Code,
+        a: Args,
+        id: Text,
+        fs: Fields,
+        v: View,
+        xs: List<Object::Straight::Access>,
+        q: Text,
+        want: Expect,
+    ) → Sort(1) {
+        (s: Store::Space) → (map: Object::Transfer::Layout(s)) → (f: Interface)
+            → interface_of(Call::model(t), src) = Some(f)
+                → Call::Input::Arguments(map, f, a, t, v)
+                → AnswersAt(t, src, image, code, a, id, fs, v, xs, q, want, s, map)
+    }
+
+    theorem Predicts::run(
+        { t: Object::Target }, { src, id, q: Text }, { image: Call::Image }, { code: x86::Thread::Path::Code },
+        { a: Args }, { fs: Fields }, { v: View }, { xs: List<Object::Straight::Access> }, { want: Expect },
+        h: Predicts(Call::model(t), src, a, fs, q, want),
+        dispatch: Dispatch(t, src, image, code, a, id, fs, v, xs),
+    ): Answers(t, src, image, code, a, id, fs, v, xs, q, want) {
+        λ s map f sig args => {
+            have call := dispatch(s, map, f, sig, args);
+            AnswersAt::mk(call, λ own m start live init => {
+                have back := call.returns(own, m, start, live, init);
+                have read := c_read_return(back, pick := Tactic::Query::Pick::mk(h.found));
+                Eventually::weaken(own := own, v := v,
+                    P := ReadBack(t, src, a, id, fs, s, m, map, v, q, h.value),
+                    Q := Response(t, src, a, id, fs, s, m, map, v, q, want), read,
+                    λ _ member => Response::mk(h.value, h.meaning(m, init), member))
+            })
+        }
+    }
+}

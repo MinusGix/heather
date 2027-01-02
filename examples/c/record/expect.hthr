@@ -1,0 +1,74 @@
+// The right side of a postcondition can name an input, refer to
+// the entry value, or give the exact value of a small constant.
+export import self::certified;
+import std::core::option;
+import std::data::bitvec::ring;
+import std::data::list::list;
+import std::data::list::annotate;
+import std::num::nat;
+
+namespace C::Source::Records::Named {
+    inductive Expect {
+        input(name: Text),
+        constant(n: ℕ),
+        delta(up: Bool, amount: ℕ),
+    }
+
+    fn argument(f: Interface, a: Args, name: Text) → Option<Reading> {
+        let p <- Init::unique(f.scope(a.words).inputs, λ e => e.fst == name);
+        match p.snd {
+            pointer(ty, key) => Some(Init::Input::pointer(ty, f.env(a).value(key))),
+            tag(ty, x) => Some(Init::Input::tag(ty, x)),
+            unsigned(n, x) => Some(Init::Input::unsigned(n, x)),
+        }
+    }
+
+    fn given(model: DataModel, src: Text, a: Args, name: Text) → Option<Reading> {
+        let f <- interface_of(model, src);
+        argument(f, a, name)
+    }
+
+    fn numeral(k: Init::Kind, n: ℕ) → Option<Reading> {
+        match k {
+            pointer(ty) => if n == 0 { Some(Init::Input::pointer(ty, None)) } else { None },
+            tag(ty) => if n < 2 ^ 32 { Some(Init::Input::tag(ty, BitVec::of_nat(n))) } else { None },
+            unsigned(w) => if n < 2 ^ (8 * w) { Some(Init::Input::unsigned(w, BitVec::of_nat(n))) } else { None },
+        }
+    }
+
+    fn shifted({ w: ℕ }, x: BitVec(8 * w), up: Bool, n: ℕ) → Reading {
+        let d: BitVec(8 * w) := BitVec::of_nat(n);
+        Init::Input::unsigned(w, if up { x + d } else { x - d })
+    }
+
+    fn Matches(
+        model: DataModel,
+        src: Text,
+        a: Args,
+        m: Store::Pointers::Heap,
+        q: Text,
+        want: Expect,
+        value: Reading,
+    ) → Sort {
+        match want {
+            input(name) => given(model, src, a, name) = Some(value),
+            constant(n) => numeral(kind(value), n) = Some(value),
+            delta(up, n) => ∃ w: ℕ, ∃ x: BitVec(8 * w),
+                Member(model, src, a, m, q, Init::Input::unsigned(w, x)) ∧ value = shifted(x, up, n),
+        }
+    }
+
+    struct Predicts(model: DataModel, src: Text, a: Args, fs: Fields, q: Text, want: Expect) {
+        value: Reading,
+        found: (q, value) ∈ after(fs),
+        meaning: (m: Store::Pointers::Heap) → Initial(model, src, a, m, fs) → Matches(model, src, a, m, q, want, value),
+    }
+
+    struct Answer(model: DataModel, src: Text, a: Args, s: Store::Space, m: Store::Pointers::Heap,
+        fs: Fields, q: Text, want: Expect) {
+        result: Done(model, src, a, s, m, fs),
+        value: Reading,
+        matches: Matches(model, src, a, m, q, want, value),
+        actual: Member(model, src, a, result.out, q, value),
+    }
+}
