@@ -544,4 +544,4 @@ def exercise(tmp):
         require(f"assignment {position}" in errors[0], errors)
     return (len(cases) + len(invalid) + schedule(tmp) + linkage(tmp) + effects(tmp)
             + contracts(tmp) + members(tmp) + clients(tmp) + parameters(tmp) + inference(tmp) + preserved(tmp) + questions(tmp)
-            + record_chain_checks.exercise(tmp, SOURCE, PROPOSAL))
+            + record_chain_checks.exercise(tmp, SOURCE, PROPOSAL) + record_chain_checks.questions(tmp))

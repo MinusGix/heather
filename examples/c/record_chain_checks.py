@@ -2,12 +2,16 @@
 
 from argparse import Namespace
 from copy import deepcopy
+from pathlib import Path
 
 from field_checks import refuses
 from k1 import check, require
 from rapid import slice_proof
 import record_chain as chain
+from record_caller_proof import caller
 from record_chain_proof import SOURCE, proof
+from record_chain_questions import Caller, buffer, header
+from record_questions import Context
 from record_infer import propose
 from record_proof import PREFIX, client
 from record_text import read
@@ -72,6 +76,53 @@ def forwarding(good):
         ]
     return "\n\n".join([f"namespace {SPACE} {{", *tests, "}\n"]), [
         item.split("(")[0].split()[-1] for item in tests]
+
+
+def questions(tmp):
+    """Update a field, carry another through a call and leave a third alone."""
+    folder = Path(__file__).parent / "record" / "packet"
+    out = tmp / "packet"
+    out.mkdir()
+    args = Namespace(out=out, opt="O2", compile=[], first_object=[], second_object=[])
+    number, wide = ("unsigned", "uint"), ("unsigned", "ulong")
+    pointer, opaque = ("pointer", "Packet"), ("opaque", "void")
+    fields = [dict(name="kind", at=0, type=number), dict(name="length", at=8, type=wide),
+              dict(name="data", at=16, type=opaque)]
+    info = dict(aliases={}, enums={}, records={"Packet": dict(size=24, align=8, fields=fields)})
+    raw = (folder / "before.c").read_bytes().replace(b"    p->data = data;\n", b"")
+    left = unit(out, "set", raw, dict(info, function="describe",
+                params=[("kind", number), ("length", wide), ("p", pointer), ("data", opaque)]))
+    right = unit(out, "advance", (folder / "advance.c").read_bytes(),
+                 dict(info, function="advance", params=[("packet", pointer)]))
+    plans = chain.plan(left, right)
+    _, _, first = left.generate(args, "first", 0, {})
+    right.generate(args, "second", 0, {}, [("packet", "kind")])
+    (out / "chain.hthr").write_text(proof(plans, [], [])[0])
+    (out / "caller.hthr").write_text(caller((folder / "deliver.c").read_bytes(), "deliver", plans)[0])
+
+    ctx = Caller(Context.load("lp64", first["contracts"]["lp64"], ()), "packet", ())
+    top = header(False)
+    good, roots = top, []
+    for i, q in enumerate(("p->length == length + 1", "p->kind == kind", "keep p->data")):
+        body, goals = buffer(q, i, [ctx])
+        good += body
+        roots.extend(goals)
+    path, wire = out / "answer.hthr", out / "answer.k1"
+    path.write_text(good)
+    check(path, wire=wire, arena_fuel=3_000_000_000)
+    slice_proof(path, wire, roots, False, ref_fuel=250_000_000)
+
+    bad, names = top, []
+    for i, q in enumerate(("p->length == length", "p->length == length - 1", "p->length == old + 1",
+                           "p->kind == 3", "p->data == data", "keep p->length", "keep p->kind",
+                           "packet->length == length + 1", "p->length == data + 1")):
+        body, _ = buffer(q, i, [ctx])
+        name = f"post{i}"
+        names.append(name)
+        bad += body.split("\n\n    theorem resolved", 1)[0].replace("theorem solve(", f"theorem {name}(") + "\n}\n"
+    errors = refuses(out / "wrong.hthr", bad, names, marker="c_predict_chain")
+    require(all("there is no instance" in e or "the function can write this field" in e for e in errors), errors)
+    return len(names)
 
 
 def exercise(tmp, source, proposal):

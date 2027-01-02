@@ -20,21 +20,27 @@ def amount(raw):
 
 @dataclass(frozen=True)
 class Question:
-    field: str
+    path: tuple[str, ...]
     want: str | None
+
+    @property
+    def field(self):
+        return selector(self.path)
 
     @classmethod
     def parse(cls, line):
         keep = re.fullmatch(r"keep\s+(\S+)", line)
         if keep:
-            return cls(selector(keep_paths([keep[1]])[0]), None)
+            return cls(keep_paths([keep[1]])[0], None)
         left, sep, right = line.partition("==")
-        require(sep, "use FIELD == INPUT, FIELD == NUMBER, FIELD == old +/- NUMBER, or keep FIELD")
-        q = selector(keep_paths([left.strip()])[0])
+        require(sep, "use FIELD == INPUT, NUMBER, INPUT +/- NUMBER, old +/- NUMBER, or keep FIELD")
+        q = keep_paths([left.strip()])[0]
         rhs = right.strip()
-        delta = re.fullmatch(r"old\s*([+-])\s*([0-9]+)", rhs)
+        delta = re.fullmatch(r"(\w+)\s*([+-])\s*([0-9]+)", rhs)
         if delta:
-            want = f"delta({str(delta[1] == '+').lower()}, {amount(delta[2])})"
+            name, sign, n = delta.groups()
+            args = f"{str(sign == '+').lower()}, {amount(n)}"
+            want = f"delta({args})" if name == "old" else f"offset({symbol(name)}, {args})"
         elif re.fullmatch(r"[0-9]+", rhs):
             want = f"constant({amount(rhs)})"
         else:

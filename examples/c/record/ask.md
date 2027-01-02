@@ -53,11 +53,12 @@ a question silently.
 | `head->next == tail` | A pointer field has the entry argument's value. This includes the pointer target type. |
 | `p->status == 7` | The enum has the indicated numeric value. Unsigned fields also accept constants that fit. Literal zero can denote a null pointer. |
 | `head->pending == old - 1` | There is an initial typed read of this very field. Its final value is the old word minus one modulo the field width. Addition uses the same rule. |
+| `p->length == length + 1` | An unsigned input parameter supplies the starting word. The width comes from the parameter. |
 | `keep p->notify` | Given an initial typed read of this field, the caller gets it back. [Disjointness](README.md#prove-that-a-field-survives-a-call) covers all its bytes. |
 
 Questions use a small assertion language. Write a selector, `==`
-and a declared name, decimal number, or `old` plus or minus a decimal
-number. Decimal inputs range from 0 to 2⁶⁴ − 1. Counter arithmetic
+and a declared name or decimal number. An unsigned input or `old` can
+also have a decimal number added or subtracted. Decimal inputs range from 0 to 2⁶⁴ − 1. Counter arithmetic
 uses the field width. The named inputs and constants retain their
 types. The tool does not apply C's usual arithmetic conversions to
 compare values of different types. `keep` requests a proof that
@@ -77,6 +78,50 @@ existing call proof with its access trace. It proves return with
 both a typed source read and a corresponding machine word. All
 [entry premises](README.md#find-the-destination-from-the-c-signature)
 still apply.
+
+## Ask about a whole caller
+
+[Check the three packet files](../two_calls/README.md#link-the-three-files)
+with `--caller`. You can also start with
+[a saved build](../two_calls/README.md#check-a-saved-build).
+From the repository root, ask about the state at the return from
+[`deliver`](packet/deliver.c).
+
+```sh
+python3 examples/c/record_ask.py target/packet-linked \
+  --out target/delivered --ask 'p->kind == kind' \
+  --ask 'p->length == length + 1' --ask 'p->data == data'
+```
+
+| Question | How the proof gets the answer |
+| --- | --- |
+| `p->length == length + 1` | `describe` stores its `length` argument. `advance` increments that value, modulo 2⁶⁴ on LP64 and 2³² on LLP64. |
+| `p->length == old + 1` | Unproved. `old` names the value at the outer entry. The first call overwrites it before the second call reads the field. |
+| `p->kind == kind` and `p->data == data` | The first call writes both fields. The second call's write misses them, so both values survive it. |
+| `keep p->data` | Unproved for this implementation. Omit the assignment to `data` in `describe` and recheck the caller. Now `keep p->data` succeeds and `p->data == data` is unproved. |
+| `packet->length == length + 1` | Unproved. `packet` is a parameter of `advance`. Use the caller's spelling `p`. |
+
+[`c_alias`](../tactic/predict_chain.hthr) checks that the two names
+pick out the same field, using both interfaces, the shared declarations
+and the proof of the forwarded address. `c_predict_chain` finds a typed
+value either among the last function's results or among the earlier
+values that it preserves. It checks the expectation against the caller's
+arguments and initial heap. A `keep` question instead checks separation
+from the writes of **both** functions.
+
+[The observation](../two_calls/observation.hthr) includes the machine
+representation of the field in the returning thread's memory. The
+[general rule](../two_calls/property.hthr) takes a property of the
+initial heap, final heap and returning machine state. It derives that
+property from the same execution as the outer return. All the
+[entry conditions](../two_calls/library.hthr) still apply.
+
+One pass over the three successful questions checked 37 claims apiece.
+Two were about the source and 35 covered all the linked builds. The
+session opened in 41.0 seconds. The three edits took 244–966 ms each.
+These times exclude the final export and replay. Both kernels checked
+the dependencies of all 111 claims in 17,278 entries. The editor and
+standalone exports matched byte for byte.
 
 ## What to do with a failed question
 

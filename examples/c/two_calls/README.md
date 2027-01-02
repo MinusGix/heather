@@ -252,6 +252,13 @@ Pairing the MinGW GCC caller with `link27` failed after relocation.
 These checks establish compatibility with the selected code. They
 cannot identify the producer of a byte sequence.
 
+## Check a field on return
+
+[Ask the live checker](../record/ask.md#ask-about-a-whole-caller)
+to prove `p->length == length + 1` or `p->data == data` on the
+selected builds. The answer concerns both the final C heap and the
+bytes in machine memory after the two calls.
+
 ## Call the exports
 
 Use the [packet test](../record/packet/observe.c) with these freshly
