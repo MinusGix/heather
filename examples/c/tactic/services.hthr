@@ -1,0 +1,75 @@
+// One interface for a body with locals, a shorter body, or a
+// replacement written directly in Heather. At this boundary callers
+// observe both successful returns and faults, but no local step count.
+export import self::timed;
+import std::core::result;
+import std::core::relation::core;
+import std::data::bitvec::nat;
+import std::data::list::list;
+import std::tactic::ground;
+import std::word;
+
+namespace C {
+    theorem Source::Syntax::Timed::returns(
+        { q: Source::Syntax::Subject }, { f: Function }, { links: Links(f.sig) }, { args: Args(f.sig) }, { steps: ℕ },
+        { value: BitVec(f.sig.result) },
+        t: Source::Syntax::Timed(q, f, links, args, steps, value),
+        name: List<u8>,
+    ): f.linked_service(links, name).returns(args, Ok(value)) {
+        ⟨steps, t.finished⟩
+    }
+
+    theorem Source::Syntax::Timed::refutes(
+        { q: Source::Syntax::Subject }, { f: Function }, { links: Links(f.sig) }, { args: Args(f.sig) }, { steps: ℕ },
+        { value: BitVec(f.sig.result) },
+        t: Source::Syntax::Timed(q, f, links, args, steps, value),
+        expected: BitVec(f.sig.result),
+        bad: value.eq_bit(expected) = false,
+    ): ¬f.Linked(links, args, Ok(expected)) {
+        λ claimed => {
+            have clash := f.linked_unique(links, args, ⟨steps, t.finished⟩, claimed);
+            BitVec::ne_of_eq_bit(f.sig.result, value, expected, bad, by ground(clash))
+        }
+    }
+
+    namespace Service({ d: Prototype }, a, b: Service(d)) {
+        theorem agree_at(
+            args: Inputs(d), { x, y: BitVec(d.result) },
+            left: a.returns(args, Ok(x)),
+            right: b.returns(args, Ok(y)),
+            same: x = y,
+        ): (out: Answer(d)) → (a.returns(args, out) ↔ b.returns(args, out)) {
+            have common: b.returns(args, Ok(x)) := j(same.symm, λ v _ => b.returns(args, Ok(v)), right);
+            λ out => ⟨
+                λ ran => j(a.unique(args, Ok(x), out, left, ran), λ v _ => b.returns(args, v), common),
+                λ ran => j(b.unique(args, Ok(x), out, common, ran), λ v _ => a.returns(args, v), left),
+            ⟩
+        }
+
+        theorem equivalent(
+            all: (args: Inputs(d), out: Answer(d)) → (a.returns(args, out) ↔ b.returns(args, out)),
+        ): RelEquivalent(a.returns, b.returns) {
+            ⟨λ args out => all(args, out).mp, λ args out => all(args, out).mpr⟩
+        }
+
+        fn DifferentAt(args: Inputs(d)) → Sort {
+            ∃ x: BitVec(d.result), ∃ y: BitVec(d.result), a.returns(args, Ok(x))
+                ∧ b.returns(args, Ok(y))
+                ∧ ¬(x = y)
+                ∧ ¬RelEquivalent(a.returns, b.returns)
+        }
+
+        theorem disagree(
+            args: Inputs(d), { x, y: BitVec(d.result) },
+            left: a.returns(args, Ok(x)),
+            right: b.returns(args, Ok(y)),
+            bad: x.eq_bit(y) = false,
+        ): a.DifferentAt(b, args) {
+            have different := BitVec::ne_of_eq_bit(d.result, x, y, bad);
+            ⟨x, y, left, right, different, λ same => {
+                have clash := b.unique(args, Ok(x), Ok(y), same.left(args, Ok(x), left), right);
+                different(by ground(clash))
+            }⟩
+        }
+    }
+}

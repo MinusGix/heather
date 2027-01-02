@@ -1,0 +1,92 @@
+// Check every leaf of a conditional step count. A failure to find
+// this proof is inconclusive: some branches may be unreachable.
+export import self::timed;
+import std::core::bool;
+import std::core::logic;
+import std::core::result;
+import std::num::nat;
+
+namespace C::Flow {
+    inductive Bound {
+        at_most(n: ℕ),
+        at_least(n: ℕ),
+        exactly(n: ℕ),
+    }
+
+    namespace Bound(t: Bound, n: ℕ) {
+        fn Holds → Sort {
+            match t {
+                at_most(k) => n <= k,
+                at_least(k) => k <= n,
+                exactly(k) => n = k,
+            }
+        }
+
+        fn test → Bool {
+            match t {
+                at_most(k) => Nat::le_bool(n, k),
+                at_least(k) => Nat::le_bool(k, n),
+                exactly(k) => Nat::eq_bool(n, k),
+            }
+        }
+
+        theorem reflects: Reflects(t.Holds(n), t.test(n)) {
+            match t {
+                at_most(k) => leb_reflects(n, k),
+                at_least(k) => leb_reflects(k, n),
+                exactly(k) => same_reflects(n, k),
+            }
+        }
+    }
+
+    class Within(t: Bound, n: ℕ) {
+        proof: t.Holds(n),
+    }
+
+    inst fn concrete({ t: Bound }, { n: ℕ }, inst ok: Calculation::Yes(t.test(n))) → Within(t, n) {
+        Within::mk(t.reflects(n).left(ok.eq))
+    }
+
+    inst fn cases(
+        { t: Bound },
+        { p: Bool },
+        { n, m: ℕ },
+        inst left: Within(t, n),
+        inst right: Within(t, m),
+    ) → Within(t, choose(p, n, m)) {
+        Within::mk(match p {
+            true => left.proof,
+            false => right.proof,
+        })
+    }
+}
+
+namespace C::Source::Syntax {
+    fn Satisfies(q: Subject, f: Function, links: Links(f.sig), args: Args(f.sig), b: Flow::Bound) → Sort {
+        ∃ n: ℕ, ∃ x: BitVec(f.sig.result), Timed(q, f, links, args, n, x) ∧ b.Holds(n)
+    }
+
+    theorem Timed::violates(
+        { q: Subject }, { f: Function }, { links: Links(f.sig) }, { args: Args(f.sig) }, { steps: ℕ },
+        { value: BitVec(f.sig.result) },
+        t: Timed(q, f, links, args, steps, value),
+        b: Flow::Bound,
+        bad: b.test(steps) = false,
+    ): ¬Satisfies(q, f, links, args, b) {
+        λ claim => {
+            have ⟨n, x, other, ok⟩ := claim;
+            have same := t.graph(n, Ok(x)).mp(other.finished).left;
+            b.reflects(steps).right(bad, j(same, λ k _ => b.Holds(k), ok))
+        }
+    }
+}
+
+theorem c_budget(
+    { q: C::Source::Syntax::Subject }, { f: C::Function }, { links: C::Links(f.sig) }, { args: C::Args(f.sig) },
+    { steps: ℕ }, { value: BitVec(f.sig.result) },
+    t: C::Source::Syntax::Timed(q, f, links, args, steps, value),
+    b: C::Flow::Bound,
+    inst ok: C::Flow::Within(b, steps),
+): C::Source::Syntax::Satisfies(q, f, links, args, b) {
+    ⟨steps, value, t, ok.proof⟩
+}
