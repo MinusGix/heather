@@ -376,6 +376,10 @@ namespace BvDecide {
         equal_is_agreement(n, x, y).trans(h(n))
     }
 
+    theorem common_result(n: ℕ, x, y, z: BitVec(n), left: x = z, right: y = z): x = y {
+        left.trans(right.symm)
+    }
+
     // An operation that computes to a simpler one, or equals it.
     theorem same_word(
         value: ℕ → ℕ → Bool, n: ℕ, x, y: BitVec(n), w: Wire,

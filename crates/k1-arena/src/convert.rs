@@ -220,8 +220,19 @@ macro_rules! conversions {
                 Ok(ids[&std::ptr::from_ref(&**root)])
             }
             pub fn export(&self, root: ExprId) -> Result<Expr> {
+                self.exporter()(root)
+            }
+
+            /// Export several roots with their common subterms shared.
+            /// The borrow keeps every ID valid for the lifetime of the map.
+            pub fn exporter(&self) -> impl FnMut(ExprId) -> Result<Expr> + '_ {
+                let mut built = HashMap::default();
+                move |root| self.export_with(root, &mut built)
+            }
+
+            fn export_with(&self, root: ExprId, built: &mut HashMap<ExprId, Expr>) -> Result<Expr> {
                 self.validate_ids(&[root])?;
-                let mut built = HashMap::<ExprId, Expr>::default();
+                if let Some(e) = built.get(&root) { return Ok(e.clone()) }
                 let mut stack = vec![root];
                 while let Some(&x) = stack.last() {
                     let n = self.node(x);
@@ -243,7 +254,7 @@ macro_rules! conversions {
                     built.insert(x, k.expr());
                     stack.pop();
                 }
-                Ok(built.remove(&root).unwrap())
+                Ok(built[&root].clone())
             }
         }
     }

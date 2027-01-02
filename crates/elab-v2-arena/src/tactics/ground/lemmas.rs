@@ -67,7 +67,8 @@ impl Ground<'_, '_, '_> {
         let mut needs = vec![];
         let (mut todo, mut seen) = (vec![x], self.walks.start());
         while let Some(x) = todo.pop() {
-            if !seen.insert(x) { continue }
+            // A branch assumption is always a metavariable.
+            if !self.el.a.about[x.index()].holes || !seen.insert(x) { continue }
             self.el.a.tick(0)?;
             let node = self.el.a.get(x);
             if let N::Meta(_) = node && !self.context.contains(&x) && !self.holes.contains(&x) {
@@ -103,7 +104,12 @@ impl Ground<'_, '_, '_> {
             if missing.any(|c| c.is_none_or(|c| c.0 != term)) || s.index.contains_key(&term) || self.truth.contains(&term) { continue }
             if !found.contains(&(term, ty)) && !self.cases_of(term) { found.push((term, ty)); }
         }
-        for (term, ty) in found {
+        'candidate: for (term, ty) in found {
+            // A previous branch may have split on a test of something
+            // whose value we already know. Let the test reduce instead.
+            for e in &s.equations {
+                if self.mentions(term, e.left)? { continue 'candidate }
+            }
             // A proof can be about an assumption of the branch that it is from.
             if self.needs(term)?.is_some() && self.needs(ty)?.is_some() { return Ok(Some(Wait { term, ty, rank: (false, 0, 0, 0) })) }
         }

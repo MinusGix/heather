@@ -294,6 +294,100 @@ theorem given_numbers_first(x: ℕ, around: up(1000000) = x, h: 0 < 0): x = 7 { 
 
 theorem given_values_first(x: ℕ, around: up(1000000) = x, b: Bool, h: b = true, k: b = false): x = 7 { by ground(h, k) }
 
+// Only the selected field, half or arm should compute.
+fn expensive_dot(c: Color) → Dot { Dot { at: up(1000000), color: c, name: None } }
+
+theorem only_color(c: Color): expensive_dot(c).color = c { by ground(expensive_dot) }
+
+theorem only_first(x: ℕ): (x, up(1000000)).fst = x { by ground }
+
+fn alternating(n: ℕ) → ℕ → ℕ → ℕ {
+    match n {
+        0 => λ a _ => a,
+        _ + 1 with (ih) => λ a b => ih(b, a),
+    }
+}
+
+theorem only_even(x: ℕ): alternating(2, x, up(1000000)) = x { by ground(alternating, up) }
+
+theorem only_odd(x: ℕ): alternating(3, up(1000000), x) = x { by ground(alternating, up) }
+
+fn alternate(xs: List<ℕ>) → ℕ → ℕ → ℕ {
+    match xs {
+        Nil => λ a _ => a,
+        Cons(_, _) with (ih) => λ a b => ih(b, a),
+    }
+}
+
+theorem even_list(x: ℕ): alternate([0, 1], x, up(1000000)) = x { by ground(alternate, up) }
+
+theorem odd_list(x: ℕ): alternate([0, 1, 2], up(1000000), x) = x { by ground(alternate, up) }
+
+// An arm can return another match. Its argument must be consumed just once.
+fn count_down(n: ℕ) → ℕ → ℕ {
+    match n {
+        0 => λ _ => 7,
+        _ + 1 with (ih) => λ i => match i {
+            0 => 5,
+            i + 1 => ih(i),
+        },
+    }
+}
+
+theorem both_zero: count_down(1)(1) = 7 { by ground(count_down) }
+
+theorem only_second_zero: count_down(2)(1) = 5 { by ground(count_down) }
+
+fn blank_slots(n: ℕ) → List<Option<ℕ>> {
+    match n {
+        0 => [],
+        _ + 1 with (ih) => [None, ..ih],
+    }
+}
+
+fn slot_at(slots: List<Option<ℕ>>) → ℕ → Option<ℕ> {
+    match slots {
+        [] => λ _ => None,
+        [slot, .._] with (ih) => λ i => match i {
+            0 => slot,
+            i + 1 => ih(i),
+        },
+    }
+}
+
+theorem never_written(x: ℕ, no: slot_at(blank_slots(2))(1) = Some(x)): Empty { by ground(slot_at, blank_slots) }
+
+fn pass_on(xs: List<ℕ>) → ℕ → ℕ {
+    match xs {
+        [] => λ x => x,
+        [_, .._] with (ih) => λ x => ih(x),
+    }
+}
+
+theorem given_call(xs: List<ℕ>, e, a, b: ℕ, h: pass_on([e, ..xs], a) = b): pass_on([e, ..xs], a) = b { by ground(h) }
+
+theorem only_left: (false && is_small(up(1000000))) = false { by ground }
+
+// A record absent from the goal can still supply the proof on the full pass.
+struct Tagged(b: Bool) {
+    tag: ℕ,
+    yes: b = true,
+}
+
+theorem from_record(b: Bool, t: Tagged(b)): b = true { by ground }
+
+theorem given_before_context(b: Bool, h: b = true, x: ℕ, around: up(1000000) = x): (! b) = false { by ground(h) }
+
+// The goal itself may be too expensive. A contradiction in the context suffices.
+theorem impossible_context(x: ℕ, h: 0 < 0): up(1000000) = x { by ground }
+
+struct Impossible {
+    tag: ℕ,
+    bad: 0 < 0,
+}
+
+theorem impossible_field(x: ℕ, t: Impossible): up(1000000) = x { by ground }
+
 // A function can give a function. Its recursive calls got the last argument twice.
 inductive Tree {
     never,
@@ -312,6 +406,19 @@ fn Holds(t: Tree) → ℕ → Sort {
 theorem left_never(t: Tree, n: ℕ, h: Holds(both(never, t))(n)): Holds(t)(n) { by ground(h) }
 
 theorem both_three(n: ℕ, h: Holds(both(three, both(three, never)))(n)): n = 3 { by ground(h) }
+
+// The hypotheses for the two subtrees occur in field order.
+fn select(t: Tree) → ℕ → ℕ → ℕ {
+    match t {
+        never => λ x _ => x,
+        three => λ _ y => y,
+        both(_, _) with (l, r) => λ x y => l(x, r(y, x)),
+    }
+}
+
+theorem first_branch(x, y: ℕ): select(both(never, three), x, y) = x { by ground(select) }
+
+theorem second_branch(x, y: ℕ): select(both(three, never), x, y) = y { by ground(select) }
 
 // # What an `∃` speaks of
 

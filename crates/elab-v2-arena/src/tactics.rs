@@ -167,7 +167,11 @@ impl Elab<'_, '_> {
             "apply" => return self.apply_tactic(args, goal, d),
             "bv_decide" => return self.bv_decide(args, goal, d),
             "compute" => return self.compute(args, goal, d),
-            "ground" => return self.ground(args, goal, d),
+            "ground" => {
+                let proof = self.ground(args, goal, d)?;
+                if self.module.explaining { self.explain_ground(proof, goal)?; }
+                return Ok(proof)
+            }
             "read" => return self.read(args, goal, d),
             "rule" => return self.optimizer_rules(args, goal, d),
             "rules" => return self.every_rule(args, d),
@@ -299,12 +303,25 @@ impl Elab<'_, '_> {
         self.module.settled()
     }
 
-    #[cold]
-    pub(super) fn by(&mut self, block: Index, goal: Local, d: usize) -> Result<Local> {
-        let call = match &self.ast[block].kind {
+    fn tactic_call(&self, block: Index) -> Index {
+        match &self.ast[block].kind {
             X::Block(stmts, Some(call)) if stmts.is_empty() => *call,
             _ => block,
-        };
+        }
+    }
+
+    pub(super) fn bare_ground(&self, block: Index) -> bool {
+        let call = self.tactic_call(block);
+        match &self.ast[call].kind {
+            X::Call(h, args) if args.is_empty() => self.unbound(*h, "ground"),
+            X::Path(_) => self.unbound(call, "ground"),
+            _ => false,
+        }
+    }
+
+    #[cold]
+    pub(super) fn by(&mut self, block: Index, goal: Local, d: usize) -> Result<Local> {
+        let call = self.tactic_call(block);
         let (h,args) = match &self.ast[call].kind {
             X::Call(h,args) => (*h,args.as_slice()),
             X::Path(_) => (call,&[][..]),
@@ -353,7 +370,9 @@ impl Elab<'_, '_> {
         if let X::Call(h, args) = &self.ast[block].kind && let X::Path(p) = &self.ast[*h].kind
             && let [n] = p.as_slice() && self.ast[n.kind] == "ground" && self.unbound(*h, "ground")
         {
-            return self.ground_at(args, d)
+            let (proof, goal) = self.ground_at(args, d)?;
+            if self.module.explaining { self.explain_ground(proof, goal)?; }
+            return Ok((proof, goal))
         }
         Err("tactic needs an expected type".into())
     }
@@ -367,8 +386,11 @@ impl Elab<'_, '_> {
     }
 
     pub(super) fn report_goal(&mut self, label: &str, expected: Local) -> Box<Error> {
-        let goal = self.format_plain(expected, self.ctx.len());
-        let ctx = self.format_context(&goal);
+        let (goal, ctx) = self.format_batch(|el, msg| {
+            let goal = el.plain_in_message(msg, expected, el.ctx.len());
+            let ctx = el.context_in_message(msg, &goal);
+            (goal, ctx)
+        });
         err(if ctx.is_empty() {
             format!("{label}: {goal}\ncontext: (empty)")
         } else {
@@ -627,16 +649,20 @@ impl Elab<'_, '_> {
     /// The names in scope and their types. One that a later name hides is
     /// listed only if something shown here is about it.
     pub(super) fn format_context_entries(&mut self, goal: &str) -> Vec<(String, String)> {
+        self.format_batch(|el, msg| el.entries_in_message(msg, goal))
+    }
+
+    fn entries_in_message(&mut self, msg: &mut super::print::Message, goal: &str) -> Vec<(String, String)> {
         let names = self.context_names(self.ctx.len());
         let mut lines = Vec::new();
         for (idx, name) in names.into_iter().enumerate() {
-            let kept = self.kept_shown(idx);
+            let kept = self.kept_shown(msg, idx);
             if self.ctx[idx].0.is_none() {
                 if let Some(claim) = kept { lines.push((false, "the loop keeps".into(), claim)); }
                 continue
             }
             if super::print::said_by_impl(&name) { continue }
-            let mut ty = self.format_plain(self.ctx[idx].1, idx);
+            let mut ty = self.plain_in_message(msg, self.ctx[idx].1, idx);
             if let Some(claim) = kept { ty += &format!(", and the loop keeps {claim}"); }
             // The parser gives names that begin with `#` to what has none.
             lines.push((name.ends_with('✝') || name.starts_with('#'), name, ty));
@@ -644,7 +670,7 @@ impl Elab<'_, '_> {
         for id in 0..self.lets.len() {
             let Some(sym) = self.lets[id].0 else { continue };
             if self.visible(sym) != Some(id) { continue }
-            let ty = self.format_plain(self.lets[id].3, self.lets[id].1);
+            let ty = self.plain_in_message(msg, self.lets[id].3, self.lets[id].1);
             lines.push((false, self.ast[sym].to_owned(), ty));
         }
         // From the last, since a type only mentions what is before it.
@@ -657,7 +683,11 @@ impl Elab<'_, '_> {
     }
 
     pub(super) fn format_context(&mut self, goal: &str) -> String {
-        self.format_context_entries(goal)
+        self.format_batch(|el, msg| el.context_in_message(msg, goal))
+    }
+
+    fn context_in_message(&mut self, msg: &mut super::print::Message, goal: &str) -> String {
+        self.entries_in_message(msg, goal)
             .into_iter()
             .map(|(name, ty)| match self.signs.iter().find(|s| self.ctx.get(s.1).and_then(|x| x.0).is_some_and(|n| *self.ast[n] == *name)) {
                 Some(s) => format!("  {name} as {}: {ty}", super::declared::spelled(s.0)),
@@ -1381,8 +1411,18 @@ impl Elab<'_, '_> {
             domains.push(t);
         }
         let direct = cuts.is_empty() && !module.explaining;
-        for pass in 0..2 {
-            let ctx = if cuts.is_empty() { context(goal, &hyps, &domains)? } else { domains.clone() };
+        // The first guard often establishes a common lower bound for
+        // every recursive call. A proof from that guard alone can be
+        // shared under all the later binders by the equation builder.
+        enum Pass { Guard, Relevant, Full }
+        for pass in [Pass::Guard, Pass::Relevant, Pass::Full] {
+            let ctx = match pass {
+                Pass::Guard if direct && !large && self.measured.is_some() && hyps.len() > 2
+                    && constant(goal) == Some(laws.lt) => context(goal, &hyps[..1], &domains)?,
+                Pass::Guard => continue,
+                _ if cuts.is_empty() => context(goal, &hyps, &domains)?,
+                _ => domains.clone(),
+            };
             let (mut direct_proof, mut expr_proof) = if direct {
                 let mark = self.a.mark();
                 let mut memo = Default::default();
@@ -1407,6 +1447,9 @@ impl Elab<'_, '_> {
                     else { heather_k1_omega::cutsat(laws, module, &ctx, cuts, goal, GAS) };
                 (None, Some(p))
             };
+            // A failed first attempt rolled back its arena allocations.
+            // Retry with every hypothesis and the usual fallbacks.
+            if matches!(pass, Pass::Guard) && matches!(direct_proof, Some(Err(_))) { continue }
             let is_unsupported = matches!((&direct_proof, &expr_proof),
                 (Some(Err(OmegaError::Unsupported)), _) | (_, Some(Err(OmegaError::Unsupported))));
             // Read the other terms as unknown numbers, such as `len(xs)`.
@@ -1463,7 +1506,7 @@ impl Elab<'_, '_> {
                 };
                 match atom_err {
                     OmegaError::Unproved(values) => {
-                        if pass == 0 && any_deferred {
+                        if matches!(pass, Pass::Relevant) && any_deferred {
                             if let Some(mask) = &keep_mask {
                                 hyps.clear();
                                 for (level, t) in domains_in.iter().enumerate() {
@@ -1499,7 +1542,7 @@ impl Elab<'_, '_> {
                 }
             }
             let failed = matches!((&direct_proof, &expr_proof), (Some(Err(_)), _) | (_, Some(Err(_))));
-            if failed && pass == 0 && any_deferred && (!plain || large) {
+            if failed && matches!(pass, Pass::Relevant) && any_deferred && (!plain || large) {
                 if let Some(mask) = &keep_mask {
                     hyps.clear();
                     for (level, t) in domains_in.iter().enumerate() {

@@ -34,30 +34,124 @@ fn way_to(j: usize, i: usize, count: usize) -> Vec<bool> {
     way
 }
 
+/// Short hint lists can pass the branch straight to the next propagation.
+/// Longer ones use a balanced tree of hints. A deep chain of learned
+/// clauses also needs a tree of steps, to keep references shallow.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Form { Direct, Hints, Tree }
+
+fn forms(r: &Refutation) -> Vec<Form> {
+    const MAX_DEPTH: usize = 640;
+    let given = r.given.len();
+    let mut depths: Vec<usize> = Vec::with_capacity(r.learned.len());
+    let mut forms = Vec::with_capacity(r.learned.len());
+    for step in &r.learned {
+        let depth = |p: usize| p.checked_sub(given).map_or(0, |i| depths[i]);
+        let (form, height) = if step.hints.len() <= 16 {
+            // assume(P, set), then propagate(P, branch, clause, literal)
+            // in order, and finally learn(P, branch, last).
+            let mut branch = 2;
+            for &(c, _) in &step.hints {
+                branch = (branch + 3).max(depth(c) + 2);
+            }
+            (Form::Direct, (branch + 2).max(depth(step.last) + 1))
+        } else {
+            // Leave room for the path through outcome, Step, Hint and
+            // Given, and the applications at each level of Both.
+            let levels = step.hints.len().next_power_of_two().ilog2() as usize;
+            let parents = step.hints.iter().map(|h| h.0).chain([step.last]);
+            let before = parents.map(depth).max().unwrap_or(0);
+            (Form::Hints, before + 8 + 3 * levels)
+        };
+        // Once a parent is in the tree, each use of it is there too.
+        depths.push(height);
+        forms.push(if height > MAX_DEPTH { Form::Tree } else { form });
+    }
+    forms
+}
+
+#[test]
+fn deep_chains_route_each_reference_through_the_tree() {
+    use heather_sat::circuit::{Given, Learned};
+    let given = Given { line: 0, at: 0, rule: [None; 4], reads: [None; 4] };
+    let mut r = Refutation { given: vec![given], learned: vec![] };
+    let hint = |i| (i, Literal { var: 0, yes: true });
+    let step = |hints, last| Learned { clause: vec![], hints, last };
+    // Each successive clause needs the previous one.
+    for i in 0..650 { r.learned.push(step(vec![], i)); }
+    // An independent derivation can still use either short form.
+    r.learned.push(step(vec![hint(0); 16], 0));
+    r.learned.push(step(vec![hint(0); 17], 0));
+    // One reference to a deep clause, even in the first hint, suffices.
+    r.learned.push(step(vec![hint(650)], 0));
+    let forms = forms(&r);
+    assert!(matches!(forms[0], Form::Direct));
+    assert!(matches!(forms[649..], [Form::Tree, Form::Direct, Form::Hints, Form::Tree]));
+}
+
 /// The families, bits and lines that a refutation needs, with new numbers.
 /// Everything else would only make each clause longer.
 struct Needed { families: Vec<Option<u32>>, pool: Vec<Option<u32>>, lines: Vec<usize>, stride: u32, vars: u32 }
 
+/// Within a run, slot i denotes the original wire numbered i + skipped.
+struct Run { first: u32, skipped: u32 }
+
 impl Needed {
-    fn renumber(&self, r: &mut Refutation, stride: u32) {
-        let place = |v: u32| match (v / stride, v % stride) {
-            (0, k) => self.pool[k as usize].unwrap(),
-            (j, i) => self.families[j as usize].unwrap() * self.stride + i,
-        };
+    /// Keep the circuit's stride for the wire proofs. The hints and clauses
+    /// only need slots for the variables the refutation actually reads.
+    fn renumber(&self, r: &mut Refutation, stride: u32) -> (u32, Vec<Run>) {
+        fn variables(r: &mut Refutation) -> impl Iterator<Item = &mut u32> {
+            let inputs = r.given.iter_mut().flat_map(|g| g.reads.iter_mut().flatten());
+            let learned = r.learned.iter_mut().flat_map(|s| {
+                s.clause.iter_mut().chain(s.hints.iter_mut().map(|h| &mut h.1))
+            });
+            inputs.chain(learned.map(|l| &mut l.var))
+        }
         for g in &mut r.given {
-            for v in g.reads.iter_mut().flatten() { *v = place(*v) }
             // The first line is the goal.
             if g.line > 0 { g.line = self.lines.binary_search(&(g.line - 1)).unwrap() + 1 }
         }
-        for step in &mut r.learned {
-            for l in step.clause.iter_mut().chain(step.hints.iter_mut().map(|h| &mut h.1)) { l.var = place(l.var) }
+        let mut slots = vec![0; self.vars as usize];
+        // Even a constant gate takes a variable for an unused port.
+        slots[0] = 1;
+        for v in variables(r) {
+            *v = match (*v / stride, *v % stride) {
+                (0, k) => self.pool[k as usize].unwrap(),
+                (j, i) => self.families[j as usize].unwrap() * self.stride + i,
+            };
+            slots[*v as usize] = 1;
         }
+
+        // A branch of the lookup tree costs more than saving a few bits.
+        const MIN_GAP: u32 = 8;
+        let mut runs = vec![Run { first: 0, skipped: 0 }];
+        let (mut end, mut skipped) = (0, 0);
+        for (i, slot) in slots.iter_mut().enumerate() {
+            if *slot == 0 { continue }
+            let v = i as u32;
+            if v - end >= MIN_GAP {
+                skipped += v - end;
+                runs.push(Run { first: v - skipped, skipped });
+            }
+            *slot = v - skipped;
+            end = v + 1;
+        }
+        if skipped > 0 {
+            for v in variables(r) { *v = slots[*v as usize]; }
+        }
+        (end - skipped, runs)
     }
 }
 
 impl Front<'_, '_, '_> {
     pub(super) fn finish(mut self, goal: Local, judged: read::Judged, skipped: &[String]) -> Result<Local> {
         let claim = self.bit(judged.bit)?;
+        if let Some(words) = judged.words && let Some(proof) = self.rewritten_goal(words)? {
+            // Reading the goal and its hypotheses created holes for the circuit.
+            // Settle them even when the proof uses no wires.
+            self.number_all(None)?;
+            return Ok(proof);
+        }
         // The first line says that the goal is false.
         let denied = self.circuit.wire(Wire::Inverted(claim.wire));
         let none = self.nothing();
@@ -71,8 +165,8 @@ impl Front<'_, '_, '_> {
             Err(e) => return Err(err(format!("bv_decide: the solver failed ({e:?})"))),
         };
         let needed = self.needed(&refutation, claim)?;
-        needed.renumber(&mut refutation, self.circuit.stride);
-        self.number_all(&needed)?;
+        let (half, runs) = needed.renumber(&mut refutation, self.circuit.stride);
+        self.number_all(Some(&needed))?;
         let w = self.wire(denied)?;
         let first = self.call("BvDecide::says_true", &[w])?;
         let first = self.el.a.zonk(first)?;
@@ -89,11 +183,11 @@ impl Front<'_, '_, '_> {
         }
         circuits.push(self.call("BvDecide::Also", &[first, rest])?);
         circuits.reverse();
-        let sizes = [self.small(needed.vars)?, self.small(needed.stride)?];
-        let certificate = self.certificate(&refutation, needed.vars, sizes, &circuits, &statements)?;
+        let sizes = [self.small(half)?, self.small(needed.stride)?, self.place(&runs)?];
+        let certificate = self.certificate(&refutation, half, sizes, &circuits, &statements)?;
         let wire = self.wire(claim.wire)?;
         let done = self.el.a.put(N::Refl(Local::NAT, self.zero))?;
-        self.call("BvDecide::conclude", &[goal, judged.bit, judged.reflects, wire, rest, sizes[0], sizes[1],
+        self.call("BvDecide::conclude_packed", &[goal, judged.bit, judged.reflects, wire, rest, sizes[0], sizes[1], sizes[2],
             certificate, done, self.value, claim.proof, all])
     }
 
@@ -134,16 +228,18 @@ impl Front<'_, '_, '_> {
     }
 
     /// Settle the numbers of the families and bits, and what each stands for.
-    fn number_all(&mut self, needed: &Needed) -> Result<()> {
+    fn number_all(&mut self, needed: Option<&Needed>) -> Result<()> {
         let mut rows = vec![];
-        for (i, j) in needed.families[1..].iter().enumerate() {
+        for i in 0..self.families.len() {
+            let j = needed.and_then(|n| n.families[i + 1]);
             // The number of an unused family doesn't matter.
             let index = self.small(j.unwrap_or(0))?;
             self.el.a.attempt(self.el.module, self.families[i].index, index, false)?;
             if j.is_some() { rows.push(self.families[i].row) }
         }
         let mut pooled = vec![];
-        for (i, k) in needed.pool.iter().enumerate() {
+        for i in 0..self.pool.len() {
+            let k = needed.and_then(|n| n.pool[i]);
             let index = self.small(k.unwrap_or(0))?;
             self.el.a.attempt(self.el.module, self.pool[i].1, index, false)?;
             if k.is_some() { pooled.push(self.pool[i].0) }
@@ -160,9 +256,21 @@ impl Front<'_, '_, '_> {
         self.el.a.attempt(self.el.module, self.value, value, false)
     }
 
+    /// A balanced lookup from a slot to its wire number. The library checks
+    /// the result against the actual wire before it will use a literal.
+    fn place(&mut self, runs: &[Run]) -> Result<Local> {
+        if let [run] = runs {
+            let amount = self.small(run.skipped)?;
+            return self.call("BvDecide::offset", &[amount])
+        }
+        let (a, b) = runs.split_at(runs.len() / 2);
+        let args = [self.small(b[0].first)?, self.place(a)?, self.place(b)?];
+        self.call("BvDecide::divide", &args)
+    }
+
     /// The refutation as a closed term, a clause with no literals.
-    fn certificate(&mut self, r: &Refutation, half: u32, [vars, stride]: [Local; 2], circuits: &[Local], statements: &[(Kind, Local)]) -> Result<Local> {
-        let problem = self.call("BvDecide::problem", &[vars, stride, circuits[0]])?;
+    fn certificate(&mut self, r: &Refutation, half: u32, [vars, stride, place]: [Local; 3], circuits: &[Local], statements: &[(Kind, Local)]) -> Result<Local> {
+        let problem = self.call("BvDecide::packed_problem", &[vars, stride, place, circuits[0]])?;
         let ok = self.checked()?;
         let mut names: HashMap<u32, Local> = HashMap::default();
         let mut variable = |el: &mut Self, v: u32| -> Result<Local> {
@@ -173,7 +281,7 @@ impl Front<'_, '_, '_> {
             Ok(x)
         };
         // The lines, each split off from those that follow.
-        let mut later = self.call("BvDecide::every_line", &[vars, stride, circuits[0]])?;
+        let mut later = self.call("BvDecide::packed_lines", &[vars, stride, place, circuits[0]])?;
         let mut lines = vec![];
         for (i, &(_, statement)) in statements.iter().enumerate() {
             let args = [problem, statement, circuits[i + 1], later];
@@ -210,18 +318,32 @@ impl Front<'_, '_, '_> {
             args.push(other);
             clauses.push(self.call("BvDecide::instance", &args)?);
         }
-        let given = clauses.len();
+        // When a single gate is false, there is nothing to learn.
+        if r.learned.is_empty() { return Ok(*clauses.last().unwrap()) }
+        enum Source { Given(Local), Earlier(usize) }
+        let forms = forms(r);
+        let count = forms.iter().filter(|&&f| f == Form::Tree).count();
+        let mut sources: Vec<_> = clauses.into_iter().map(Source::Given).collect();
         let mut literals: HashMap<Literal, Local> = HashMap::default();
-        let mut steps = vec![];
-        for (i, step) in r.learned.iter().enumerate() {
+        let mut steps = Vec::with_capacity(count);
+        for (step, form) in r.learned.iter().zip(forms) {
             let source = |el: &mut Self, c: usize| -> Result<Local> {
-                if c < given { return el.call("BvDecide::Given", &[problem, clauses[c]]) }
+                let at = match sources[c] {
+                    Source::Given(clause) if form == Form::Direct => return Ok(clause),
+                    Source::Given(clause) => return el.call("BvDecide::Given", &[problem, clause]),
+                    Source::Earlier(i) => i,
+                };
+                // Once a chain crosses the limit all its descendants
+                // are in the tree as well, so the path is in scope.
+                debug_assert!(form == Form::Tree && at < steps.len());
                 let mut way = el.call("BvDecide::Here", &[])?;
-                for first in way_to(c - given, i, r.learned.len()).into_iter().rev() {
+                for first in way_to(at, steps.len(), count).into_iter().rev() {
                     way = el.call(if first { "BvDecide::First" } else { "BvDecide::Second" }, &[way])?;
                 }
                 el.call("BvDecide::Earlier", &[problem, way])
             };
+            let set = self.set_of(&step.clause, half as usize)?;
+            let mut branch = if form == Form::Direct { Some(self.call("BvDecide::assume", &[problem, set])?) } else { None };
             let mut hints = vec![];
             for &(c, l) in &step.hints {
                 let literal = match literals.get(&l) {
@@ -234,15 +356,31 @@ impl Front<'_, '_, '_> {
                     }
                 };
                 let c = source(self, c)?;
-                hints.push(self.call("BvDecide::Hint", &[problem, c, literal])?);
+                if let Some(b) = branch {
+                    branch = Some(self.call("BvDecide::propagate", &[problem, b, c, literal])?);
+                } else {
+                    hints.push(self.call("BvDecide::Hint", &[problem, c, literal])?);
+                }
+            }
+            let last = source(self, step.last)?;
+            if let Some(b) = branch {
+                let clause = self.call("BvDecide::learn", &[problem, b, last])?;
+                sources.push(Source::Given(clause));
+                continue
             }
             let hints = if hints.is_empty() { self.call("BvDecide::NoHint", &[problem])? }
                 else { self.tree("BvDecide::Both", problem, &hints)? };
-            let args = [problem, self.set_of(&step.clause, half as usize)?, hints, source(self, step.last)?];
-            steps.push(self.call("BvDecide::Step", &args)?);
+            let args = [problem, set, hints, last];
+            let step = self.call("BvDecide::Step", &args)?;
+            if form == Form::Tree {
+                sources.push(Source::Earlier(steps.len()));
+                steps.push(step);
+            } else {
+                let clause = self.call("BvDecide::outcome", &[problem, other, step])?;
+                sources.push(Source::Given(clause));
+            }
         }
-        // When a single gate is false, there is nothing to learn.
-        if steps.is_empty() { return Ok(clauses[given - 1]) }
+        if let Some(&Source::Given(last)) = sources.last() { return Ok(last) }
         let steps = self.tree("BvDecide::Then", problem, &steps)?;
         self.call("BvDecide::outcome", &[problem, other, steps])
     }

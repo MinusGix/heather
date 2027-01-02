@@ -65,70 +65,52 @@ namespace OpenFdList {
         }
     }
 
+    priv fn tabs(out: &mut Output, count: u64) → Result<Unit, Error> {
+        for _ in count {
+            out.write(b"\t")?;
+        }
+        Ok(())
+    }
+
+    priv fn paste_one(fd, i: u64, disk: &mut StandardDisk, out: &mut Output, any: &mut Bool) → Result<Unit, Error> {
+        match disk.read_raw_line_len(fd)? {
+            None => {
+                if any {
+                    out.write(b"\t")?;
+                }
+            },
+            Some(len) => {
+                // Before the first line, every preceding file was at EOF.
+                // Delay those tabs so a completely empty round writes nothing.
+                if any {
+                    out.write(b"\t")?;
+                } else {
+                    tabs(&mut out, i)?;
+                    any := true;
+                }
+                if fits: len.to_nat() <= disk.page.len() {
+                    out.write(disk.page.take(len.to_nat()))?;
+                }
+            },
+        }
+        Ok(())
+    }
+
     // Read one line from every open file in `self` simultaneously, joining them with `\t`
     // and terminating with `\n` (POSIX `paste` semantics). Returns `Ok(true)` if at least
     // one file contributed a line, or `Ok(false)` once every open file has reached EOF.
     fn paste_round(self: &mut OpenFdList, disk: &mut StandardDisk, out: &mut Output) → Result<Bool, Error> {
         let mut any := false;
-        let mut pending_tabs: u64 := 0;
         let mut failed: Option<Error> := None;
         let count := self.fds.len;
         for i in count {
-            let fd := self.fds.at(i, by omega);
-            match disk.read_raw_line_len(fd) {
+            let fd := self.fds.at(i, by ground);
+            match paste_one(fd, i, &mut disk, &mut out, &mut any) {
                 Err(e) => {
                     failed := Some(e);
                     break;
                 },
-                Ok(None) => {
-                    if any {
-                        match out.write(b"\t") {
-                            Ok(_) => {},
-                            Err(e) => {
-                                failed := Some(e);
-                                break;
-                            },
-                        }
-                    } else {
-                        pending_tabs := pending_tabs + 1;
-                    }
-                },
-                Ok(Some(len)) => {
-                    if ! any {
-                        let mut tab_err := false;
-                        for _ in pending_tabs {
-                            match out.write(b"\t") {
-                                Ok(_) => {},
-                                Err(e) => {
-                                    failed := Some(e);
-                                    tab_err := true;
-                                    break;
-                                },
-                            }
-                        }
-                        if tab_err {
-                            break;
-                        }
-                        any := true;
-                    } else {
-                        match out.write(b"\t") {
-                            Ok(_) => {},
-                            Err(e) => {
-                                failed := Some(e);
-                                break;
-                            },
-                        }
-                    }
-                    if fits: len.to_nat() <= disk.page.len() {
-                        match out.write(disk.page.take(len.to_nat())) {
-                            Ok(_) => {},
-                            Err(e) => {
-                                failed := Some(e);
-                                break;
-                            },
-                        }
-                    }
-                },
+                Ok(_) => {},
             }
         }
         match failed {

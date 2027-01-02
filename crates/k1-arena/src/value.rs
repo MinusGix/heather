@@ -258,6 +258,7 @@ impl Values {
     pub fn levels(&self, ls: Ls) -> &[u32] { &self.lists[ls as usize] }
     pub(super) fn thunk_src(&self, t: T) -> Src { self.thunks[t.0 as usize].src }
     pub(super) fn env_ls(&self, n: N) -> Ls { self.envs[n.0 as usize].ls }
+
     pub(super) fn fresh_thunk_from_src(&mut self, src: Src) -> Result<T> { self.thunk(src, None) }
     pub fn value(&mut self, v: Val) -> Result<V> {
         self.room()?;

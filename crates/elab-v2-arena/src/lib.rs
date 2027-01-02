@@ -180,11 +180,8 @@ struct Elab<'a, 'b> {
     led: Option<Index>,
     /// Call whose final `fits_goal` comparison may stop early to try `led_by_goal`.
     cap_fit: Option<Index>,
-    /// Set when a capped `fits_goal` or speculative `first_tried` hit its trial fuel slice.
+    /// A fit or one of its open arguments ran out of its trial fuel.
     fit_starved: bool,
-    /// Inside `first_tried` under an enclosing `cap_fit`, cap individual
-    /// `fits_goal` unification trials instead of the whole argument subtree.
-    capped_arg: bool,
     children: &'b mut Vec<Child>,
     // The matches around this place, one entry for each constructor.
     splits: Vec<nominal::Split>,
@@ -201,8 +198,8 @@ struct Elab<'a, 'b> {
     measured: Option<decreases::Measured<'a>>,
     // The loops found so far, inner ones before those around them.
     loops: Vec<loops::Found>,
-    // The conditions chosen by, each with the types of its context.
-    choices: Vec<(Box<[E]>, condition::Condition)>,
+    // The conditions chosen by and the facts supplied on leaving each arm.
+    choices: Vec<condition::Choice>,
     // What this function itself lends, by its name.
     own: Option<(SymId, Lends)>,
     // The calls of this statement that lent something, with the depth of the
@@ -305,7 +302,6 @@ impl<'a, 'b> Elab<'a, 'b> {
             led: None,
             cap_fit: None,
             fit_starved: false,
-            capped_arg: false,
             lets: vec![],
             first: None,
             pending: vec![],
@@ -449,8 +445,8 @@ impl<'a> Elab<'a, '_> {
                     Ok(Ok(x)) => Ok(x),
                     Err(e) if e.message != "fuel" || self.a.levels.stop.as_ref().is_some_and(Stop::asked) => Err(e),
                     _ => {
-                        // Uncap only this call and its speculative open arguments,
-                        // without disabling caps on nested closed calls.
+                        // Let this call run to completion. An argument
+                        // postponed on fuel can now be retried in settle.
                         let prev_cap = self.cap_fit.take();
                         self.leaves = leaves;
                         let res = self.check_once(i, t, d, body);
@@ -538,6 +534,9 @@ impl<'a> Elab<'a, '_> {
             // arguments and goal to fill those holes before checking its body.
             X::Lambda(ps, _) if !self.a.arguments_need(rest.rest, d)? && self.has_open_domain(ps, t, d)? => self.a.fresh(self.ctx, t)?,
             X::Call(h, args) if args.is_empty() && self.unbound(*h, "Refl") => self.a.fresh(self.ctx, t)?,
+            // Bare `ground` needs the goal in full. A call with arguments
+            // can itself tell us what fills a hole (in particular `at =`).
+            X::By(block) if !self.guessing && self.bare_ground(*block) => self.a.fresh(self.ctx, t)?,
             // Not one that a later argument's type mentions: that would be solved
             // for it. The type of the whole call is compared with the goal.
             _ if self.is_open_literal(i, t, d)? && !self.a.arguments_need(rest.rest, d)? => self.a.fresh(self.ctx, t)?,
@@ -779,14 +778,12 @@ impl<'a> Elab<'a, '_> {
     }
 
     /// [Self::tried], where a failure isn't the last word.
-    /// Individual `fits_goal` unification trials inside `f` are bounded while
-    /// `capped_arg` is set so an argument whose expected type still has open
-    /// holes postpones early without cutting off large nested proof subtrees.
+    /// Limit individual comparisons while the expected type is still open.
+    /// The whole argument keeps its budget. If the type is still unknown,
+    /// `settle` retries a starved comparison with the remaining fuel.
     fn first_tried<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<std::result::Result<T, Box<Error>>> {
         let outer = std::mem::replace(&mut self.again, true);
-        let prev_capped = std::mem::replace(&mut self.capped_arg, self.cap_fit.is_some());
         let result = self.tried(f);
-        self.capped_arg = prev_capped;
         self.again = outer;
         result
     }
@@ -1003,7 +1000,29 @@ impl<'a> Elab<'a, '_> {
     fn equate_in(&mut self, scope: Vec<E>, x: E, y: E) -> Result<()> {
         self.a.scope = scope;
         let mark = self.a.mark();
+        // An open argument can also produce equations outside fits_goal,
+        // e.g. when filling a function hole with a lambda. Bound the
+        // comparison itself so the remaining arguments can refine its type.
+        let trial = self.again && !self.module.forward.get();
+        // Two open sides are particularly expensive to compare under a
+        // lambda, or across an equality while arguments are still pending.
+        // With a known side, or matching global heads, the same walk can
+        // determine many arguments, so give it the full trial.
+        let limit = if trial && self.a.about[x.index()].holes && self.a.about[y.index()].holes {
+            match (self.a.head_of(x), self.a.head_of(y)) {
+                (Lam(..), _) | (_, Lam(..)) => 20_000,
+                (Id(..), Id(..)) | (SEq(..), SEq(..)) if !self.late.is_empty() => 50_000,
+                _ => 250_000,
+            }
+        } else { 250_000 };
+        let kept = (trial && self.a.levels.fuel > limit * 2).then(|| self.a.allot(limit));
         let mut result = self.a.attempt(self.module, x, y, true);
+        if let Some(kept) = kept {
+            self.a.give_back(kept);
+            if let Err(e) = &mut result && e.message == "fuel" && !self.a.levels.stop.as_ref().is_some_and(Stop::asked) {
+                e.resource = false;
+            }
+        }
         if result.is_ok() { result = self.a.discard_steps(&mark); }
         self.a.expectant = false;
         self.a.scope.clear();

@@ -26,6 +26,56 @@ impl Drop for Cache {
     fn drop(&mut self) { fs::remove_dir_all(&self.0).unwrap() }
 }
 
+#[test]
+fn an_import_starts_in_the_folder_of_its_author() {
+    use heather_k1_modules::files::Roots;
+    let home = Cache::new();
+    let dir = home.0.canonicalize().unwrap();
+    let (project, lib) = (dir.join("src"), dir.join("lib"));
+    for root in [&project, &lib] {
+        fs::create_dir_all(root.join("std")).unwrap();
+        fs::write(root.join("std/value.hthr"), "").unwrap();
+    }
+    let roots = Roots::new(&project, &Ok(lib.clone())).unwrap();
+    let resolve = |from, names: &[&str]| roots.resolve_import_path(from, names).unwrap();
+    let main = project.join("main.hthr");
+    let caller = lib.join("std/uses.hthr");
+    assert_eq!(resolve(&main, &["std", "value"]), project.join("std/value.hthr"));
+    assert_eq!(resolve(&caller, &["std", "value"]), lib.join("std/value.hthr"));
+    assert_eq!(resolve(&caller, &["self", "value"]), lib.join("std/value.hthr"));
+    // A library module is visible to the project until it has its own.
+    fs::write(lib.join("extra.hthr"), "").unwrap();
+    assert_eq!(resolve(&main, &["extra"]), lib.join("extra.hthr"));
+    fs::write(project.join("extra.hthr"), "").unwrap();
+    assert_eq!(resolve(&main, &["extra"]), project.join("extra.hthr"));
+    let missing = Roots::new(&project, &Err("no library".into())).unwrap();
+    assert_eq!(missing.resolve_import_path(&main, &["std", "value"]).unwrap(), project.join("std/value.hthr"));
+    assert_eq!(missing.resolve_import_path(&main, &["std", "missing"]).unwrap_err(), "cannot import std::missing: no library");
+}
+
+#[test]
+fn adding_an_entry_keeps_the_imports_already_read() {
+    use heather_k1_modules::files::{Search, Source, discover_all};
+    let home = Cache::new();
+    let dir = &home.0;
+    let (first, extra, both) = (dir.join("first.hthr"), dir.join("extra.hthr"), dir.join("both.hthr"));
+    fs::write(&both, "fn value() -> Nat { 1 }").unwrap();
+    fs::write(&first, "import both;").unwrap();
+    fs::write(&extra, "import both; import first;").unwrap();
+    let expected = discover_all(&[&first, &extra, &both], dir).unwrap();
+    let start = Search::start(&[&first], dir).unwrap();
+    assert_eq!(start.files().len(), 2);
+    assert!(!start.files()[0].entry);
+    fs::write(&both, "fn value() -> Nat { 2 }").unwrap();
+    let files = start.with_entry(&extra).unwrap().with_entry(&both).unwrap().into_files();
+    let view = |f: Source| (f.path, f.name, f.text, f.imports, f.entry, f.library);
+    assert!(files.into_iter().map(view).eq(expected.into_iter().map(view)));
+    let fresh = Search::start(&[&first], dir).unwrap();
+    assert!(fresh.files()[0].text.contains("2"));
+    fs::write(&extra, "import extra;").unwrap();
+    assert!(fresh.with_entry(&extra).err().unwrap().contains("import cycle"));
+}
+
 const CORE: &str = "
     fn step(x: Nat) -> Nat { x }
     theorem witness(): 1 == 1 { Refl(1) }

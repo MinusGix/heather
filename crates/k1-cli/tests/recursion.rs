@@ -15,6 +15,49 @@ fn something_else_than_a_number_gets_smaller() {
     assert!(ok, "{text}");
 }
 
+/// A shared guard suffices for all sixty-four calls. In the second
+/// function only the last guard rules out zero.
+#[test]
+fn a_decrease_can_use_an_early_or_a_late_guard() {
+    use std::fmt::Write;
+    let mut source = String::from("import std::word;\nfn down(k: ℕ) → ℕ decreases k { if k == 0 { 0\n");
+    for i in 1..64 {
+        writeln!(source, "}} else if k == {i} {{ {i} + down(k - 1)").unwrap();
+    }
+    source.push_str("} else { 1 + down(k - 1) } }
+        theorem start: down(0) = 0 { rw(down_eq(0)); Refl() }
+        fn later(k: ℕ) → ℕ decreases k {
+            if k == 8 { 1 } else if k == 9 { 2 } else if k == 0 { 3 } else { later(k - 1) }
+        }
+        theorem later_zero: later(0) = 3 { rw(later_eq(0)); Refl() }");
+    let (ok, text) = check("decrease-guards", &[source]).remove(0);
+    assert!(ok, "{text}");
+}
+
+/// A test in the next argument uses the proof bound by the outer
+/// condition. In both of its arms the argument must still get smaller.
+#[test]
+fn a_decrease_can_split_on_a_test_with_a_proof_argument() {
+    let source = "import std::word;
+        fn walk_down(n: ℕ, read: (i: ℕ) → i < 100 → ℕ) → ℕ decreases n {
+            if n == 0 {
+                0
+            } else {
+                1 + walk_down(if low: n < 100 {
+                    if read(n, low) = 0 { n - 1 } else { n - 2 }
+                } else { 0 }, read)
+            }
+        }";
+    let mut cases = check("decrease-under-test", &[
+        source.to_owned(), source.replace("n - 1", "n"), source.replace("n - 2", "n"),
+    ]).into_iter();
+    let (ok, text) = cases.next().unwrap();
+    assert!(ok, "{text}");
+    for (ok, text) in cases {
+        assert!(!ok && text.contains("decreases proof failed for `walk_down`"), "{text}");
+    }
+}
+
 const LIBRARY: &str = "import std::core; import std::num; import std::data;\n";
 const NOT_SHOWN: &str = "is the function that is being declared here, and nothing shows that the recursion ends.";
 
@@ -35,6 +78,14 @@ fn recursion_that_may_not_end_is_refused() {
         // The equation would have a name that is there already.
         ("theorem f_eq: 1 = 1 { Refl() } fn f(n: ℕ) → ℕ { if n = 0 { 0 } else { f(n / 2) } }",
             ":2:35: error: the recursion of `f` ends because a number gets smaller, and such a function comes with the equation `f_eq`. This module already declares that name\n"),
+        // Neither the first guard nor the full context justifies this call.
+        ("fn later(k: ℕ) → ℕ decreases k { if k == 8 { 1 } else if k == 9 { 2 } else if k == 0 { 3 } else { later(k) } }",
+            "decreases proof failed for `later`: omega: counterexample to k < k"),
+        // Same goal and depth as in the first arm, but the crucial guard changed.
+        ("fn sibling(k: ℕ) → ℕ decreases k {
+            if 0 < k { if k == 7 { 0 } else if k == 8 { 0 } else { sibling(k - 1) } }
+            else { if k == 1 { 0 } else if k == 2 { 0 } else { sibling(k - 1) } }
+        }", "decreases proof failed for `sibling`: omega: counterexample to k - 1 < k [k = 0]"),
         // One that is written down is the only one that is tried.
         ("fn f(n, m: ℕ) → ℕ decreases m { if 0 < n { f(n - 1, m) } else { 0 } }",
             "decreases proof failed for `f`: omega: counterexample to m < m [m = 0"),

@@ -73,6 +73,10 @@ struct Front<'e, 'a, 'b> {
     /// The values of the variables, filled in once all are known.
     value: Local,
     words: HashMap<Local, Carried>,
+    /// When reading x gave a simpler word y, keep y and the proof of x = y.
+    rewrites: HashMap<Local, (Local, Local)>,
+    /// Only try the coefficient rule for complements after reading one.
+    saw_complement: bool,
     bits: HashMap<Local, Carried>,
     numbers: HashMap<Local, Option<read::Number>>,
     /// The order of the parts of a sum: that in which they were first seen.
@@ -135,7 +139,7 @@ const NAMED: &[(&str, Op)] = &[
 
 /// What the proofs mention besides [OPS].
 const LIBRARY: &[&str] = &[
-    "BvDecide::Also", "BvDecide::AndBit", "BvDecide::AndFamily", "BvDecide::AndPart", "BvDecide::Both",
+    "BvDecide::Also", "BvDecide::AndBit", "BvDecide::AndFamily", "BvDecide::AndPart", "BvDecide::Both", "BvDecide::Complemented",
     "BvDecide::Done", "BvDecide::Earlier", "BvDecide::Family", "BvDecide::First", "BvDecide::Fixed",
     "BvDecide::Given", "BvDecide::Here", "BvDecide::Hint", "BvDecide::Inverted", "BvDecide::Join",
     "BvDecide::Minus", "BvDecide::Statement::mk", "BvDecide::NoBit", "BvDecide::NoFamily", "BvDecide::NoHint",
@@ -144,38 +148,41 @@ const LIBRARY: &[&str] = &[
     "BvDecide::TimesFixed", "BvDecide::Unused", "BvDecide::add_line", "BvDecide::again_bit", "BvDecide::again_row",
     "BvDecide::again_word", "BvDecide::agree_at", "BvDecide::agree_hold", "BvDecide::agree_line",
     "BvDecide::agree_row", "BvDecide::agree_start", "BvDecide::agreement_is", "BvDecide::agrees",
-    "BvDecide::all_ones_is", "BvDecide::all_stages", "BvDecide::always", "BvDecide::at_most_is",
+    "BvDecide::all_ones_is", "BvDecide::all_stages", "BvDecide::always", "BvDecide::assume", "BvDecide::at_most_is",
     "BvDecide::at_most_number", "BvDecide::at_most_number_bit", "BvDecide::bit", "BvDecide::bit_by_shift",
     "BvDecide::bit_choice_line", "BvDecide::bit_is", "BvDecide::bool_line", "BvDecide::borrow_out_is",
     "BvDecide::borrow_row", "BvDecide::both_hold", "BvDecide::carries", "BvDecide::carries_are",
     "BvDecide::carry_at", "BvDecide::carry_line", "BvDecide::carry_out_is", "BvDecide::carry_row",
     "BvDecide::carry_start", "BvDecide::choice_line", "BvDecide::choice_number", "BvDecide::choose",
-    "BvDecide::combines", "BvDecide::complement_is", "BvDecide::concat_is", "BvDecide::conclude",
-    "BvDecide::cons_is", "BvDecide::difference_number", "BvDecide::drop_low_is", "BvDecide::either",
+    "BvDecide::combines", "BvDecide::common_result", "BvDecide::complement_add_one", "BvDecide::complement_is",
+    "BvDecide::concat_is", "BvDecide::conclude_packed",
+    "BvDecide::cons_is", "BvDecide::difference_number", "BvDecide::divide", "BvDecide::drop_low_is", "BvDecide::either",
     "BvDecide::equal_bits", "BvDecide::equal_bools", "BvDecide::equal_is", "BvDecide::equal_numbers",
-    "BvDecide::equal_words", "BvDecide::every_line", "BvDecide::fact_line", "BvDecide::false_bit",
+    "BvDecide::equal_words", "BvDecide::fact_line", "BvDecide::false_bit",
     "BvDecide::false_is", "BvDecide::far_or_near", "BvDecide::first_line", "BvDecide::fixed_number",
     "BvDecide::follows", "BvDecide::instance", "BvDecide::inverted_is", "BvDecide::is_true",
-    "BvDecide::later_lines", "BvDecide::left_far", "BvDecide::left_step", "BvDecide::less_is",
+    "BvDecide::later_lines", "BvDecide::learn", "BvDecide::left_far", "BvDecide::left_step", "BvDecide::less_is",
     "BvDecide::less_number", "BvDecide::limit", "BvDecide::multiplied", "BvDecide::never", "BvDecide::no",
     "BvDecide::no_lines", "BvDecide::no_stage", "BvDecide::no_width", "BvDecide::not_bit", "BvDecide::not_is",
     "BvDecide::nothing", "BvDecide::number_at_most", "BvDecide::number_is", "BvDecide::number_less",
-    "BvDecide::one_holds", "BvDecide::one_more", "BvDecide::outcome", "BvDecide::outside_is", "BvDecide::picks",
-    "BvDecide::pooled", "BvDecide::pooled_is", "BvDecide::problem", "BvDecide::product_number",
+    "BvDecide::offset", "BvDecide::one_add_complement", "BvDecide::one_holds", "BvDecide::one_more", "BvDecide::outcome", "BvDecide::outside_is",
+    "BvDecide::packed_lines", "BvDecide::packed_problem", "BvDecide::picks",
+    "BvDecide::pooled", "BvDecide::pooled_is", "BvDecide::product_number", "BvDecide::propagate",
     "BvDecide::quotient_number", "BvDecide::read", "BvDecide::remainder_number", "BvDecide::repeat_is",
     "BvDecide::resize_is", "BvDecide::right_far", "BvDecide::right_step", "BvDecide::rule", "BvDecide::same_bit",
     "BvDecide::same_number", "BvDecide::same_number_bit", "BvDecide::same_value", "BvDecide::same_word",
     "BvDecide::says_true", "BvDecide::shift_left_is", "BvDecide::shift_right_is", "BvDecide::sign_extend_is",
     "BvDecide::signed_at_most_words", "BvDecide::signed_far", "BvDecide::signed_less",
     "BvDecide::signed_less_words", "BvDecide::signed_shift_is", "BvDecide::signed_step", "BvDecide::stage",
-    "BvDecide::sub_line", "BvDecide::sum_number", "BvDecide::sums", "BvDecide::sums_equal", "BvDecide::swapped_bit",
+    "BvDecide::sub_line", "BvDecide::sub_self", "BvDecide::sum_number", "BvDecide::sums", "BvDecide::sums_equal", "BvDecide::swapped_bit",
     "BvDecide::swapped_word", "BvDecide::take_low_is", "BvDecide::through", "BvDecide::times_flipped",
     "BvDecide::times_one", "BvDecide::times_power", "BvDecide::true_bit", "BvDecide::true_is", "BvDecide::turn_add",
     "BvDecide::turn_and", "BvDecide::turn_mul", "BvDecide::turn_or", "BvDecide::turn_xor", "BvDecide::turn_zip",
     "BvDecide::variable", "BvDecide::wide", "BvDecide::wide_number", "BvDecide::wide_same", "BvDecide::wires_agree",
     "BvDecide::word_is", "BvDecide::word_of_number", "BvDecide::word_of_product", "BvDecide::word_of_same",
-    "BvDecide::word_of_sum", "BvDecide::word_value", "BvDecide::yes", "BvDecide::zero_is", "BvDecide::zip_line",
-    "Bool", "BitVec",
+    "BvDecide::word_of_sum", "BvDecide::word_value", "BvDecide::yes", "BvDecide::zero_is",
+    "BvDecide::zip_left", "BvDecide::zip_line", "BvDecide::zip_right", "BvDecide::zip_signed",
+    "Bool", "BitVec", "BitVec::neg",
 ];
 
 impl crate::Module {
@@ -235,8 +242,8 @@ impl<'e, 'a, 'b> Front<'e, 'a, 'b> {
         let mut circuit = Circuit::default();
         circuit.family();
         Ok(Self {
-            el, d, circuit, families: vec![], pool: vec![], lines: vec![], value, words: HashMap::default(),
-            bits: HashMap::default(), numbers: HashMap::default(), parts: HashMap::default(), places: vec![], shared: HashMap::default(), atoms: vec![], refused: None, bool_type, zero,
+            el, d, circuit, families: vec![], pool: vec![], lines: vec![], value, words: HashMap::default(), rewrites: HashMap::default(),
+            saw_complement: false, bits: HashMap::default(), numbers: HashMap::default(), parts: HashMap::default(), places: vec![], shared: HashMap::default(), atoms: vec![], refused: None, bool_type, zero,
             globals: HashMap::default(), ops, wire_terms: HashMap::default(), nodes: HashMap::default(),
             copies: HashMap::default(),
         })

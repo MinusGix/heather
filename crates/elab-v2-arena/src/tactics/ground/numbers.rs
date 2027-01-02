@@ -7,6 +7,43 @@ const NEAR: [usize; 2] = [1, 2];
 /// Numbers below this can be split on.
 const SMALL: u64 = 8;
 
+/// A linear sum in dependency order. The same subsum may occur many times.
+#[derive(Clone, Copy)]
+enum Addend {
+    Constant(u64),
+    Atom(Local),
+    Next(usize),
+    Both(usize, usize),
+    Multiple(u64, usize),
+}
+
+/// Pass a parent's coefficient to its children. By the time we reach a
+/// child we know the total weight of all its occurrences. Keep the first
+/// occurrence order of the atoms for the proof of division with remainder.
+fn coefficients(parts: &[Addend], out: &mut Vec<(u64, Local)>) -> Option<u64> {
+    let mut weights = vec![0u64; parts.len()];
+    *weights.last_mut()? = 1;
+    let mut rest = 0u64;
+    for (i, &part) in parts.iter().enumerate().rev() {
+        let k = weights[i];
+        match part {
+            Addend::Constant(n) => rest = rest.checked_add(k.checked_mul(n)?)?,
+            Addend::Atom(x) => out.push((k, x)),
+            Addend::Next(j) => {
+                rest = rest.checked_add(k)?;
+                weights[j] = weights[j].checked_add(k)?;
+            }
+            Addend::Both(a, b) => {
+                weights[a] = weights[a].checked_add(k)?;
+                weights[b] = weights[b].checked_add(k)?;
+            }
+            Addend::Multiple(n, j) => weights[j] = weights[j].checked_add(k.checked_mul(n)?)?,
+        }
+    }
+    out.reverse();
+    Some(rest)
+}
+
 impl Ground<'_, '_, '_> {
     /// Two terms that are the same but for numbers and words that are equal, and calls that have a name.
     pub(super) fn alike(&mut self, s: &State, ty: Local, x: Local, y: Local) -> Result<Option<Local>> {
@@ -35,8 +72,7 @@ impl Ground<'_, '_, '_> {
         let ty = self.type_of(x)?;
         if ty == Some(nat) {
             let goal = self.equal(nat, x, y)?;
-            let part = State { goal, ..s.clone() };
-            let Some(proof) = self.arithmetic(&part)? else { return Ok(false) };
+            let Some(proof) = self.arithmetic(s, goal)? else { return Ok(false) };
             out.push(Equation { ty: nat, left: x, right: y, proof });
             return Ok(true);
         }
@@ -48,7 +84,7 @@ impl Ground<'_, '_, '_> {
         let ((f, a), (g, b)) = (self.el.a.head_args(x), self.el.a.head_args(y));
         if f != g {
             // `v ++ w := t` is known, and `t` is compared with another `++`.
-            for e in s.equations.clone() {
+            for &e in &s.equations {
                 if e.right == x && !b.is_empty() && self.el.a.head_of(e.left) == g {
                     out.push(Equation { ty: e.ty, left: x, right: e.left, proof: self.turned(e.ty, e.left, e.proof)? });
                     return self.apart_in(s, e.left, y, out)
@@ -67,12 +103,12 @@ impl Ground<'_, '_, '_> {
     }
 
     /// A proof of the goal, or of Empty, from what is known about numbers.
-    pub(super) fn arithmetic(&mut self, s: &State) -> Result<Option<Local>> {
+    pub(super) fn arithmetic(&mut self, s: &State, target: Local) -> Result<Option<Local>> {
         let nat = self.el.a.put(N::Nat)?;
         let empty = self.el.a.put(N::Empty(0))?;
-        let own = self.is_number_claim(s.goal);
-        if let Some(proof) = self.constants(s.goal)? { return Ok(proof) }
-        let goal = if own { s.goal } else { empty };
+        let own = self.is_number_claim(target);
+        if let Some(proof) = self.constants(target)? { return Ok(proof) }
+        let goal = if own { target } else { empty };
         if own && let Some(proof) = self.shown_before(goal) { return Ok(Some(proof)) }
         let mut facts: Vec<Fact> = s.facts.iter().copied().filter(|f| self.is_number_claim(f.prop)).collect();
         for e in &s.equations {
@@ -86,11 +122,11 @@ impl Ground<'_, '_, '_> {
         // What is known about one number alone can already be impossible, and so
         // can a claim about none, such as `1 <= 0`.
         for i in 0..facts.len() {
-            if numbers[i].is_empty() && let Some(proof) = self.linear(s, empty, vec![facts[i]], false)? { return self.absurd(s.goal, proof).map(Some) }
+            if numbers[i].is_empty() && let Some(proof) = self.linear(s, empty, vec![facts[i]], false)? { return self.absurd(target, proof).map(Some) }
             let &[x] = &numbers[i][..] else { continue };
             let set: Vec<Fact> = facts.iter().zip(&numbers).filter(|(_, n)| n[..] == [x]).map(|(f, _)| *f).collect();
             if set.len() < 2 || set[0].prop != facts[i].prop { continue }
-            if let Some(proof) = self.linear(s, empty, set, false)? { return self.absurd(s.goal, proof).map(Some) }
+            if let Some(proof) = self.linear(s, empty, set, false)? { return self.absurd(target, proof).map(Some) }
         }
         let mut sets: Vec<(Vec<Fact>, bool)> = vec![];
         let mut taken = vec![false; facts.len()];
@@ -99,7 +135,7 @@ impl Ground<'_, '_, '_> {
         // First what is near the goal, and then what is about other numbers: `i < n` and
         // `n < i + 1` can't both be, whatever the goal says.
         let mut own_now = own;
-        if own { near.extend(self.numbers(goal)?) }
+        if own { near.extend(self.numbers(goal)?.iter().copied()) }
         loop {
             if !own_now {
                 while taken.get(seed) == Some(&true) { seed += 1; }
@@ -125,7 +161,7 @@ impl Ground<'_, '_, '_> {
             let about: Vec<Local> = set.iter().map(|f| f.prop).chain([goal]).collect();
             if let Some(proof) = self.linear(s, goal, set, true)? {
                 if own { self.keep(goal, proof)?; return Ok(Some(proof)) }
-                return self.absurd(s.goal, proof).map(Some);
+                return self.absurd(target, proof).map(Some);
             }
             if self.gap && (own || open.is_empty()) { open = if own { vec![goal] } else { about } }
         }
@@ -263,7 +299,7 @@ impl Ground<'_, '_, '_> {
         for &a in &small {
             // If its parts are small as well, their values tell this one.
             let mut parts = vec![];
-            for x in self.numbers(a.2)? { if x != a.2 && self.is_leaf(x) { parts.push(x) } }
+            for &x in self.numbers(a.2)?.iter() { if x != a.2 && self.is_leaf(x) { parts.push(x) } }
             if !parts.is_empty() && parts.iter().all(|x| small.iter().any(|a| a.2 == *x)) { continue }
             best = Some(a);
             break;
@@ -280,7 +316,7 @@ impl Ground<'_, '_, '_> {
     fn below(&mut self, s: &State, x: Local, limit: u64) -> Result<Option<Local>> {
         let limit = self.el.a.put(N::Lit(limit))?;
         let goal = self.operation(Known::Lt, &[x, limit])?;
-        self.proved(s, goal)
+        self.arithmetic(s, goal)
     }
 
     fn is_leaf(&self, x: Local) -> bool {
@@ -288,22 +324,26 @@ impl Ground<'_, '_, '_> {
     }
 
     /// The numbers that a claim is about, also those inside quotients and such.
-    pub(super) fn numbers(&mut self, x: Local) -> Result<Vec<Local>> {
+    pub(super) fn numbers(&mut self, x: Local) -> Result<std::rc::Rc<[Local]>> {
+        if let Some(found) = self.numbers.get(&x) { return Ok(found.clone()) }
         let mut out = vec![];
-        self.atoms(x, &mut out)?;
+        let mut seen = self.walks.start();
+        self.atoms(x, &mut out, &mut seen)?;
         let mut next = 0;
         while let Some(&x) = out.get(next) {
             next += 1;
             let (N::Global(id, _), args) = self.el.a.head_args(x) else { continue };
             if let Some(Known::Over | Known::Rest | Known::Minus) = self.known.get(&id) {
-                for a in args { self.atoms(a, &mut out)?; }
+                for a in args { self.atoms(a, &mut out, &mut seen)?; }
             }
         }
+        let out: std::rc::Rc<[Local]> = out.into();
+        self.numbers.insert(x, out.clone());
         Ok(out)
     }
 
     /// `more` says whether to add what is always true of the numbers.
-    fn linear(&mut self, s: &State, goal: Local, mut facts: Vec<Fact>, more: bool) -> Result<Option<Local>> {
+    pub(super) fn linear(&mut self, s: &State, goal: Local, mut facts: Vec<Fact>, more: bool) -> Result<Option<Local>> {
         let nat = self.el.a.put(N::Nat)?;
         let mut props: Vec<Local> = facts.iter().map(|f| f.prop).collect();
         props.sort_by_key(|x| x.index());
@@ -312,11 +352,12 @@ impl Ground<'_, '_, '_> {
         if self.hopeless.contains(&key) { self.gap = self.gaps.contains(&key); return Ok(None) }
 
         let mut atoms = vec![];
-        for x in facts.iter().map(|f| f.prop).chain([goal]) { self.atoms(x, &mut atoms)?; }
+        let mut seen = self.walks.start();
+        for x in facts.iter().map(|f| f.prop).chain([goal]) { self.atoms(x, &mut atoms, &mut seen)?; }
         let mut next = 0;
         while more && let Some(&x) = atoms.get(next) {
             next += 1;
-            for f in self.about(s, x)? { self.atoms(f.prop, &mut atoms)?; facts.push(f) }
+            for f in self.about(s, x)? { self.atoms(f.prop, &mut atoms, &mut seen)?; facts.push(f) }
         }
         self.gap = false;
         if self.has_model(&facts, goal, model::BRIEF)? {
@@ -385,40 +426,34 @@ impl Ground<'_, '_, '_> {
         self.el.a.instantiate_domain(proof, &atoms).map(Some)
     }
 
-    /// `x` as a sum of multiples, and what is left over.
-    fn sum_of(&mut self, x: Local, times: u64, out: &mut Vec<(u64, Local)>, rest: &mut u64) -> Result<bool> {
+    pub(super) fn binary_number_call(&self, t: Local) -> Option<(Known, Local, Local)> {
+        let N::App(op, b) = self.el.a.get(t) else { return None };
+        let N::App(op, a) = self.el.a.get(op) else { return None };
+        let N::Global(id, _) = self.el.a.get(op) else { return None };
+        Some((*self.known.get(&id)?, a, b))
+    }
+
+    fn sum_of(&mut self, x: Local, parts: &mut Vec<Addend>, seen: &mut HashMap<Local, usize>) -> Result<usize> {
+        if let Some(&i) = seen.get(&x) { return Ok(i) }
         self.el.a.tick(0)?;
-        let mut constant = |k: u64| match k.checked_mul(times).and_then(|k| rest.checked_add(k)) {
-            Some(n) => { *rest = n; true }
-            None => false,
+        let part = match self.el.a.get(x) {
+            N::Lit(k) => Addend::Constant(k),
+            N::Succ(n) => Addend::Next(self.sum_of(n, parts, seen)?),
+            _ => match self.binary_number_call(x) {
+                Some((Known::Plus, a, b)) => Addend::Both(self.sum_of(a, parts, seen)?, self.sum_of(b, parts, seen)?),
+                Some((Known::Times, a, b)) => match (self.el.a.get(a), self.el.a.get(b)) {
+                    (N::Lit(0), _) | (_, N::Lit(0)) => Addend::Constant(0),
+                    (N::Lit(k), _) => Addend::Multiple(k, self.sum_of(b, parts, seen)?),
+                    (_, N::Lit(k)) => Addend::Multiple(k, self.sum_of(a, parts, seen)?),
+                    _ => Addend::Atom(x),
+                },
+                _ => Addend::Atom(x),
+            },
         };
-        match self.el.a.get(x) {
-            N::Lit(k) => return Ok(constant(k)),
-            N::Succ(n) => return Ok(constant(1) && self.sum_of(n, times, out, rest)?),
-            N::App(..) => {
-                let (h, args) = self.el.a.head_args(x);
-                if let N::Global(id, _) = h && let [a, b] = args[..] {
-                    let factor = |g: &Self, x| if let N::Lit(k) = g.el.a.get(x) { Some(k) } else { None };
-                    match self.known.get(&id) {
-                        Some(Known::Plus) => return Ok(self.sum_of(a, times, out, rest)? && self.sum_of(b, times, out, rest)?),
-                        Some(Known::Times) => {
-                            let (k, y) = match (factor(self, a), factor(self, b)) { (Some(k), _) => (k, b), (_, Some(k)) => (k, a), _ => (1, x) };
-                            if y != x {
-                                let Some(k) = k.checked_mul(times) else { return Ok(false) };
-                                return if k == 0 { Ok(true) } else { self.sum_of(y, k, out, rest) };
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            _ => {}
-        }
-        match out.iter_mut().find(|(_, y)| *y == x) {
-            Some((k, _)) => match k.checked_add(times) { Some(n) => *k = n, None => return Ok(false) },
-            None => out.push((times, x)),
-        }
-        Ok(true)
+        let i = parts.len();
+        parts.push(part);
+        seen.insert(x, i);
+        Ok(i)
     }
 
     fn sum(&mut self, parts: &[(u64, Local)], rest: u64) -> Result<Local> {
@@ -442,25 +477,21 @@ impl Ground<'_, '_, '_> {
         self.el.a.apply(f, args)
     }
 
-    /// A proof of a claim about numbers from the facts at hand.
-    fn proved(&mut self, s: &State, goal: Local) -> Result<Option<Local>> { self.arithmetic(&State { goal, ..s.clone() }) }
-
     /// A number and a proof that it is not zero.
     fn positive(&mut self, s: &State, n: u64) -> Result<(Local, Option<Local>)> {
         let (zero, n) = (self.el.a.put(N::Lit(0))?, self.el.a.put(N::Lit(n))?);
         let claim = self.operation(Known::Lt, &[zero, n])?;
-        Ok((n, self.proved(s, claim)?))
+        Ok((n, self.arithmetic(s, claim)?))
     }
 
     /// The quotient or remainder of a sum by a constant, if the parts that are
     /// no multiples of it stay below it. This reads the fields of packed bytes.
-    pub(super) fn digits(&mut self, s: &State, x: Local) -> Result<Option<Equation>> {
-        let (N::Global(id, _), args) = self.el.a.head_args(x) else { return Ok(None) };
-        let (Some(k @ (Known::Over | Known::Rest)), &[a, b]) = (self.known.get(&id).copied(), &args[..]) else { return Ok(None) };
+    pub(super) fn digits(&mut self, s: &State, x: Local, k: Known, a: Local, b: Local) -> Result<Option<Equation>> {
         let N::Lit(d @ 1..) = self.el.a.get(b) else { return Ok(None) };
         let nat = self.el.a.put(N::Nat)?;
-        let (mut parts, mut rest) = (vec![], 0);
-        if !self.sum_of(a, 1, &mut parts, &mut rest)? { return Ok(None) }
+        let (mut sum, mut parts) = (vec![], vec![]);
+        self.sum_of(a, &mut sum, &mut HashMap::default())?;
+        let Some(rest) = coefficients(&sum, &mut parts) else { return Ok(None) };
         if parts.is_empty() { return Ok(None) }
         // Remainders and quotients of remainders and quotients.
         if let (N::Global(inner, _), args) = self.el.a.head_args(a) && let &[m, c] = &args[..] && let N::Lit(c @ 1..) = self.el.a.get(c) && d > 1 {
@@ -492,12 +523,12 @@ impl Ground<'_, '_, '_> {
         let quotient = self.sum(&high, rest / d)?;
         let remainder = if high.is_empty() && rest / d == 0 { a } else { self.sum(&low, rest % d)? };
         let below = self.operation(Known::Lt, &[remainder, b])?;
-        let Some(below) = self.proved(s, below)? else { return Ok(None) };
+        let Some(below) = self.arithmetic(s, below)? else { return Ok(None) };
         let product = self.operation(Known::Times, &[quotient, b])?;
         let product = self.value(product)?;
         let whole = self.operation(Known::Plus, &[product, remainder])?;
         let whole = self.equal(nat, whole, a)?;
-        let Some(whole) = self.proved(s, whole)? else { return Ok(None) };
+        let Some(whole) = self.arithmetic(s, whole)? else { return Ok(None) };
         let both = self.number_law("div_mod_unique", &[a, b, quotient, remainder, whole, below])?;
         let (over, left) = (self.operation(Known::Over, &[a, b])?, self.operation(Known::Rest, &[a, b])?);
         let (p, q) = (self.equal(nat, over, quotient)?, self.equal(nat, left, remainder)?);
@@ -526,7 +557,7 @@ impl Ground<'_, '_, '_> {
             if self.less.contains(&x) { return Ok(out) }
             self.less.push(x);
             let claim = self.operation(Known::Le, &[b, a])?;
-            let fits = self.proved(s, claim);
+            let fits = self.arithmetic(s, claim);
             self.less.pop();
             if let Some(fits) = fits? {
                 let sum = self.operation(Known::Plus, &[x, b])?;
@@ -574,26 +605,46 @@ impl Ground<'_, '_, '_> {
     }
 
     /// The parts of a claim that are numbers but not sums.
-    fn atoms(&mut self, x: Local, out: &mut Vec<Local>) -> Result<()> {
+    /// What counts as an atom is the same throughout this walk. A sum
+    /// used twice contributes the same atoms in the same order both times.
+    fn atoms(&mut self, x: Local, out: &mut Vec<Local>, seen: &mut Seen) -> Result<()> {
+        if !seen.insert(x) { return Ok(()) }
         self.el.a.tick(0)?;
         match self.el.a.get(x) {
             N::Lit(_) | N::Big(_) | N::Zero | N::Nat | N::Empty(_) => return Ok(()),
-            N::Succ(n) => return self.atoms(n, out),
-            N::Id(_, a, b) | N::Pi(a, b) => { self.atoms(a, out)?; return self.atoms(b, out) }
-            N::App(..) => {
-                let (h, args) = self.el.a.head_args(x);
-                if let N::Global(id, _) = h && let [a, b] = args[..] {
-                    let constant = |g: &Self, x| matches!(g.el.a.get(x), N::Lit(_) | N::Big(_));
-                    match self.known.get(&id) {
-                        Some(Known::Le | Known::Lt | Known::Plus) => { self.atoms(a, out)?; return self.atoms(b, out) }
-                        Some(Known::Times) if constant(self, a) || constant(self, b) => { self.atoms(a, out)?; return self.atoms(b, out) }
-                        _ => {}
-                    }
+            N::Succ(n) => return self.atoms(n, out, seen),
+            N::Id(_, a, b) | N::Pi(a, b) => { self.atoms(a, out, seen)?; return self.atoms(b, out, seen) }
+            N::App(..) if let Some((k, a, b)) = self.binary_number_call(x) => {
+                let constant = |x| matches!(self.el.a.get(x), N::Lit(_) | N::Big(_));
+                if matches!(k, Known::Le | Known::Lt | Known::Plus) || k == Known::Times && (constant(a) || constant(b)) {
+                    self.atoms(a, out, seen)?;
+                    return self.atoms(b, out, seen)
                 }
             }
             _ => {}
         }
-        if !out.contains(&x) { out.push(x) }
+        out.push(x);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Addend::*, N, coefficients};
+    use crate::solve::Arena;
+
+    #[test]
+    fn coefficients_include_every_use_of_a_shared_sum() {
+        let mut a = Arena::default();
+        a.reset();
+        a.levels.raise(1000);
+        let (x, y) = (a.put(N::Var(2)).unwrap(), a.put(N::Var(1)).unwrap());
+        // s = x + (y + 1), and 3*s + (s + x) + 7.
+        let parts = [Atom(x), Atom(y), Next(1), Both(0, 2), Multiple(3, 3), Both(3, 0), Both(4, 5), Constant(7), Both(6, 7)];
+        let mut out = vec![];
+        assert_eq!(coefficients(&parts, &mut out), Some(11));
+        assert_eq!(out, [(5, x), (4, y)]);
+        assert_eq!(coefficients(&[Atom(x), Multiple(u64::MAX, 0), Both(1, 1)], &mut vec![]), None);
+        assert_eq!(coefficients(&[Constant(u64::MAX), Next(0)], &mut vec![]), None);
     }
 }

@@ -3,7 +3,7 @@
 //! that. It takes the time that remembering saves, and has no say in what the
 //! kernel accepts.
 use super::*;
-use value::{T, V, Val};
+use value::{Src, T, V, Val};
 
 /// The most steps for one call that is computed again.
 const AGAIN: u64 = 1 << 28;
@@ -105,6 +105,24 @@ impl Checker<'_> {
                     Work::DonePart(a, b) => { same.insert((a, b)); }
                     Work::Part(x, y) => {
                         if self.alike(x, y)? || same.contains(&(x, y)) { continue; }
+                        // The VM and the interpreter can leave the same call or
+                        // Nat recursion suspended in different environments.
+                        // Compare the arguments before computing it. An open
+                        // product can otherwise leave one comparison per
+                        // predecessor of a 64-bit multiplier.
+                        // Still inspect every computed result and every call being
+                        // checked against its full environment.
+                        if !self.vm.whole && self.vm.known(x).is_none() && self.vm.known(y).is_none() {
+                            let pending = match (self.vm.thunk_src(x), self.vm.thunk_src(y)) {
+                                (Src::Term(a, _), Src::Term(b, _)) => a == b && self.db.node(a).tag == App,
+                                (Src::Node(ElimNat, _), Src::Node(ElimNat, _)) => true,
+                                _ => false,
+                            };
+                            if pending && self.unlike(x, y, false)?.is_none() {
+                                same.insert((x, y));
+                                continue;
+                            }
+                        }
                         let (a, b) = (self.force(x)?, self.force(y)?);
                         work.push(Work::DonePart(x, y));
                         work.push(Work::Val(a, b));
@@ -361,5 +379,72 @@ mod tests {
         db.transaction(0, FUEL, |c| c.check(proof, ty)).unwrap();
         let doubts = db.doubts.unwrap();
         assert!(doubts.calls >= 1 && doubts.unfinished == 0, "{doubts:?}");
+    }
+
+    /// The verifier can receive the same delayed application with differently
+    /// written arguments. For an open product, forcing both copies can leave
+    /// one comparison per predecessor of the multiplier.
+    #[test]
+    fn a_delayed_product_is_compared_at_its_arguments() -> Result<()> {
+        use k1::Node as K;
+        let nat = || K::Nat.expr();
+        let var = |i| K::Var(i).expr();
+        let lam = |body| K::Lam(nat(), body).expr();
+        let mul = |n| {
+            let plus = K::ElimNat(lam(nat()), var(0), lam(lam(K::Succ(var(0)).expr())), var(2)).expr();
+            [lam(nat()), K::Zero.expr(), lam(lam(plus)), K::NatLit(n).expr()]
+        };
+        let app = |x| K::Const(0, vec![]).expr().app(x);
+        let ty = K::Pi(nat(), nat()).expr();
+        let id = lam(var(0)).app(var(0));
+        let other = K::Succ(var(0)).expr();
+        for (n, arg, equal) in [(u64::MAX, id.clone(), true), (2, id, true), (2, other.clone(), false), (0, other, true)] {
+            let args = mul(n);
+            let [m, z, s, k] = args.clone();
+            let body = lam(K::ElimNat(m, z, s, k).expr());
+            let mut db = Arena::new(true);
+            let (t, b) = (db.import(&ty)?, db.import(&body)?);
+            db.add(0, Decl::Def(t, b), FUEL)?;
+            let (domain, call, argument) = (db.import(&nat())?, db.import(&app(var(0)))?, db.import(&arg)?);
+            let parts = args.iter().map(|a| db.import(a)).collect::<Result<Vec<_>>>()?;
+            for opened in [false, true] {
+                let same = db.transaction(0, FUEL, |c| {
+                    let x = c.enter_local(domain)?;
+                    let env = c.vm.env();
+                    let y = c.delay(argument, env)?;
+                    let mut delayed = |arg| {
+                        if !opened { return c.close(call, env, arg) }
+                        let xs = parts.iter().map(|&e| c.close(e, env, arg)).collect::<Result<Vec<_>>>()?;
+                        c.vm.node(ElimNat, &xs)
+                    };
+                    let (a, b) = (delayed(x)?, delayed(y)?);
+                    let left = c.vm.value(Val::Plus(value::Num::Small(1), a))?;
+                    let right = c.vm.value(Val::Plus(value::Num::Small(1), b))?;
+                    let compare = |c: &mut Checker<'_>| c.same_result(left, right, &mut HashSet::default(), &mut HashSet::default());
+                    let same = compare(c)?;
+                    if n == u64::MAX {
+                        // With actual results present we must notice a wrong one,
+                        // even though the arguments still agree.
+                        let zero = c.vm.value(Val::Lit(value::ZERO))?;
+                        let one = c.vm.value(Val::Lit(value::Num::Small(1)))?;
+                        c.vm.replace(a, zero);
+                        c.vm.replace(b, one);
+                        assert!(!compare(c)?);
+                    }
+                    Ok(same)
+                })?;
+                assert_eq!(same, equal, "multiplier {n}, opened {opened}");
+            }
+
+            let mut small = k1::Env::default();
+            small.add(&k1::Decl::Def { univ_params: 0, ty: ty.clone(), body, reducible: true }, FUEL)?;
+            let left = app(var(0));
+            let eq = K::Id(nat(), left.clone(), app(arg)).expr();
+            let ty = K::Pi(nat(), eq).expr();
+            let body = lam(K::Refl(nat(), left).expr());
+            let proof = k1::Decl::Def { univ_params: 0, ty, body, reducible: false };
+            assert_eq!(small.add(&proof, FUEL).err(), (!equal).then_some(k1::Error::Mismatch));
+        }
+        Ok(())
     }
 }

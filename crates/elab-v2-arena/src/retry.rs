@@ -43,20 +43,9 @@ impl<'a> Elab<'a, '_> {
         self.same_names(u, t).map_err(|e| e.at(self.ast[i].span))?;
         let waiting = self.a.waiting_count();
         const FIT_TRIAL: usize = 500_000;
-        const ARG_FIT_TRIAL: usize = 250_000;
-        let fit_cap = if self.cap_fit == Some(i) && self.led != Some(i)
+        let capped = self.cap_fit == Some(i) && self.led != Some(i)
             && !self.module.forward.get() && !self.waiting
-            && self.a.levels.fuel > FIT_TRIAL * 2
-        {
-            Some((FIT_TRIAL, false))
-        } else if self.again && self.capped_arg
-            && !self.module.forward.get()
-            && self.a.levels.fuel > ARG_FIT_TRIAL * 2
-        {
-            Some((ARG_FIT_TRIAL, true))
-        } else {
-            None
-        };
+            && self.a.levels.fuel > FIT_TRIAL * 2;
         let run_fit = |el: &mut Self| -> Result<()> {
             let told = !el.pending.is_empty() && el.tried(|el| {
                 ensure(el.instances_of_sides(u, t)?, "nothing new")?;
@@ -64,17 +53,13 @@ impl<'a> Elab<'a, '_> {
             })?.is_ok();
             if told { Ok(()) } else { el.equate(u, t) }
         };
-        let mut comparison = if let Some((trial, is_arg)) = fit_cap {
-            let kept = self.a.allot(trial);
+        let mut comparison = if capped {
+            let kept = self.a.allot(FIT_TRIAL);
             let res = run_fit(self);
             self.a.give_back(kept);
             match res {
-                Err(mut e) if e.message == "fuel" && !self.a.levels.stop.as_ref().is_some_and(Stop::asked) => {
-                    if is_arg {
-                        e.resource = false;
-                    } else {
-                        self.fit_starved = true;
-                    }
+                Err(e) if e.message == "fuel" && !self.a.levels.stop.as_ref().is_some_and(Stop::asked) => {
+                    self.fit_starved = true;
                     return Err(e);
                 }
                 other => other,
@@ -131,7 +116,18 @@ impl<'a> Elab<'a, '_> {
         for (a, x) in [(a, x), (b, y)] {
             if self.a.unsolved(a)? + self.a.unsolved(x)? == 0 { continue }
             self.a.scope = self.ctx.iter().map(|&(_, ty)| ty).collect();
-            let compared = self.a.within(|solver| solver.attempt(self.module, a, x, true));
+            let compared = self.a.within(|solver| {
+                if !self.module.certain.get() && let Some((l, r)) = solver.projected_calls(self.module, a, x) {
+                    let rest = solver.hold_back();
+                    let guess = solver.attempt(self.module, l, r, false);
+                    solver.give_back(rest);
+                    if guess.is_ok() {
+                        self.module.presumed.set(true);
+                        return Ok(())
+                    }
+                }
+                solver.attempt(self.module, a, x, true)
+            });
             self.a.scope.clear();
             if compared.is_ok() && self.resolve_known()? { return Ok(true) }
         }
@@ -252,7 +248,14 @@ impl<'a> Elab<'a, '_> {
                 self.a.import(self.module, ty, ls, d)
             }
             Meta(m) => Ok(self.a.meta_type(m)),
-            ElimNat(motive, _, _, x) => self.a.put(App(motive, x)),
+            ElimNat(motive, _, _, x) | ElimEmpty(motive, x) | ElimSEmpty(motive, x) =>
+                self.a.put(App(motive, x)),
+            J(motive, _, proof) => {
+                let path = self.neutral_type(proof, d + 1)?;
+                let path = self.a.whnf(self.module, path, d)?;
+                let Id(_, _, right) = self.a.get(path) else { return Err("expected Id proof".into()) };
+                self.a.apply(motive, &[right, proof])
+            }
             App(f, x) => {
                 let ty = self.neutral_type(f, d + 1)?;
                 let ty = self.a.whnf(self.module, ty, d)?;

@@ -101,7 +101,9 @@ The kernel may take 100 million steps for a declaration that has a certificate. 
 about two seconds, and it is the limit saved modules already had. Steps are counted, so
 a proof that passes once always passes.
 
-Kernel steps, in millions, by width:
+The original measurements below predate clause sharing and the bytecode VM.
+The [carry and shift measurements](../../issues/bv-decide-literal-cost.md)
+track the effect of those changes. The table gives millions of kernel steps.
 
 | Goal | 8 | 16 | 32 | 64 |
 | --- | --- | --- | --- | --- |
@@ -152,12 +154,42 @@ A certificate is a tree of steps. `run` takes them in order and `outcome` gives 
 last clause. A step that doesn't work gives back some other clause that is true
 anyway. So there's no error case, and `run` needs no separate soundness theorem.
 
-Two limits of the kernel shaped this:
+Long carry proofs often repeat the same part of a derivation. Before writing the
+tree, [the Rust solver](../../crates/sat/src/circuit/share.rs) follows each step
+backwards from the conflict. Resolving one hint at a time exposes intermediate
+clauses that different steps proved in common. It keeps one derivation of each
+clause, drops those the final conflict no longer needs, and turns chains with a
+single use back into lists of hints. If this would take too much space or save
+no references, it uses the original steps. Both layouts run through the same
+Heather checker.
 
-- It shares work only between **closed** terms. The certificate therefore mentions no
-  variable from the goal. What the circuit's variables stand for comes in at the end.
-- A saved term may be 4,000 levels deep. Trees keep even long refutations far below
-  that.
+Variable numbers follow the order in which the solver first sees the bits.
+For a proof with at least 8,192 hints after sharing, the solver can try the
+high positions of each line first. It keeps each clause with its original
+gate, position and rule. This second search uses at most 16,384 conflicts
+from what remains of the first search's budget. A model, a timeout or a
+larger proof on the second try leaves the first refutation in place.
+
+To compare the two certificates the solver counts one unit per hint, four
+per gate instance and three per learned clause. This estimates the work of
+building and checking the term. The kernel still checks the chosen proof in
+full. A satisfiable circuit never needs the second search.
+
+The certificate mentions no variable from the goal. What the circuit's
+variables stand for comes in at the end. That lets the kernel share a checked
+clause at all its uses. For up to 16 hints the [writer](../../crates/elab-v2-arena/src/tactics/bv/certificate.rs)
+starts with `assume`, passes the branch through each `propagate` in order and
+calls `learn` with the last clause. This is what `run` does on a single step.
+Longer lists use a balanced tree of hints and `outcome` gives the resulting
+clause. Either kind of clause can pass directly to a later propagation or
+through `Given` to a step in a tree. Both have to pass the same `learn` check.
+
+A saved term may be 4,000 levels deep. Direct references along a long
+chain could exceed that limit. The writer estimates the depth contributed
+by each step and its tree of hints. Above 640 it puts that step and all
+its dependents in a balanced tree. An `Earlier` reference counts only
+steps in this tree. Independent short derivations can still be shared
+directly.
 
 ### Gates cover whole words
 
@@ -169,11 +201,53 @@ slicing and fixed shifts cost nothing at all.
 Each operation has one theorem saying that its line holds. The clauses of a line are
 computed from the truth table, and the kernel confirms that each follows.
 
+When both inputs to `band`, `bor` or `bxor` shift by the same word in the
+same direction, the tactic can shift the result once. The [proofs in
+`barrel.hthr`](../../lib/std/tactic/bv/barrel.hthr) compare bits at each
+position. All three operations send two zero bits to zero. For an arithmetic
+right shift the operation on the two sign bits gives the sign of the result.
+Counts and operations have to match before rewriting. With an unreadable
+count, the original shifted words can still be compared using hypotheses.
+
+For a goal `x = y` about words, the reader keeps the equalities it used to
+simplify each side. If they give `x = z` and `y = z`, the proof is just
+transitivity and symmetry. One rewrite can suffice, as can reflexivity.
+In these cases the tactic skips the solver and leaves the circuit out of
+the proof. Two words sharing a wire still need evidence that the wire
+carries each of them. A shared wire alone never justifies this step.
+
+### Slots in a clause
+
+Each family of wires has the same stride. For example, the upper bits of a
+short word in a circuit with a long word occupy space in every clause, even
+when no step reads them. The writer drops unused trailing slots and closes
+gaps of eight slots or more. A balanced tree of offsets maps each remaining
+slot back to its original wire number.
+
+The map is part of the certificate. Both polarities of a literal use the
+same assignment at that wire number. At each gate, `port` compares it with
+the number obtained by following the wire. This works for any map. Neither
+injectivity nor the writer's choice of gaps is a premise of the proof.
+The [damage test](../../crates/k1-corpus/tests/bv_certificates.rs) swaps
+branches of the map and checks that the kernel rejects the resulting proof.
+
 ### Fewer gates
 
 - **Sums.** `sum.hthr` compares sums by their coefficients. The reader rewrites each
   one with its parts in the order they were first seen. Moving terms around, `x - y + y`
-  and `x + 4 + 4` then need no solver.
+  and `x + 4 + 4` then need no solver. Part numbers belong to a single comparison.
+  Within that comparison the reader remembers the coefficients of a sum on its
+  second use. This keeps doubling a shared expression cheap without copying
+  every prefix of a long sum.
+- **Complements.** In an equality of sums, complementing a sum negates each
+  coefficient and complements the constant, since `~x = -x - 1`. Both sides
+  use the same list of parts, even those that cancel. The library proves the
+  calculation in `weighs_complement`. If it does not settle the equality,
+  the solver can still invert wires without any new gates.
+- **Cancellation.** The reader first tries the library proofs of
+  `~x + 1 = -x`, `1 + ~x = -x` and `x - x = 0`. This matters even when
+  the coefficient comparison could prove the same result. The small kernel
+  can check the application of the theorem without computing a whole word.
 - **Sharing.** If two operations read the same wires, `share.hthr` gives the second one
   the first one's output. The order of the inputs doesn't matter for `+`, `&`, `|` and
   `^`.
@@ -185,6 +259,13 @@ computed from the truth table, and the kernel confirms that each follows.
 - **LRAT text checked by `lib/std/tactic/sat/lrat.hthr`.** It keeps clauses in maps
   of lists. Each literal costs hundreds of steps, against a few for a packed word.
 - **Asking the kernel for a SAT rule.** It would be a solver inside the trusted part.
+- **Subtracting the refuted literals before propagation.** One can check
+  whether `c.set & !s.refuted` is just the proposed literal or is empty.
+  The two comparisons cost more than checking coverage of `c.set` by
+  `s.refuted | l.this`. On ten carry, ordering and shift examples the kernel
+  went from 29,219,125 to 31,288,764 steps. On the four [native
+  files](../../work/checker-scale-and-speed.md#costs-of-checking-bit-vectors)
+  it went from 62,627,267 to 65,318,554.
 - **Other solver settings.** Fifteen were tried on three goals with several unknown
   shifts at 64 bits. The best one, `chrono=0`, halved one refutation and shortened the
   others by up to a tenth. All three were still too long, and the 64-bit carry goal
@@ -192,7 +273,7 @@ computed from the truth table, and the kernel confirms that each follows.
 
 ## Open
 
-- Several unknown shifts in one 64-bit goal
+- Several shifts that cannot share a single variable shift
   ([issue](../../issues/bv-decide-literal-cost.md)).
 - Products of two unknown words
   ([issue](../../issues/bv-decide-multiplication-split.md)).

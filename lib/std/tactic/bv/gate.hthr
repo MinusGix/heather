@@ -155,9 +155,21 @@ namespace BvDecide {
         }
     }
 
+    // Pack runs of variables that the proof reads into consecutive slots.
+    // Each leaf adds back the number of variables skipped before this run.
+    fn offset(skipped, slot: ℕ) → ℕ { skipped + slot }
+
+    fn divide(at: ℕ, before, after: ℕ → ℕ, slot: ℕ) → ℕ {
+        Bool::select(Nat::le_bool(at, slot), after, before)(slot)
+    }
+
     // The problem of finding bits that make every line true.
+    fn packed_problem(vars, stride: ℕ, place: ℕ → ℕ, lines: Circuit) → Problem {
+        Problem::mk(vars = vars, stride = stride, place = place, world = λ (value: ℕ → ℕ → Bool) => All(value, lines))
+    }
+
     fn problem(vars, stride: ℕ, lines: Circuit) → Problem {
-        Problem::mk(vars = vars, stride = stride, world = λ (value: ℕ → ℕ → Bool) => All(value, lines))
+        packed_problem(vars, stride, λ i => i, lines)
     }
 
     // A line that is known to be true.
@@ -170,8 +182,12 @@ namespace BvDecide {
         holds: (value: ℕ → ℕ → Bool) → P.world(value) → All(value, xs),
     }
 
-    fn every_line(vars, stride: ℕ, xs: Circuit) → Lines(problem(vars, stride, xs), xs) {
+    fn packed_lines(vars, stride: ℕ, place: ℕ → ℕ, xs: Circuit) → Lines(packed_problem(vars, stride, place, xs), xs) {
         Lines::mk(holds = λ value w => w)
+    }
+
+    fn every_line(vars, stride: ℕ, xs: Circuit) → Lines(problem(vars, stride, xs), xs) {
+        packed_lines(vars, stride, λ i => i, xs)
     }
 
     fn first_line(P: Problem, x: Statement, xs: Circuit, h: Lines(P, Also(x, xs))) → Line(P, x) {

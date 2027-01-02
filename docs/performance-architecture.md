@@ -599,7 +599,45 @@ Executed in the approved order `#3 -> #1 -> #2 -> #8` against the `9ced6fcd` (`m
 
 ---
 
-## 10. Guardrails for Future Performance Work
+## 10. Path to 100×–1000×: Four-Pillar Data-Design Architecture (Waves A–D)
+
+After merging Phase 5 onto `master` (`1ab363b1`, `1,877` files / `59,821` decls + `70` tests, ~29 MB source), clean cold checking takes **`372.52 s` worker CPU (`96.34 s` wall, `37.55 s` longest import chain, `~408 ms` warm)** while parsing the entire repository takes **`1.49 CPU-s`** (250× faster).
+
+### 10.1 Amdahl's Law Split (`master` `1ab363b1`)
+
+Because the remaining `~376 CPU-s` is split nearly evenly across four ~20–30% pillars, **100× overall (`~3–6 CPU-s` cold, `~1–2 s` wall, `~15–30 ms` warm) requires 50×–200× data-design shifts in all four pillars**:
+
+| Pillar | Current CPU (`master`) | Share | Measured Bottleneck Physics | Target CPU |
+| --- | ---: | ---: | --- | ---: |
+| **1. Kernel** (`declarations` 94.92s + `questions` 17.41s) | **112.33 s** | 30.2% | **2.21B kernel steps @ `46.1 ns/step`**; 78.6% in top 2,000 decls; top decls (`bytes_sum` 50M / 1.90s, `compare_recipe_right` 47M / 1.70s, `from_start_is` 33M / 1.32s, `turned_compare` 31M / 1.31s, `Utf8::write_read` 25.5M / 0.75s) are `bv_decide` dense bit-word LRAT (`O(vars)` per hint); closed reflection (`pass_ok` 17M / 751ms) pays `44 ns/step` interpreter dispatch; giant syntax proofs (`push_twice::native` 4M / 726ms) pay **`182 ns/step`** | **~0.5–1.5 s** (75–200×) |
+| **2. Elaborator** (`elaborate` 90.40s + `lift` 9.71s + `instances` 3.83s + `retry`/`loops`/`decreases`/`inductive`/`finish` 6.30s) | **110.24 s** | 29.6% | **1.41B elab steps @ `120.2 ns/step`**; copy-on-substitute tree-walking evaluator (`solve/reduce.rs`) re-interns nodes on every beta step; 65 `[NEAR-GAS!]` decls (`23.5s`); `elab:lift` (`9.71s`) re-walks proof-free subtrees; `decreases` (`303ms`, `QUAD` slope `1.93`); `dag/elab let-chain` (`QUAD` slope `2.01` from de Bruijn index shifting); `p50` floor `0.40ms` vs `10.1 µs` plain defs | **~1.0–2.0 s** (55–110×) |
+| **3. Cross-Module & Cache** (`kernel:imports` 20.50s + `write cache` 16.70s + `load` 14.82s + `other` 11.87s + `plan` 7.23s + `export` 6.78s + `index` 2.20s + receipts/files 1.22s) | **81.32 s** | 21.8% | **1,877 separate per-module arenas** re-importing **2.74M decls**, remapping module-local `SlotId`s, hydrating per-module `HashMap`s, re-encoding segments, and dropping all 1,877 arenas | **~0.2–0.5 s** (160–400×) |
+| **4. Tactics** (`ground` 27.94s + `omega` 17.92s + `read` 10.12s + `linarith` 3.99s + `rule` 2.94s + `bv_decide` 2.83s + `ring` 2.01s + `rw` 1.78s + `positivity` 1.06s) | **70.65 s** | 19.0% | `tactic:ground` non-step Rust loop (`Outline::step_right` **2.25 s**, `kern 4.3ms`, `2.1 µs/step`); `omega`/`linarith`/`ring` building 10k–365k-node explicit proof terms instead of small reflected certificates (`omega div+mod` `CLIFF` at `n=32`, `linear chain` `CLIFF` at `n=64`); `tactic:read`/`rule` calling elaborator unification repeatedly (`21 ms/call`); `k1-tactics` still on `k1::Expr` | **~0.5–1.0 s** (70–140×) |
+| **5. Parse** | **1.49 s** | 0.4% | ~20 MB/s single-core (`~0.4 s` wall on 4 cores) | **~0.5–1.5 s** |
+| **Total** | **~376 CPU-s** (`96.3 s` wall) | 100% | **408 ms** warm check (`1,877` files) | **~3–6 CPU-s** (`~1–2 s` cold wall, **`~15–30 ms`** warm) |
+
+### 10.2 Execution Plan: Waves A → D
+
+Detailed line-numbered engineering blueprints and live `scripts/perf why` traces for Waves A–B are saved in [`docs/perf/README.md`](perf/README.md).
+
+1. **Wave A — High-ROI Algorithmic Cliffs (`372 s → ~220 s`)**
+   - **A1 (`tactic:ground`, 27.9 s)** — [blueprint](perf/wave-a1-ground-blueprint.md): Eliminate the `2.1 µs/step` non-step Rust loop (`Outline::step_right` 2.25 s, `x86::Proofs::Encode::{Sound,Complete}` 4.88 s) via removing discarded `Printer::meanings()` in `aside()`, lazy eta projections, flat union-find + watch-list congruence, and head-indexed rules.
+   - **A2 (`bv_decide` sparse/windowed LRAT, ~35–45 s of `kernel:declarations`)** — [starting pointers](perf/README.md#wave-a2-bv_decide-starting-pointers): Replace the dense `O(vars)` bit-vector clause representation in `lib/std/tactic/bv_decide.hthr` + `crates/elab-v2-arena/src/tactics/bv/certificate.rs` with sparse/windowed clauses and/or balanced-tree clause storage (zero TCB change; `crates/k1` untouched) so hints cost `O(clause_len)` instead of `O(vars)`.
+   - **A3 (`elab:lift` 9.7 s + `decreases` `QUAD` + top `[NEAR-GAS!]` cliffs)** — [blueprint](perf/wave-a3-lift-decreases-neargas-blueprint.md): Add `Node::flags: u8` (`has_proof` subtree skip) + module-persistent `ConstLiftInfo` in `lift.rs`, hoist `congr` in `decreases/walk.rs`, optimize `loops.rs`, and eliminate the top 6 `[NEAR-GAS!]` cliffs (`product64` 17.9M, `begins_system_below` 16.9M, `Aes::cipher_by` 11.5M, `Sees::copied`, `halves_right`, `PcmProof::step_op_sound` 1.10 s).
+   - **A4 (`vm.rs` open-term & hot-loop upgrades)** — [blueprint](perf/wave-a4-vm-and-wave-b-world-slab-blueprint.md): Extend [`vm.rs`](../crates/k1-arena/src/vm.rs) to handle `Src::Node` and neutral local vars under binders (`!ctx.is_empty()`), batch fuel checks at loop/call boundaries, and unbox hot `Nat`/`BitVec`/`Bool` loops (verified by `Arena::doubts`, `remembered`, `kernel-mutants`, `kernel-damage`).
+2. **Wave B — True Shared Immutable `World` Slab & Sub-30ms Warm Check (`~220 s → ~145 s`, warm `408 ms → ~20 ms`)** — [blueprint](perf/wave-a4-vm-and-wave-b-world-slab-blueprint.md)
+   - Replace per-module `SlotId` remapping with `GlobalId(ModId, LocalId)` backed by immutable `Arc<CheckedModule>` slabs shared directly across all worker arenas (`kernel:imports` `20.5 s → ~0 s`, `load imports` `14.8 s → ~0.1 s`, `export` `6.8 s → ~0.3 s`, `other` `11.9 s → ~0.3 s`).
+   - Direct zero-copy mmap slab cache (`k1-store` already runs at `1.42 GB/s`) + single manifest warm stat check (`408 ms → ~15–30 ms`).
+3. **Wave C — Unified Closure-NbE Elaborator & De Bruijn Levels (`~145 s → ~55 s`)**
+   - Replace `solve/reduce.rs`'s `120 ns/step` copy-on-substitute tree evaluator with a closure/environment NbE evaluator (`Val::Meta(MetaId)`) directly over the shared `World` nodes; retire `ask.rs` (`kernel:questions` `17.4 s → ~0 s`) and `bridge.rs::export` (`6.8 s → 0 s`).
+   - Use de Bruijn levels during elaboration (turning `dag/elab let-chain` from `QUAD` $O(n^2)$ to $O(n)$), pre-indexed flat instance arrays, and reusable worker scratch arenas.
+4. **Wave D — Reflective Tactics & Native-Compiled Closed Reduction (`~55 s → ~3–8 s`, 100×+ vs baseline)**
+   - **Reflective certificates**: dense-array Farkas reflection checker for `omega`/`linarith` (eliminating `omega div+mod` `CLIFF` at `n=32` and `linear chain` `CLIFF` at `n=64`, shrinking proof terms 100×), reflective polynomial checker for `ring`, and arena-native `k1-tactics` (`rw`/`simp`/`grind`).
+   - **Native-compiled kernel evaluator**: compile closed kernel `Def`s (`bv_decide`, `omega` checker, `native` compiler checker, `x86` decode/step tests, Heather tactics) to native x86-64 (via `lib/native` or Cranelift, differentially verified against NbE via `Arena::doubts` and keeping `crates/k1` untouched as the offline auditor), dropping closed reduction from `44 ns/step` to `~1–2 ns/op` (**20×–50×** faster than VM, **100×–500×** faster than NbE).
+
+---
+
+## 11. Guardrails for Future Performance Work
 
 1. **Always benchmark before and after** using the ~12-second breadth scoreboard and profile audit:
    ```sh
@@ -610,4 +648,4 @@ Executed in the approved order `#3 -> #1 -> #2 -> #8` against the `9ced6fcd` (`m
    ```
 2. **Surface hidden fuel burns & unary cliffs automatically**: Run with `HEATHER_WARN_BURN=1` to flag elaboration fuel retries/silent-GAS burns and `HEATHER_WARN_UNARY=1` / `HEATHER_DENY_UNARY=1` to catch accidental unary `Nat` countdowns.
 3. **Add a microbenchmark for every newly discovered cliff**: Whenever a real library file takes >200 ms on one declaration, distill a parameterized generator into `crates/k1-bench/src/scale.rs` (or `micro.rs`) so its slope and `µs/unit` stay guarded forever.
-4. **Never trade soundness for speed**: Every kernel evaluation shortcut (including the bytecode VM) must obey the five rules in [trust-base.md](trust-base.md#shortcuts-in-the-fast-kernel), pass `Arena::doubts`, `scripts/kernel-damage --fast`, and `scripts/kernel-mutants`, and keep `crates/k1` untouched as the independent offline auditor.
+4. **Never trade soundness for speed**: Every kernel evaluation shortcut (including the bytecode VM and any native-compiled evaluator) must obey the five rules in [trust-base.md](trust-base.md#shortcuts-in-the-fast-kernel), pass `Arena::doubts`, `scripts/kernel-damage --fast`, and `scripts/kernel-mutants`, and keep `crates/k1` untouched as the independent offline auditor.

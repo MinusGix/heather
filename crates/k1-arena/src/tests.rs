@@ -204,6 +204,45 @@ fn replay_limits_and_framing() {
 }
 
 #[test]
+fn an_exporter_shares_only_within_one_arena_borrow() {
+    for intern in [false, true] {
+        let mut db = Arena::new(intern);
+        let nat = db.make(Tag::Nat, &[]).unwrap();
+        let mark = db.checkpoint();
+        let n = db.literal(5).unwrap();
+        let next = db.make(Tag::Succ, &[n]).unwrap();
+        let goal = db.make(Tag::Id, &[nat, next, next]).unwrap();
+        let right = db.make(Tag::Refl, &[nat, next]).unwrap();
+        let wrong = db.make(Tag::Refl, &[nat, n]).unwrap();
+        {
+            let mut export = db.exporter();
+            let ty = export(goal).unwrap();
+            let Id(_, left, _) = &*ty else { panic!() };
+            assert!(std::ptr::eq(&**left, &*export(next).unwrap()));
+            for (root, valid) in [(right, true), (wrong, false)] {
+                let body = export(root).unwrap();
+                assert_eq!(body, db.export(root).unwrap());
+                assert_eq!(ty, db.export(goal).unwrap());
+                if valid {
+                    let Refl(_, value) = &*body else { panic!() };
+                    assert!(std::ptr::eq(&**left, &**value));
+                }
+                let decl = k1::Decl::Def { univ_params: 0, ty: ty.clone(), body, reducible: false };
+                assert_eq!(k1::Env::default().add(&decl, 100_000).is_ok(), valid);
+                assert_eq!(check_decls_doubting(&[decl], 1).is_ok(), valid);
+            }
+        }
+        db.rewind(mark).unwrap();
+        let replacement = db.literal(6).unwrap();
+        assert_eq!(replacement, n);
+        let mut export = db.exporter();
+        assert_eq!(export(replacement).unwrap(), NatLit(6).expr());
+        assert_eq!(export(goal), Err(k1::Error::InvalidBlock));
+        assert_eq!(export(n).unwrap(), NatLit(6).expr());
+    }
+}
+
+#[test]
 fn foreign_roots_are_rejected_before_fast_paths() {
     let mut other = Arena::default();
     other.literal(0).unwrap();

@@ -200,6 +200,32 @@ theorem copy_next<R: Read, W: Write>(from: R, to: W): copy(from, to) = match R.n
     },
 } { by ground(copy, copy::loop_eq) }
 
+// Anything a read leaves alone survives the whole copy, including either error.
+theorem copy_preserves<R: Read, W: Write, A>(
+    key: R → A,
+    next: ∀ r: R, key(R.next(r).snd) = key(r),
+    from: R, to: W,
+): key(copy(from, to).snd.fst) = key(from) {
+    (Read::induct(
+        λ (r: R) => ∀ out: W, key(copy(r, out).snd.fst) = key(r),
+        λ r ih out => {
+            rw(copy_next(r, out));
+            have same := next(r);
+            match R.next(r) {
+                (None, _) => same,
+                (Some(piece), _) => match piece {
+                    Err(_) => same,
+                    Ok(t) => match W.write(out, t) {
+                        (Err(_), _) => same,
+                        (Ok(_), out1) => ih(out1).trans(same),
+                    },
+                },
+            }
+        },
+        from,
+    ))(to)
+}
+
 fn copying<R: Read, W: Write> → EachPiece<R, W> {
     EachPiece {
         run: copy<R, W>,

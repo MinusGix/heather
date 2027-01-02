@@ -1,4 +1,4 @@
-//! Call-by-need stack bytecode VM for closed-term WHNF evaluation in `k1-arena`.
+//! Call-by-need stack bytecode VM for WHNF evaluation in `k1-arena`.
 //!
 //! Targets closed computational proofs (`bv_decide`, `BitVec`/`u64` loops,
 //! `native::examples::*`, `std::crypto::{aes,gcm}`, `List::rec` spines) while
@@ -9,7 +9,7 @@
 //!   branches/IHs, `Rec` IHs) stay lazy `VmThunk`s updated in place on first
 //!   force — opaque or unused proof fields are never forced and read back to
 //!   NbE untouched.
-//! - Any open or unsupported term (`Var`, coinductive `Proj`, higher-order
+//! - An unsupported term (coinductive `Proj`, higher-order
 //!   `FieldDecl::Rec` telescopes, stuck `DivMod`) cleanly returns `Bail` without
 //!   mutating NbE state, charging spent VM fuel and falling back to `value.rs`.
 //! - When `Arena::doubts` is enabled, every VM result is re-run through NbE and
@@ -19,13 +19,15 @@ use fast::Parts;
 use value::{Ls, N, Num, Src, T, V, Val};
 use words::{MAX_WIDTH, Want, Word, WordOp};
 
+#[path = "vm/collect.rs"]
+mod collect;
+
 const MAX_VM_FRAMES: usize = 1 << 20;
 const MAX_VM_CONTS: usize = 1 << 22;
 const MAX_VM_HEAP: usize = 1 << 25;
 const MAX_VM_THUNKS: usize = 1 << 24;
 const PERSIST_HEAP_WATERMARK: usize = (1 << 24) + (1 << 23);
 const PERSIST_THUNK_WATERMARK: usize = (1 << 23) + (1 << 22);
-const MAX_LIFT_DEPTH: usize = 16;
 
 // 4-bit tag in top bits [63:60], 60-bit payload in [59:0].
 const TAG_SHIFT: u32 = 60;
@@ -40,7 +42,9 @@ const TAG_NULLARY: u64 = 5;     // payload = const_id (0 args, ls == 0)
 const TAG_ATOM: u64 = 6;        // payload = (tag:u32 << 32) | level_id:u32
 const TAG_CTOR: u64 = 7;        // payload = heap idx: [id | (argc << 32), ls, args...]
 const TAG_PAIR: u64 = 8;        // payload = heap idx: [ty, fst, snd]
-const TAG_CLOSURE: u64 = 9;     // payload = heap idx: [unit_idx | (chunk << 32), ls | (applied << 32), cap_len, caps...]
+const TAG_CLOSURE: u64 = 9;     // inline, or heap idx: [unit | chunk<<32 | applied<<48, ls | len<<32, caps..., args...]
+const INLINE_CLOSURE: u64 = 1 << 59;
+const _: () = assert!((MAX_VM_HEAP as u64) < INLINE_CLOSURE);
 const TAG_THUNK: u64 = 10;      // payload = thunk_idx
 const TAG_PLUS: u64 = 11;       // payload = heap idx: [nat_val, rest_val | PLUS_EXACT]
 const PLUS_EXACT: u64 = u64::MAX;
@@ -80,6 +84,37 @@ impl VmVal {
     fn nbe(t: T) -> Self { Self::new(TAG_NBE, u64::from(t.0)) }
     #[inline]
     fn is_lazy(self) -> bool { matches!(self.tag(), TAG_THUNK | TAG_NBE) }
+
+    /// The caller appends exactly `len` captures and supplied arguments.
+    /// An empty environment fits in the payload when the universe list
+    /// fits in eleven bits. Keep the full index in all other cases.
+    #[inline]
+    fn begin_closure(heap: &mut Vec<u64>, unit: u32, chunk: u16, ls: Ls, applied: u16, len: usize) -> VmResult<Self> {
+        let code = u64::from(unit) | (u64::from(chunk) << 32);
+        if len == 0 && ls < 1 << 11 {
+            debug_assert_eq!(applied, 0);
+            return Ok(Self::new(TAG_CLOSURE, INLINE_CLOSURE | code | (u64::from(ls) << 48)));
+        }
+        let off = heap.len();
+        if off + 2 + len > MAX_VM_HEAP { return Err(VmErr::Hard(Error::Overflow)) }
+        heap.push(code | (u64::from(applied) << 48));
+        heap.push(u64::from(ls) | ((len as u64) << 32));
+        Ok(Self::new(TAG_CLOSURE, off as u64))
+    }
+
+    /// Code, levels, number of supplied arguments and the environment.
+    #[inline]
+    fn closure(self, heap: &[u64]) -> (u32, u16, Ls, u16, std::ops::Range<usize>) {
+        debug_assert_eq!(self.tag(), TAG_CLOSURE);
+        let p = self.payload();
+        if p & INLINE_CLOSURE != 0 {
+            return (p as u32, (p >> 32) as u16, ((p ^ INLINE_CLOSURE) >> 48) as u32, 0, 0..0);
+        }
+        let off = p as usize;
+        let (code, env) = (heap[off], heap[off + 1]);
+        let start = off + 2;
+        (code as u32, (code >> 32) as u16, env as u32, (code >> 48) as u16, start..start + (env >> 32) as usize)
+    }
 }
 
 /// Internal VM error distinguishing clean fallback to NbE from hard kernel errors.
@@ -125,6 +160,17 @@ struct FastSite {
     op: Op,
     wt: Option<WordType>,
     argc: u16,
+}
+
+/// A branch during compilation. A field not absorbed by a lambda
+/// is applied to the result. A skipped hypothesis must never be read.
+struct Minor {
+    ctor: u32,
+    expr: E,
+    body: E,
+    count: u16,
+    absorbed: u16,
+    skipped_ihs: u16,
 }
 
 #[derive(Debug)]
@@ -237,15 +283,18 @@ enum VmThunk {
     BlackHole,
     /// Closed arena expression evaluated lazily on first force.
     Ast { expr: E, ls: Ls },
+    /// An open term retains the exact NbE environment, including its levels.
+    /// It never enters the closed-expression or gate caches.
+    OpenAst { expr: E, env: N },
     /// Compiled chunk thunk capturing values from `heap[cap_off..cap_off+cap_len]`.
     Chunk { unit: u32, chunk: u16, cap_len: u16, ls: Ls, cap_off: u32 },
     /// Uncompiled large open subexpression (e.g. proof or cold branch) compiled on first force.
     LazyAst { unit: u32, spec: u16, ls: Ls, cap_off: u32 },
     /// Lazy recursive `ElimNat(motive, base, step, pred)` stored at `heap[off..off+4]`.
     ElimNat { off: u32, mode: NatMode },
-    /// Lazy inductive recursion IH stored at `heap[off..off+4]`:
-    /// `[rec_env | (ctor_id << 32), field_idx | (member << 16) | (fields_len << 32), fields_off, child]`.
-    RecIh(u32),
+    /// Lazy induction hypothesis. The constructor fields already live on
+    /// the heap, so the recursive argument is the field at `field_idx`.
+    RecIh { rec_env: u32, ctor: VmVal, params: u16, field_idx: u16, member: u16 },
     /// Lazy `App(f, x)` created by `mul_stuck` or readback helpers.
     App { f: VmVal, x: VmVal },
     /// Lazy `Fst(p)` / `Snd(p)` lifted from NbE `Src::Node(Fst | Snd, _)`.
@@ -275,7 +324,7 @@ enum VmCont {
     /// Waiting for `StructProj` scrutinee; `args_off` holds `[id | (argc<<32), ls, all_args...]`.
     StructProj { ctor: u32, params: u16, field: u16, args_off: u32 },
     /// Waiting for `SwitchRec` scrutinee; `args_off` holds `[id | (argc<<32), ls, prefix_and_indices_and_extra...]`.
-    SwitchRec { params: u16, prefix: u16, indices: u16, args_off: u32 },
+    SwitchRec { params: u16, prefix: u16, indices: u16, args_off: u32, rec_env: Option<u32> },
     /// Waiting for `SwitchNat` scrutinee; `off` holds `[motive, base, step, orig_target]`.
     SwitchNat { mode: NatMode, off: u32 },
     /// Waiting for `AddStep`'s invariant addend `c`; `off` holds `[motive, base, step, target]`.
@@ -333,6 +382,38 @@ fn apply_gate_u64(out_bits: u8, a: u64, b: u64) -> u64 {
     r
 }
 
+/// Little-endian limbs in a register, the VM heap, or a borrowed slice.
+/// A heap index names the length just before the limbs. The view only
+/// lives for one instruction, never across a collection.
+#[derive(Clone, Copy)]
+enum Digits<'src> {
+    One(u64),
+    Stored(usize),
+    Slice(&'src [u64]),
+}
+
+impl Digits<'_> {
+    #[inline]
+    fn get<'a>(&'a self, heap: &'a [u64]) -> &'a [u64] {
+        match self {
+            Self::One(0) => &[],
+            Self::Slice(xs) => xs,
+            Self::One(x) => std::slice::from_ref(x),
+            Self::Stored(off) => &heap[off + 1..off + 1 + heap[*off] as usize],
+        }
+    }
+}
+
+/// Bit i is set if and only if a position in the mask has input pair i.
+/// Unused high bits must not make a lazy gate evaluate another case.
+#[inline]
+fn gate_cases(a: u64, b: u64, mask: u64) -> u8 {
+    u8::from(!a & !b & mask != 0)
+        | (u8::from(a & !b & mask != 0) << 1)
+        | (u8::from(!a & b & mask != 0) << 2)
+        | (u8::from(a & b & mask != 0) << 3)
+}
+
 const DEF_UNLOADED: u32 = u32::MAX;
 const DEF_FAST: u32 = u32::MAX - 1;
 
@@ -341,6 +422,8 @@ const DEF_FAST: u32 = u32::MAX - 1;
 /// memoized calls survive across sibling `def_eq` forces.
 #[derive(Default)]
 pub(super) struct VmRuntime {
+    #[cfg(test)]
+    tail_steps: usize,
     /// Units referenced during this transaction (`unit_idx -> Arc<CompiledUnit>`).
     units: Vec<Arc<CompiledUnit>>,
     /// Adaptive memo state per unit (`UNIT_MEMO_OFF`, `1..=limit` probing, `UNIT_MEMO_ACTIVE`).
@@ -374,7 +457,7 @@ pub(super) struct VmRuntime {
     ls_memo: HashMap<(Ls, u32, u16), Ls>,
     /// Memoized 2-bit truth tables `(known_mask, out_bits)` for closed `WordOp::Zip` gates, persisted per transaction.
     gate_memo: HashMap<GateKey, (u8, u8)>,
-    /// Intern table for `TAG_NAT_BIG` limbs so equal big integers share identical `VmVal` handles.
+    /// Intern naturals longer than two limbs for the call and division caches.
     big_nat_intern: HashMap<Box<[u64]>, VmVal>,
     /// Memo table for multi-limb `Nat::divmod` results (`(a.0, b.0) -> (q, r)`).
     divmod_memo: HashMap<(u64, u64), (VmVal, VmVal)>,
@@ -399,6 +482,9 @@ pub(super) struct VmRuntime {
     scratch_caps: Vec<VmVal>,
     scratch_extra: Vec<VmVal>,
     scratch_rec_fields: Vec<(u16, u16, bool)>,
+    /// The prefix and constructor of the last two branching recursive
+    /// calls. Only used to choose when to let NbE do the work.
+    branches: [Option<(u32, VmVal)>; 2],
     scratch_wb: Vec<(T, V)>,
     scratch_closed_wb: Vec<(E, Ls, V)>,
     readback_memo: HashMap<u32, T>,
@@ -436,6 +522,7 @@ impl VmRuntime {
     /// bump heap, thunks, `closed_ast`, `t_to_vm`, `nbe_lifted`, `call_memo`,
     /// and `readback_memo` alive across sibling `try_vm_force` calls.
     fn clear_eval_stacks(&mut self) {
+        self.branches = [None; 2];
         self.slots.clear();
         self.stack.clear();
         self.conts.clear();
@@ -533,24 +620,6 @@ impl VmRuntime {
     }
 
     #[inline]
-    #[allow(clippy::too_many_arguments)]
-    fn alloc_rec_ih(
-        &mut self,
-        rec_env: u32,
-        ctor_id: u32,
-        field_idx: u16,
-        member: u16,
-        fields_off: u32,
-        fields_len: u16,
-        child: VmVal,
-    ) -> VmResult<VmVal> {
-        let w0 = u64::from(rec_env) | (u64::from(ctor_id) << 32);
-        let w1 = u64::from(field_idx) | (u64::from(member) << 16) | (u64::from(fields_len) << 32);
-        let off = self.alloc_heap(&[w0, w1, u64::from(fields_off), child.0])?;
-        self.alloc_thunk(VmThunk::RecIh(off))
-    }
-
-    #[inline]
     fn alloc_cont_args(&mut self, slice: &[u64]) -> VmResult<u32> {
         let off = self.cont_args.len();
         if off + slice.len() > MAX_VM_CONTS * 4 { return Err(VmErr::Hard(Error::Depth)); }
@@ -626,42 +695,48 @@ impl VmRuntime {
         if n <= PAYLOAD_MASK {
             Ok(VmVal::nat_small(n))
         } else {
-            let slice = [n];
-            if let Some(&v) = self.big_nat_intern.get(&slice[..]) {
-                return Ok(v);
-            }
             let off = self.alloc_heap(&[1, n])?;
-            let v = VmVal::new(TAG_NAT_BIG, u64::from(off));
-            if self.big_nat_intern.len() < MAX_BIG_NAT_INTERN {
-                self.big_nat_intern.insert(Box::from(slice), v);
-            }
-            Ok(v)
+            Ok(VmVal::new(TAG_NAT_BIG, u64::from(off)))
         }
     }
 
+    #[inline]
+    fn make_nat_u128(&mut self, n: u128) -> VmResult<VmVal> {
+        let hi = (n >> 64) as u64;
+        if hi == 0 { return self.make_nat_u64(n as u64) }
+        let off = self.alloc_heap(&[2, n as u64, hi])?;
+        Ok(VmVal::new(TAG_NAT_BIG, u64::from(off)))
+    }
+
     fn make_nat_limbs(&mut self, limbs: &[u64]) -> VmResult<VmVal> {
+        self.make_nat_digits(Digits::Slice(limbs))
+    }
+
+    fn make_nat_digits(&mut self, digits: Digits<'_>) -> VmResult<VmVal> {
+        let limbs = digits.get(&self.heap);
         let mut len = limbs.len();
         while len > 0 && limbs[len - 1] == 0 { len -= 1; }
         match len {
-            0 => Ok(VmVal::nat_small(0)),
-            1 => self.make_nat_u64(limbs[0]),
-            _ => {
-                if len > (1 << 14) { return Err(VmErr::Hard(Error::Overflow)); }
-                let slice = &limbs[..len];
-                if let Some(&v) = self.big_nat_intern.get(slice) {
-                    return Ok(v);
-                }
-                let off = self.heap.len();
-                if off + 1 + len > MAX_VM_HEAP { return Err(VmErr::Hard(Error::Overflow)); }
-                self.heap.push(len as u64);
-                self.heap.extend_from_slice(slice);
-                let v = VmVal::new(TAG_NAT_BIG, off as u64);
-                if self.big_nat_intern.len() < MAX_BIG_NAT_INTERN {
-                    self.big_nat_intern.insert(Box::from(slice), v);
-                }
-                Ok(v)
-            }
+            0 => return Ok(VmVal::nat_small(0)),
+            1 => return self.make_nat_u64(limbs[0]),
+            2 => return self.make_nat_u128(u128::from(limbs[0]) | (u128::from(limbs[1]) << 64)),
+            _ => {}
         }
+        if len > (1 << 14) { return Err(VmErr::Hard(Error::Overflow)); }
+        if let Some(&v) = self.big_nat_intern.get(&limbs[..len]) { return Ok(v) }
+        let off = self.heap.len();
+        if off + 1 + len > MAX_VM_HEAP { return Err(VmErr::Hard(Error::Overflow)); }
+        self.heap.push(len as u64);
+        match digits {
+            Digits::Stored(i) => self.heap.extend_from_within(i + 1..i + 1 + len),
+            Digits::Slice(xs) => self.heap.extend_from_slice(&xs[..len]),
+            Digits::One(_) => unreachable!(),
+        }
+        let v = VmVal::new(TAG_NAT_BIG, off as u64);
+        if self.big_nat_intern.len() < MAX_BIG_NAT_INTERN {
+            self.big_nat_intern.insert(Box::from(&self.heap[off + 1..]), v);
+        }
+        Ok(v)
     }
 
     #[inline]
@@ -695,14 +770,23 @@ impl VmRuntime {
             let b = limbs.first().copied().unwrap_or(0);
             return self.make_word_u64(family, wt, width, b);
         }
+        self.wide_word(family, width, limbs.len(), |_, dst| dst.copy_from_slice(&limbs[..dst.len()]))
+    }
+
+    /// Reserve the result once and fill it from the disjoint input area.
+    /// The final mask and trimming are common to all wide word operations.
+    fn wide_word(
+        &mut self, family: u32, width: u32, len: usize, fill: impl FnOnce(&[u64], &mut [u64]),
+    ) -> VmResult<VmVal> {
+        debug_assert!(width > 64);
         let want_limbs = width.div_ceil(64) as usize;
-        let mut len = limbs.len().min(want_limbs);
+        let mut len = len.min(want_limbs);
         let off = self.heap.len();
         if off + 2 + len > MAX_VM_HEAP { return Err(VmErr::Hard(Error::Overflow)); }
-        let meta = u64::from(family) | (u64::from(width) << 32);
-        self.heap.push(meta);
-        self.heap.push(0); // placeholder for normalized len
-        self.heap.extend_from_slice(&limbs[..len]);
+        self.heap.resize(off + 2 + len, 0);
+        let (src, out) = self.heap.split_at_mut(off);
+        out[0] = u64::from(family) | (u64::from(width) << 32);
+        fill(src, &mut out[2..]);
         // Mask top limb if needed.
         let rem = width % 64;
         if rem != 0 && len == want_limbs {
@@ -752,23 +836,68 @@ impl VmRuntime {
         }
     }
 
-    fn word_limbs(&self, v: VmVal) -> Vec<u64> {
+    #[inline]
+    fn word_digits(&self, v: VmVal) -> Digits<'static> {
         match v.tag() {
-            TAG_WORD_INLINE => {
-                let b = v.payload() & INLINE_WORD_BITS_MASK;
-                if b == 0 { vec![] } else { vec![b] }
-            }
-            TAG_WORD64 => {
-                let b = self.heap[v.payload() as usize + 1];
-                if b == 0 { vec![] } else { vec![b] }
-            }
-            TAG_WORD_BIG => {
-                let off = v.payload() as usize;
-                let len = self.heap[off + 1] as usize;
-                self.heap[off + 2..off + 2 + len].to_vec()
-            }
-            _ => vec![],
+            TAG_WORD_INLINE => Digits::One(v.payload() & INLINE_WORD_BITS_MASK),
+            TAG_WORD64 => Digits::One(self.heap[v.payload() as usize + 1]),
+            TAG_WORD_BIG => Digits::Stored(v.payload() as usize + 1),
+            _ => unreachable!("expected a packed word"),
         }
+    }
+
+    fn word_limbs(&self, v: VmVal) -> Vec<u64> {
+        self.word_digits(v).get(&self.heap).to_vec()
+    }
+
+    fn zip_cases(&self, a: VmVal, b: VmVal, width: u32) -> u8 {
+        let (x, y) = (self.word_digits(a), self.word_digits(b));
+        let (x, y) = (x.get(&self.heap), y.get(&self.heap));
+        let n = width.div_ceil(64) as usize;
+        let end = x.len().max(y.len()).min(n);
+        // Omitted high limbs contribute precisely the input (false, false).
+        let mut cases = u8::from(end < n);
+        for i in 0..end {
+            let mask = u64::MAX >> (64 - (width as usize - 64 * i).min(64));
+            cases |= gate_cases(x.get(i).copied().unwrap_or(0), y.get(i).copied().unwrap_or(0), mask);
+            if cases == 15 { break }
+        }
+        cases
+    }
+
+    fn zip_word(
+        &mut self, family: u32, wt: WordType, width: u32, a: VmVal, b: VmVal, table: u8,
+    ) -> VmResult<VmVal> {
+        let (x, y) = (self.word_digits(a), self.word_digits(b));
+        if let (Digits::One(x), Digits::One(y)) = (x, y) {
+            return self.make_word_u64(family, wt, width, apply_gate_u64(table, x, y));
+        }
+        if width <= 64 { return Err(VmErr::Bail) }
+        let (a, b) = (x.get(&self.heap), y.get(&self.heap));
+        // Above the shorter operand a gate can only see 00 and one
+        // of 10 or 01. When 00 maps to zero the table tells us how
+        // much of the longer operand can contribute. Fuel still covers
+        // the full declared width.
+        let mut len = match table & 0b111 {
+            0 => a.len().min(b.len()),
+            2 => a.len(),
+            4 => b.len(),
+            6 => a.len().max(b.len()),
+            _ => width.div_ceil(64) as usize,
+        };
+        // In a coverage check a & !b is usually zero. Trim it before
+        // reserving space, including the case where b has fewer limbs.
+        if table == 2 {
+            while len > 0 && a[len - 1] & !b.get(len - 1).copied().unwrap_or(0) == 0 { len -= 1; }
+        }
+        self.wide_word(family, width, len, |src, dst| {
+            let (x, y) = (x.get(src), y.get(src));
+            let common = x.len().min(y.len()).min(dst.len());
+            for i in 0..common { dst[i] = apply_gate_u64(table, x[i], y[i]); }
+            for (i, z) in dst.iter_mut().enumerate().skip(common) {
+                *z = apply_gate_u64(table, x.get(i).copied().unwrap_or(0), y.get(i).copied().unwrap_or(0));
+            }
+        })
     }
 
     #[inline]
@@ -861,25 +990,30 @@ impl VmRuntime {
         }
     }
 
-    fn nat_limbs(&self, v: VmVal) -> Vec<u64> {
+    #[inline]
+    fn nat_digits(&self, v: VmVal) -> Digits<'static> {
         match v.tag() {
-            TAG_NAT_SMALL => match v.payload() { 0 => vec![], n => vec![n] },
-            TAG_ATOM if (v.payload() >> 32) as u32 == Zero as u32 => vec![],
-            TAG_NAT_BIG => {
-                let off = v.payload() as usize;
-                let len = self.heap[off] as usize;
-                self.heap[off + 1..off + 1 + len].to_vec()
+            TAG_NAT_SMALL => Digits::One(v.payload()),
+            TAG_ATOM if (v.payload() >> 32) as u32 == Zero as u32 => Digits::One(0),
+            TAG_NAT_BIG => Digits::Stored(v.payload() as usize),
+            TAG_PLUS if self.heap[v.payload() as usize + 1] == PLUS_EXACT => {
+                self.nat_digits(VmVal(self.heap[v.payload() as usize]))
             }
-            TAG_PLUS => {
-                let off = v.payload() as usize;
-                if self.heap[off + 1] == PLUS_EXACT {
-                    self.nat_limbs(VmVal(self.heap[off]))
-                } else {
-                    vec![]
-                }
-            }
-            _ => vec![],
+            _ => unreachable!("expected an exact natural"),
         }
+    }
+
+    fn nat_limbs(&self, v: VmVal) -> Vec<u64> {
+        self.nat_digits(v).get(&self.heap).to_vec()
+    }
+
+    fn word_from_nat(&mut self, family: u32, wt: WordType, width: u32, n: VmVal) -> VmResult<VmVal> {
+        let source = self.nat_digits(n);
+        let xs = source.get(&self.heap);
+        if width <= 64 {
+            return self.make_word_u64(family, wt, width, xs.first().copied().unwrap_or(0));
+        }
+        self.wide_word(family, width, xs.len(), |heap, dst| dst.copy_from_slice(&source.get(heap)[..dst.len()]))
     }
 
     #[inline]
@@ -955,13 +1089,9 @@ impl VmRuntime {
     }
 
     fn make_closure(&mut self, unit: u32, chunk: u16, ls: Ls, applied: u16, caps_and_args: &[VmVal]) -> VmResult<VmVal> {
-        let off = self.heap.len();
-        if off + 3 + caps_and_args.len() > MAX_VM_HEAP { return Err(VmErr::Hard(Error::Overflow)); }
-        self.heap.push(u64::from(unit) | (u64::from(chunk) << 32));
-        self.heap.push(u64::from(ls) | (u64::from(applied) << 32));
-        self.heap.push(caps_and_args.len() as u64);
-        for &v in caps_and_args { self.heap.push(v.0); }
-        Ok(VmVal::new(TAG_CLOSURE, off as u64))
+        let v = VmVal::begin_closure(&mut self.heap, unit, chunk, ls, applied, caps_and_args.len())?;
+        self.heap.extend(caps_and_args.iter().map(|a| a.0));
+        Ok(v)
     }
 
     #[inline(always)]
@@ -980,13 +1110,9 @@ impl VmRuntime {
         let g = self.unwrap_done(gate);
         match g.tag() {
             TAG_CLOSURE => {
-                let off = g.payload() as usize;
-                let w0 = self.heap[off];
-                let w1 = self.heap[off + 1];
-                let applied = (w1 >> 32) as u16;
-                let total = self.heap[off + 2];
-                if applied == 0 && total == 0 {
-                    Some(GateKey::Closure(family, w0 as u32, (w0 >> 32) as u16, w1 as u32))
+                let (unit, chunk, ls, _, env) = g.closure(&self.heap);
+                if env.is_empty() {
+                    Some(GateKey::Closure(family, unit, chunk, ls))
                 } else {
                     None
                 }
@@ -1034,7 +1160,10 @@ struct Compiler<'a> {
 }
 
 struct ChunkScope {
-    /// De Bruijn depth of this chunk's own flattened parameters (`0..arity`).
+    /// The innermost binders of a non-recursive match can be unused
+    /// induction hypotheses. They have no slots and cannot be loaded.
+    skipped_ihs: u16,
+    /// Number of flattened parameters with slots, after skipping those binders.
     arity: u16,
     /// `cap_count` captured variables occupy slots `0..cap_count`.
     cap_count: u16,
@@ -1053,6 +1182,7 @@ struct ChunkScope {
 impl ChunkScope {
     #[inline]
     fn resolve_var(&self, db_idx: u32) -> Option<u16> {
+        let db_idx = db_idx.checked_sub(u32::from(self.skipped_ihs))?;
         if db_idx < u32::from(self.arity) {
             Some(self.cap_count + (self.arity - 1 - db_idx as u16))
         } else {
@@ -1137,10 +1267,12 @@ impl<'a> Compiler<'a> {
     }
 
     fn compile_lazy_spec_shifted(&mut self, expr: E, var_shift: u32, scope: &ChunkScope) -> VmResult<u16> {
-        let orig_loose = self.db.node(expr).loose_bvars;
+        let n = self.db.node(expr);
+        let orig_loose = n.loose_bvars;
         let mut cap_from_parent = Vec::new();
         let mut cap_db = Vec::new();
         for db_i in var_shift..orig_loose {
+            if db_i < 63 && n.free_mask() & (1 << db_i) == 0 { continue; }
             if let Some(p_slot) = scope.resolve_var(db_i - var_shift) {
                 cap_from_parent.push(p_slot);
                 cap_db.push(u16::try_from(db_i).map_err(|_| VmErr::Bail)?);
@@ -1159,6 +1291,19 @@ impl<'a> Compiler<'a> {
     /// Collect exact free de Bruijn variables `>= base_depth` mentioned in `root`
     /// (including `Lam`/`Pi`/`Sigma` domains so readback environments are exact).
     fn collect_free(&self, root: E, base_depth: u32, out: &mut Vec<u32>) -> VmResult<()> {
+        let root_node = self.db.node(root);
+        if root_node.loose_bvars <= base_depth { return Ok(()) }
+        // Bit 63 covers *all* more distant variables. It stays set after
+        // moving under a binder, even if loose_bvars is now less than 64.
+        // Only a mask without that bit is an exact list of captures.
+        if root_node.free_mask() >> 63 == 0 {
+            let mut mask = root_node.free_mask() >> base_depth;
+            while mask != 0 {
+                out.push(mask.trailing_zeros());
+                mask &= mask - 1;
+            }
+            return Ok(())
+        }
         let mut seen: HashSet<(E, u32)> = HashSet::default();
         let mut todo = vec![(root, base_depth)];
         while let Some((e, d)) = todo.pop() {
@@ -1181,8 +1326,8 @@ impl<'a> Compiler<'a> {
     }
 
     /// Collect parent capture slots for `orig_expr` (starting at `base_depth` binders).
-    /// Uses exact `collect_free` for small expressions (`<= 64` nodes) and `O(max_loose)`
-    /// scope capture for large expressions (avoiding walking embedded proofs).
+    /// Capture exactly when the mask suffices or a short walk will do.
+    /// Otherwise keep the enclosing scope to avoid walking embedded proofs.
     #[allow(clippy::too_many_arguments)]
     fn collect_caps_from_parent(
         &self,
@@ -1197,7 +1342,7 @@ impl<'a> Compiler<'a> {
         if loose <= base_depth { return Ok(()); }
         let empty = HashMap::default();
         let shared = if base_depth == 0 { &parent.shared_slots } else { &empty };
-        if self.is_small_expr(expr, shared, 64) {
+        if self.db.node(expr).free_mask() >> 63 == 0 || self.is_small_expr(expr, shared, 64) {
             let mut cap_db_u32 = Vec::new();
             self.collect_free(expr, base_depth, &mut cap_db_u32)?;
             for &db_i in &cap_db_u32 {
@@ -1222,7 +1367,7 @@ impl<'a> Compiler<'a> {
 
     /// Count references to open subexpressions in topological post-order within one
     /// straight-line chunk (flattening `App` spines, skipping closed terms, stopping at
-    /// binders, `Rec`/`ElimNat` minor arms, and a 256-node cap so huge proofs cost 0).
+    /// binders and at most 256 nodes). A nullary arm is in this same scope.
     fn count_uses_topo(&self, root: E, skip: &HashMap<E, u16>) -> (HashMap<E, u32>, Vec<E>) {
         let mut uses: HashMap<E, u32> = HashMap::default();
         let mut post: Vec<E> = Vec::new();
@@ -1268,9 +1413,20 @@ impl<'a> Compiler<'a> {
                     args.reverse();
                     let hn = self.db.node(cur);
                     if hn.tag == Const
-                        && let Some(&Kind::Rec { prefix, indices, .. }) = self.db.kinds.get(&hn.operands[0])
+                        && let Some(&Kind::Rec { first, prefix, indices, .. }) = self.db.kinds.get(&hn.operands[0])
                         && args.len() > prefix + indices
                     {
+                        // A condition can inspect a call that an arm returns
+                        // verbatim. Count that use too, without walking arms
+                        // under field binders or touching motives and indices.
+                        let mut ctor = first;
+                        while ctor > 0 {
+                            ctor -= 1;
+                            let Some(Kind::Ctor { rec, minor, fields }) = self.db.kinds.get(&ctor) else { break };
+                            if *rec == hn.operands[0] && fields.is_empty() {
+                                todo.push((args[*minor], false));
+                            }
+                        }
                         for &a in &args[prefix + indices..] {
                             todo.push((a, false));
                         }
@@ -1318,7 +1474,9 @@ impl<'a> Compiler<'a> {
         while let Some(e) = todo.pop() {
             if !seen.insert(e) { continue; }
             if seen.len() > 256 { break; }
-            if e != root && let Some(&p_slot) = parent.shared_slots.get(&e) {
+            // A zero-argument child may be exactly the shared expression.
+            // Its parent installs the slot only after compiling that thunk.
+            if let Some(&p_slot) = parent.shared_slots.get(&e) {
                 let c_slot = u16::try_from(cap_from_parent.len()).map_err(|_| VmErr::Bail)?;
                 cap_from_parent.push(p_slot);
                 child_shared.insert(e, c_slot);
@@ -1398,6 +1556,7 @@ impl<'a> Compiler<'a> {
         let shared_slots = HashMap::default();
         let (uses, post) = c.count_uses_topo(root, &shared_slots);
         let mut scope = ChunkScope {
+            skipped_ihs: 0,
             arity: 0,
             cap_count,
             cap_map,
@@ -1454,6 +1613,7 @@ impl<'a> Compiler<'a> {
         let shared_slots = HashMap::default();
         let (uses, post) = c.count_uses_topo(body, &shared_slots);
         let mut scope = ChunkScope {
+            skipped_ihs: 0,
             arity: 1,
             cap_count,
             cap_map,
@@ -1518,6 +1678,7 @@ impl<'a> Compiler<'a> {
         let shared_slots = HashMap::default();
         let (uses, post) = c.count_uses_topo(body, &shared_slots);
         let mut scope = ChunkScope {
+            skipped_ihs: 0,
             arity,
             cap_count,
             cap_map,
@@ -1541,43 +1702,48 @@ impl<'a> Compiler<'a> {
         Ok(c.into_unit())
     }
 
-    /// Collect all constructors belonging to recursor `rec_id` (contiguous below `first`
-    /// in `nominal.rs`) along with whether any constructor has a recursive field.
-    fn collect_rec_ctors(&self, rec_id: u32, first: u32) -> (Vec<(u32, usize, usize)>, bool) {
-        let mut out = Vec::new();
-        let mut any_rec = false;
-        let mut c = first;
-        while c > 0 {
-            c -= 1;
-            let Some(Kind::Ctor { rec, minor, fields }) = self.db.kinds.get(&c) else {
-                break;
-            };
-            if *rec == rec_id {
-                if fields.iter().any(|f| matches!(f, FieldDecl::Rec { .. })) {
-                    any_rec = true;
-                }
-                out.push((c, *minor, fields.len()));
+    /// A match on a recursive family often just inspects the fields.
+    /// Only omit induction hypotheses if every minor premise binds them
+    /// explicitly and none is free in the remaining body. Even one use
+    /// needs the full recursor, as does a partially applied minor premise.
+    fn branch_arms(&self, rec_id: u32, first: u32, args: &[E]) -> Option<Vec<Minor>> {
+        let mut arms = Vec::new();
+        for c in (0..first).rev() {
+            let Some(Kind::Ctor { rec, minor, fields }) = self.db.kinds.get(&c) else { break };
+            if *rec != rec_id { continue }
+            let expr = *args.get(*minor)?;
+            let count = u16::try_from(fields.len()).ok()?;
+            let ihs = fields.iter().filter(|f| matches!(f, FieldDecl::Rec { .. })).count();
+            let mut body = expr;
+            let mut absorbed = 0;
+            while absorbed < count && self.db.node(body).tag == Lam {
+                body = E(self.db.node(body).operands[1]);
+                absorbed += 1;
             }
+            if ihs != 0 {
+                if absorbed != count || ihs >= 64 { return None }
+                for _ in 0..ihs {
+                    let n = self.db.node(body);
+                    if n.tag != Lam { return None }
+                    body = E(n.operands[1]);
+                }
+                if self.db.node(body).free_mask() & ((1u64 << ihs) - 1) != 0 { return None }
+            }
+            arms.push(Minor { ctor: c, expr, body, count, absorbed, skipped_ihs: ihs as u16 });
         }
-        (out, any_rec)
+        (!arms.is_empty()).then_some(arms)
     }
 
-    /// Compile a `BranchRec` minor premise peeling at most `max_lams` leading `Lam`s
-    /// (the constructor's field count), capturing only variables actually referenced in `body`.
-    fn compile_chunk_capped(&mut self, orig_expr: E, parent: &ChunkScope, max_lams: u16) -> VmResult<(u16, u16)> {
+    fn compile_arm(&mut self, arm: &Minor, parent: &ChunkScope) -> VmResult<u16> {
         let chunk_idx = u16::try_from(self.chunks.len()).map_err(|_| VmErr::Bail)?;
-        let mut body = orig_expr;
-        let mut arity: u16 = 0;
-        while arity < max_lams && self.db.node(body).tag == Lam {
-            arity += 1;
-            body = E(self.db.node(body).operands[1]);
-        }
+        let Minor { expr: orig_expr, body, absorbed: arity, skipped_ihs, .. } = *arm;
+        let depth = u32::from(arity) + u32::from(skipped_ihs);
         let mut cap_from_parent = Vec::new();
         let mut cap_db = Vec::new();
         let mut cap_map = HashMap::default();
         self.collect_caps_from_parent(
             body,
-            u32::from(arity),
+            depth,
             parent,
             &mut cap_from_parent,
             &mut cap_db,
@@ -1586,14 +1752,14 @@ impl<'a> Compiler<'a> {
         let mut shared_slots = HashMap::default();
         let mut hoisted_slots = HashMap::default();
         let mut hoisted_list = Vec::new();
-        if arity == 0 {
+        if depth == 0 {
             self.collect_shared_from_parent(body, parent, &mut cap_from_parent, &mut shared_slots)?;
         }
         for &(he, p_rd, p_slot) in &parent.hoisted_list {
-            if p_rd >= u32::from(arity) {
+            if p_rd >= depth {
                 let c_slot = u16::try_from(cap_from_parent.len()).map_err(|_| VmErr::Bail)?;
                 cap_from_parent.push(p_slot);
-                let new_rd = p_rd - u32::from(arity);
+                let new_rd = p_rd - depth;
                 if new_rd == 0 {
                     shared_slots.entry(he).or_insert(c_slot);
                 } else if hoisted_slots.insert((he, new_rd), c_slot).is_none() {
@@ -1617,6 +1783,7 @@ impl<'a> Compiler<'a> {
         });
         let (uses, post) = self.count_uses_topo(body, &shared_slots);
         let mut scope = ChunkScope {
+            skipped_ihs,
             arity,
             cap_count,
             cap_map,
@@ -1638,7 +1805,7 @@ impl<'a> Compiler<'a> {
         ch.code_start = code_start;
         ch.code_len = code_len;
         ch.shared_count = shared_count;
-        Ok((chunk_idx, arity))
+        Ok(chunk_idx)
     }
 
     /// Cold fallback chunk for `BranchRec` when the scrutinee is stuck: builds
@@ -1672,6 +1839,7 @@ impl<'a> Compiler<'a> {
             orig_loose: 0,
         });
         let mut scope = ChunkScope {
+            skipped_ihs: 0,
             arity: 0,
             cap_count,
             cap_map,
@@ -1706,7 +1874,7 @@ impl<'a> Compiler<'a> {
         let mut cap_from_parent = Vec::new();
         let mut cap_db = Vec::new();
         let mut cap_map = HashMap::default();
-        if self.is_small_expr(orig_expr, &HashMap::default(), 64) {
+        if self.db.node(orig_expr).free_mask() >> 63 == 0 || self.is_small_expr(orig_expr, &HashMap::default(), 64) {
             let mut cap_db_u32 = Vec::new();
             self.collect_free(orig_expr, 0, &mut cap_db_u32)?;
             for &db_i in &cap_db_u32 {
@@ -1745,6 +1913,7 @@ impl<'a> Compiler<'a> {
         let shared_slots = HashMap::default();
         let (uses, post) = self.count_uses_topo(orig_expr, &shared_slots);
         let mut scope = ChunkScope {
+            skipped_ihs: 0,
             arity: 0,
             cap_count,
             cap_map,
@@ -1801,6 +1970,19 @@ impl<'a> Compiler<'a> {
             }
             match n.tag {
                 Pi | Sigma | Id | SEq => {}
+                App => {
+                    // The emitter flattens calls. For `get(rows, i)`, a
+                    // shared slot for the prefix `get(rows)` would never
+                    // be read. Look for an invariant in `rows` itself.
+                    let mut head = e;
+                    while self.db.node(head).tag == App {
+                        if todo.len() >= 512 { break }
+                        let call = self.db.node(head);
+                        todo.push((E(call.operands[1]), rel_depth));
+                        head = E(call.operands[0]);
+                    }
+                    if self.db.node(head).tag != App { todo.push((head, rel_depth)); }
+                }
                 Lam => {
                     todo.push((E(n.operands[1]), rel_depth + 1));
                 }
@@ -1937,6 +2119,7 @@ impl<'a> Compiler<'a> {
         });
         let (uses, post) = self.count_uses_topo(body, &shared_slots);
         let mut scope = ChunkScope {
+            skipped_ihs: 0,
             arity,
             cap_count,
             cap_map,
@@ -2587,14 +2770,11 @@ impl<'a> Compiler<'a> {
             }
             Some(&Kind::Rec { first, params, prefix, indices }) if args.len() > prefix + indices => {
                 let target_pos = prefix + indices;
-                let (ctors, any_rec) = self.collect_rec_ctors(id, first);
-                if !any_rec && !ctors.is_empty() {
-                    let mut arms = Vec::with_capacity(ctors.len());
-                    for (ctor_id, minor, field_count) in ctors {
-                        let minor_e = args[minor];
-                        let fc16 = u16::try_from(field_count).map_err(|_| VmErr::Bail)?;
-                        let (chunk, absorbed) = self.compile_chunk_capped(minor_e, scope, fc16)?;
-                        arms.push(BranchRecArm { ctor_id, field_count: fc16, chunk, absorbed });
+                if let Some(minors) = self.branch_arms(id, first, args) {
+                    let mut arms = Vec::with_capacity(minors.len());
+                    for arm in minors {
+                        let chunk = self.compile_arm(&arm, scope)?;
+                        arms.push(BranchRecArm { ctor_id: arm.ctor, field_count: arm.count, chunk, absorbed: arm.absorbed });
                     }
                     let stuck_chunk = self.compile_stuck_rec(id, lvl, &args[..target_pos], scope)?;
                     let extra_argc = u16::try_from(args.len() - (target_pos + 1)).map_err(|_| VmErr::Bail)?;
@@ -2709,7 +2889,7 @@ impl Checker<'_> {
     /// Returns `Ok(Some(v))` when the VM evaluated `t` completely, or `Ok(None)`
     /// to fall through to NbE (`value.rs`).
     pub(super) fn try_vm_force(&mut self, t: T, total_nat: bool) -> Result<Option<V>> {
-        if self.open.is_some() || self.vm.in_vm_eval || self.vm.in_vm_recheck {
+        if self.open.is_some() || self.vm.in_vm_eval || self.vm.in_vm_recheck || self.vm.whole {
             return Ok(None);
         }
         if !self.vm.vm_thunk_bailed.is_empty() && self.vm.vm_thunk_bailed.contains(&t) {
@@ -2738,6 +2918,68 @@ impl Checker<'_> {
         cwb.clear();
         self.vm.vm_rt.scratch_closed_wb = cwb;
         Ok(Some(v))
+    }
+
+    /// Most open applications being compared by the checker have no
+    /// computation at the head. Inspect just the spine, never its arguments.
+    fn open_redex(&self, mut t: T) -> bool {
+        let mut argc = 0;
+        let reducible = |id, argc| {
+            self.db.prefix.get(id as usize).is_some_and(|en| en.body.is_some())
+                || match self.db.kinds.get(&id) {
+                    Some(&Kind::StructProj { params, .. }) => argc > params,
+                    Some(&Kind::Rec { prefix, indices, .. }) => argc > prefix + indices,
+                    _ => false,
+                }
+        };
+        while argc < 64 {
+            // Queries often stop on a neutral application. Reading back a
+            // long spine built by NbE can duplicate its argument thunks.
+            // Keep those spines in NbE. This limit only counts Src::Node
+            // arguments on the way to the head, never the term's children.
+            if self.query && argc > 3 { return false }
+            if let Some(v) = self.vm.known(t) {
+                return match self.vm.val(v) {
+                    Val::Const(id, _) => reducible(id, argc),
+                    Val::Bind { tag: Lam, .. } => argc != 0,
+                    Val::App { head, n, .. } => matches!(self.vm.val(head), Val::Const(id, _) if reducible(id, argc + n as usize)),
+                    _ => false,
+                }
+            }
+            match self.vm.thunk_src(t) {
+                Src::Node(App, [f, ..]) => { t = f; argc += 1; }
+                Src::Node(Fst | Snd | ElimNat, _) => return true,
+                Src::Term(mut e, _) => {
+                    let bare = argc == 0;
+                    while argc < 64 {
+                        let n = self.db.node(e);
+                        match n.tag {
+                            App => { e = E(n.operands[0]); argc += 1; }
+                            Const => {
+                                let id = n.operands[0];
+                                if !reducible(id, argc) { return false }
+                                // A bare open term with an indexed result
+                                // can likewise be expensive to read back.
+                                if !bare { return true }
+                                let Some(entry) = self.db.prefix.get(id as usize) else { return false };
+                                let mut ty = self.db.node(entry.ty);
+                                for _ in 0..argc {
+                                    if ty.tag != Pi { return false }
+                                    ty = self.db.node(E(ty.operands[1]));
+                                }
+                                return matches!(ty.tag, Nat | Const);
+                            }
+                            Lam => return argc != 0,
+                            Fst | Snd | ElimNat | Succ => return true,
+                            _ => return false,
+                        }
+                    }
+                    break;
+                }
+                _ => return false,
+            }
+        }
+        false
     }
 
     fn try_vm_force_inner(&mut self, t: T, total_nat: bool) -> Result<Option<(Src, V)>> {
@@ -2780,7 +3022,10 @@ impl Checker<'_> {
                     if n.tag == Const && self.db.prefix.get(n.operands[0] as usize).is_some_and(|en| en.body.is_none()) {
                         return Ok(None);
                     }
-                    if n.loose_bvars > 0 && !self.vm.ctx.is_empty() {
+                    // Comparing arguments speculatively can be abandoned
+                    // and retried. Keep the original open spines for NbE
+                    // instead of rebuilding them from a neutral VM result.
+                    if n.loose_bvars > 0 && !self.vm.ctx.is_empty() && (self.trying || self.query || !self.open_redex(t)) {
                         return Ok(None);
                     }
                     let ls = self.vm.env_ls(env);
@@ -2804,13 +3049,16 @@ impl Checker<'_> {
                         }
                     }
                 }
-                Src::Node(tag @ (App | Fst | Snd | ElimNat), xs) if self.vm.ctx.is_empty() => {
+                Src::Node(tag @ (App | Fst | Snd | ElimNat), xs) => {
                     if tag == App && self.vm.known(xs[1]).is_some_and(|v| matches!(self.vm.val(v), Val::Var(_))) {
+                        return Ok(None);
+                    }
+                    if !self.vm.ctx.is_empty() && (self.trying || !self.open_redex(t)) {
                         return Ok(None);
                     }
                     self.vm.vm_rt.clear_eval_stacks();
                     self.vm.vm_rt.dirty = true;
-                    match self.lift_nbe_thunk(t, 0) {
+                    match self.lift_nbe_thunk(t) {
                         Ok(v) => v,
                         Err(VmErr::Bail) => {
                             self.vm.vm_rt.unwind_bail();
@@ -2829,7 +3077,7 @@ impl Checker<'_> {
 
         // Snapshot unary_nat counters so a bail doesn't double-count before NbE runs.
         let saved_unary = (self.db.unary_nat_steps, self.db.unary_nat_max_lit);
-        let res = self.vm_eval_root(root_val, total_nat);
+        let res = self.vm_eval_root(root_val, total_nat, (PERSIST_HEAP_WATERMARK, PERSIST_THUNK_WATERMARK));
         match res {
             Ok(vm_val) => {
                 let mut memo = std::mem::take(&mut self.vm.vm_rt.readback_memo);
@@ -2922,16 +3170,23 @@ impl Checker<'_> {
         }
     }
 
+    fn open_unit(&mut self, e: E) -> VmResult<u32> {
+        if let Some(&idx) = self.vm.vm_rt.anon_open_ids.get(&e) { return Ok(idx) }
+        let unit = self.db.compile_open_cached(e, 0)?;
+        let idx = self.vm.vm_rt.push_anon_unit(unit)?;
+        self.vm.vm_rt.anon_open_ids.insert(e, idx);
+        Ok(idx)
+    }
+
     /// Lift an open `Src::Term(e, env)` into a compiled chunk thunk capturing `env` entries.
     fn lift_open_term(&mut self, e: E, env: N, ls: Ls) -> VmResult<VmVal> {
-        let unit_idx = if let Some(&idx) = self.vm.vm_rt.anon_open_ids.get(&e) {
-            idx
-        } else {
-            let unit = self.db.compile_open_cached(e, 0)?;
-            let idx = self.vm.vm_rt.push_anon_unit(unit)?;
-            self.vm.vm_rt.anon_open_ids.insert(e, idx);
-            idx
-        };
+        // Below a binder a call often encloses a large certificate. Leave
+        // its syntax in the arena and inspect only the demanded constructors.
+        // A lambda still gets a compiled body and its precise capture list.
+        if !self.vm.ctx.is_empty() && self.db.node(e).tag != Lam {
+            return self.vm.vm_rt.alloc_thunk(VmThunk::OpenAst { expr: e, env });
+        }
+        let unit_idx = self.open_unit(e)?;
         let cap_len = self.vm.vm_rt.units[unit_idx as usize].chunks[0].cap_count;
         let cap_off = self.vm.vm_rt.heap.len();
         if cap_off + usize::from(cap_len) > MAX_VM_HEAP {
@@ -2951,9 +3206,8 @@ impl Checker<'_> {
         })
     }
 
-    /// Lift a bounded NbE thunk (`Src::Term` / `Src::Node` / `Src::Done`) into a `VmVal`.
-    fn lift_nbe_thunk(&mut self, t: T, depth: usize) -> VmResult<VmVal> {
-        if depth > MAX_LIFT_DEPTH { return Err(VmErr::Bail); }
+    /// Lift one layer of an NbE thunk (`Src::Term` / `Src::Node` / `Src::Done`) into a `VmVal`.
+    fn lift_nbe_thunk(&mut self, t: T) -> VmResult<VmVal> {
         if let Some(&vm_v) = self.vm.vm_rt.t_to_vm.get(&t)
             && (self.vm.known(t).is_none()
                 || (vm_v.tag() == TAG_THUNK
@@ -2962,7 +3216,7 @@ impl Checker<'_> {
             return Ok(vm_v);
         }
         if let Some(v) = self.vm.known(t) {
-            return self.lift_nbe_val(v, t, depth);
+            return self.lift_nbe_val(v, t);
         }
         match self.vm.thunk_src(t) {
             Src::Term(e, env) => {
@@ -2974,9 +3228,8 @@ impl Checker<'_> {
                 }
             }
             Src::Node(App, [f, x, ..]) => {
-                let fv = self.lift_nbe_thunk(f, depth + 1)?;
-                let xv = self.lift_nbe_thunk_lazy(x, depth + 1)?;
-                self.vm.vm_rt.alloc_thunk(VmThunk::App { f: fv, x: xv })
+                // The main loop forces the head one application at a time.
+                self.vm.vm_rt.alloc_thunk(VmThunk::App { f: VmVal::nbe(f), x: VmVal::nbe(x) })
             }
             Src::Node(ElimNat, [m, b, s, n]) => {
                 let mode = if let Src::Term(step, _) = self.vm.thunk_src(s) {
@@ -3000,29 +3253,22 @@ impl Checker<'_> {
                 } else {
                     NatMode::General
                 };
-                let mv = self.lift_nbe_thunk_lazy(m, depth + 1)?;
-                let bv = self.lift_nbe_thunk_lazy(b, depth + 1)?;
-                let sv = self.lift_nbe_thunk_lazy(s, depth + 1)?;
-                let nv = self.lift_nbe_thunk_lazy(n, depth + 1)?;
+                let mv = VmVal::nbe(m);
+                let bv = VmVal::nbe(b);
+                let sv = VmVal::nbe(s);
+                let nv = VmVal::nbe(n);
                 self.vm.vm_rt.alloc_elim_nat(mode, mv, bv, sv, nv)
             }
             Src::Node(tag @ (Fst | Snd), [p, ..]) => {
-                let pv = self.lift_nbe_thunk_lazy(p, depth + 1)?;
+                let pv = VmVal::nbe(p);
                 self.vm.vm_rt.alloc_thunk(VmThunk::ProjPair { p: pv, is_snd: tag == Snd })
             }
             _ => Err(VmErr::Bail),
         }
     }
 
-    /// Lift a non-demanded NbE thunk into `TAG_NBE(t)` without expanding settled
-    /// values, preserving O(1) lifting and NbE thunk identity/sharing.
-    fn lift_nbe_thunk_lazy(&mut self, t: T, _depth: usize) -> VmResult<VmVal> {
-        Ok(VmVal::nbe(t))
-    }
-
     /// Lift an already-evaluated NbE `Val` into a `VmVal`.
-    fn lift_nbe_val(&mut self, v: V, orig: T, depth: usize) -> VmResult<VmVal> {
-        if depth > MAX_LIFT_DEPTH { return Ok(VmVal::nbe(orig)); }
+    fn lift_nbe_val(&mut self, v: V, orig: T) -> VmResult<VmVal> {
         match self.vm.val(v) {
             Val::Lit(Num::Small(n)) => self.vm.vm_rt.make_nat_u64(n),
             Val::Lit(Num::Big(i)) => {
@@ -3053,20 +3299,20 @@ impl Checker<'_> {
                         self.vm.vm_rt.make_nat_limbs(&limbs)?
                     }
                 };
-                let rv = self.lift_nbe_thunk_lazy(rest, depth + 1)?;
+                let rv = VmVal::nbe(rest);
                 self.vm.vm_rt.make_plus(nv, rv)
             }
             Val::Node(Pair, [ty, a, b, _]) => {
-                let tyv = self.lift_nbe_thunk_lazy(ty, depth + 1)?;
-                let av = self.lift_nbe_thunk_lazy(a, depth + 1)?;
-                let bv = self.lift_nbe_thunk_lazy(b, depth + 1)?;
+                let tyv = VmVal::nbe(ty);
+                let av = VmVal::nbe(a);
+                let bv = VmVal::nbe(b);
                 self.vm.vm_rt.make_pair(tyv, av, bv)
             }
             Val::Node(tag, xs) => {
                 let arity = tag.arity();
                 let mut kids = [VmVal(0); 4];
                 for i in 0..arity {
-                    kids[i] = self.lift_nbe_thunk_lazy(xs[i], depth + 1)?;
+                    kids[i] = VmVal::nbe(xs[i]);
                 }
                 self.vm.vm_rt.make_node(tag, &kids[..arity])
             }
@@ -3081,19 +3327,13 @@ impl Checker<'_> {
                 };
                 let ls = self.vm.env_ls(env);
                 let cap_len = usize::from(self.vm.vm_rt.units[unit_idx as usize].chunks[0].cap_count);
-                let off = self.vm.vm_rt.heap.len();
-                if off + 3 + cap_len > MAX_VM_HEAP {
-                    return Err(VmErr::Hard(Error::Overflow));
-                }
-                self.vm.vm_rt.heap.push(u64::from(unit_idx));
-                self.vm.vm_rt.heap.push(u64::from(ls));
-                self.vm.vm_rt.heap.push(cap_len as u64);
+                let closure = VmVal::begin_closure(&mut self.vm.vm_rt.heap, unit_idx, 0, ls, 0, cap_len)?;
                 for i in 0..cap_len {
                     let db_i = u32::from(self.vm.vm_rt.units[unit_idx as usize].chunks[0].cap_db[i]);
                     let t_i = self.vm.lookup(env, db_i)?;
                     self.vm.vm_rt.heap.push(VmVal::nbe(t_i).0);
                 }
-                Ok(VmVal::new(TAG_CLOSURE, off as u64))
+                Ok(closure)
             }
             Val::App { .. } => {
                 let (head, args) = self.vm.spine(v);
@@ -3101,7 +3341,7 @@ impl Checker<'_> {
                     Val::Const(id, ls) => {
                         let mut vargs = Vec::with_capacity(args.len());
                         for a in args {
-                            vargs.push(self.lift_nbe_thunk_lazy(a, depth + 1)?);
+                            vargs.push(VmVal::nbe(a));
                         }
                         let tag = if matches!(self.db.kinds.get(&id), Some(Kind::Ctor { .. })) {
                             TAG_CTOR
@@ -3113,7 +3353,7 @@ impl Checker<'_> {
                     Val::Var(lvl) => {
                         let mut acc = VmVal::atom(Var, lvl);
                         for a in args {
-                            let av = self.lift_nbe_thunk_lazy(a, depth + 1)?;
+                            let av = VmVal::nbe(a);
                             acc = self.vm.vm_rt.make_node(App, &[acc, av])?;
                         }
                         Ok(acc)
@@ -3137,15 +3377,25 @@ impl Checker<'_> {
     }
 
     /// Main iterative VM loop. Zero Rust recursion, zero per-op heap allocations.
-    fn vm_eval_root(&mut self, root: VmVal, total_nat: bool) -> VmResult<VmVal> {
+    fn vm_eval_root(&mut self, root: VmVal, total_nat: bool, watermarks: (usize, usize)) -> VmResult<VmVal> {
         if total_nat {
             self.vm.vm_rt.conts.push(VmCont::TotalNat { acc: VmVal::nat_small(0), orig: root });
         }
         let mut active_frame: Option<VmFrame> = None;
         let mut cur_val: Option<VmVal> = None;
         let mut force_target: Option<VmVal> = Some(root);
+        let (mut next_heap, mut next_thunk) = watermarks;
 
         loop {
+            // Only here, with every live value in a root or the two
+            // registers. Allow at least a quarter of an arena's worth of
+            // new allocations between collections, even if most survived.
+            let rt = &mut self.vm.vm_rt;
+            if rt.heap.len() > next_heap || rt.thunks.len() > next_thunk {
+                rt.collect(&mut cur_val, &mut force_target);
+                next_heap = watermarks.0.max(rt.heap.len() + watermarks.0 / 3);
+                next_thunk = watermarks.1.max(rt.thunks.len() + watermarks.1 / 3);
+            }
             if self.vm.vm_rt.conts.len() > MAX_VM_CONTS {
                 return Err(VmErr::Hard(Error::Depth));
             }
@@ -3170,7 +3420,12 @@ impl Checker<'_> {
                                     }
                                 }
                                 self.vm.vm_rt.enter_thunk(idx as u32);
-                                self.enter_ast(expr, ls, &mut active_frame, &mut cur_val, &mut force_target)?;
+                                self.enter_ast(expr, self.vm.root(ls), &mut active_frame, &mut cur_val, &mut force_target)?;
+                            }
+                            VmThunk::OpenAst { expr, env } => {
+                                self.f.tick()?;
+                                self.vm.vm_rt.enter_thunk(idx as u32);
+                                self.enter_ast(expr, env, &mut active_frame, &mut cur_val, &mut force_target)?;
                             }
                             VmThunk::Chunk { unit, chunk, ls, cap_off, cap_len } => {
                                 self.f.tick()?;
@@ -3180,14 +3435,7 @@ impl Checker<'_> {
                             VmThunk::LazyAst { unit, spec, ls, cap_off } => {
                                 self.f.tick()?;
                                 let expr = self.vm.vm_rt.units[unit as usize].lazy_specs[spec as usize].expr;
-                                let open_unit = if let Some(&u) = self.vm.vm_rt.anon_open_ids.get(&expr) {
-                                    u
-                                } else {
-                                    let compiled = self.db.compile_open_cached(expr, 0)?;
-                                    let u = self.vm.vm_rt.push_anon_unit(compiled)?;
-                                    self.vm.vm_rt.anon_open_ids.insert(expr, u);
-                                    u
-                                };
+                                let open_unit = self.open_unit(expr)?;
                                 let mut caps = std::mem::take(&mut self.vm.vm_rt.scratch_caps);
                                 caps.clear();
                                 {
@@ -3223,12 +3471,10 @@ impl Checker<'_> {
                                 }
                                 force_target = Some(pred);
                             }
-                            VmThunk::RecIh(ih_off) => {
+                            VmThunk::RecIh { rec_env, ctor, params, field_idx, member } => {
                                 self.f.tick()?;
-                                let h = ih_off as usize;
-                                let rec_env = self.vm.vm_rt.heap[h] as u32;
-                                let member = (self.vm.vm_rt.heap[h + 1] >> 16) as u16;
-                                let child = VmVal(self.vm.vm_rt.heap[h + 3]);
+                                let fields_off = ctor.payload() as usize + 2 + usize::from(params);
+                                let child = VmVal(self.vm.vm_rt.heap[fields_off + usize::from(field_idx)]);
                                 self.vm.vm_rt.enter_thunk(idx as u32);
                                 let env_off = rec_env as usize;
                                 let w0 = self.vm.vm_rt.heap[env_off];
@@ -3259,6 +3505,7 @@ impl Checker<'_> {
                                 }
                                 self.vm.vm_rt.cont_args.push(child.0);
                                 self.vm.vm_rt.conts.push(VmCont::SwitchRec {
+                                    rec_env: Some(rec_env),
                                     params: params as u16,
                                     prefix: prefix as u16,
                                     indices: indices as u16,
@@ -3297,7 +3544,7 @@ impl Checker<'_> {
                         } else {
                             self.f.tick()?;
                             let was_unknown = self.vm.known(nbe_t).is_none();
-                            let lifted = self.lift_nbe_thunk(nbe_t, 0)?;
+                            let lifted = self.lift_nbe_thunk(nbe_t)?;
                             if lifted == target {
                                 if let Some(kv) = self.vm.known(nbe_t) && !matches!(self.vm.val(kv), Val::Var(_)) {
                                     self.vm.vm_rt.nbe_lifted.insert(nbe_t, target);
@@ -3382,11 +3629,11 @@ impl Checker<'_> {
                     Some(VmCont::StructProj { ctor, params, field, args_off }) => {
                         self.fire_struct_proj(ctor, params, field, args_off, v, &mut cur_val, &mut force_target)?;
                     }
-                    Some(VmCont::SwitchRec { params, prefix, indices, args_off }) => {
+                    Some(VmCont::SwitchRec { params, prefix, indices, args_off, rec_env }) => {
                         let off = args_off as usize;
                         let id = self.vm.vm_rt.cont_args[off] as u32;
                         let ls = self.vm.vm_rt.cont_args[off + 1] as u32;
-                        self.fire_switch_rec(id, ls, params, prefix, indices, args_off, v, &mut cur_val, &mut force_target)?;
+                        self.fire_switch_rec(id, ls, params, prefix, indices, args_off, rec_env, v, &mut cur_val, &mut force_target)?;
                     }
                     Some(VmCont::SwitchNat { mode, off }) => {
                         let h = off as usize;
@@ -3592,15 +3839,11 @@ impl Checker<'_> {
                         let rt = &mut self.vm.vm_rt;
                         let cap_from = &rt.units[frame.unit as usize].chunks[sub as usize].cap_from_parent;
                         let base = frame.slot_base as usize;
-                        let off = rt.heap.len();
-                        if off + 3 + cap_from.len() > MAX_VM_HEAP { return Err(VmErr::Hard(Error::Overflow)); }
-                        rt.heap.push(u64::from(frame.unit) | (u64::from(sub) << 32));
-                        rt.heap.push(u64::from(frame.ls));
-                        rt.heap.push(cap_from.len() as u64);
+                        let closure = VmVal::begin_closure(&mut rt.heap, frame.unit, sub, frame.ls, 0, cap_from.len())?;
                         for &s in cap_from.iter() {
                             rt.heap.push(rt.slots[base + usize::from(s)].0);
                         }
-                        rt.stack.push(VmVal::new(TAG_CLOSURE, off as u64));
+                        rt.stack.push(closure);
                     }
                     VmOp::MakeBind(tag, sub) => {
                         let rt = &mut self.vm.vm_rt;
@@ -3756,14 +3999,13 @@ impl Checker<'_> {
                                 Op::Mul => {
                                     let a0 = rt.unwrap_done(rt.stack[base]);
                                     let a1 = rt.unwrap_done(rt.stack[base + 1]);
-                                    if a0.tag() == TAG_NAT_SMALL && a1.tag() == TAG_NAT_SMALL {
-                                        let (x, y) = (a0.payload(), a1.payload());
-                                        if x != 0 && let Some(p) = x.checked_mul(y) {
-                                            let res = rt.make_nat_u64(p)?;
-                                            rt.stack.truncate(base);
-                                            rt.stack.push(res);
-                                            continue;
-                                        }
+                                    if let (Some(x), Some(y)) = (rt.nat_as_u64(a0), rt.nat_as_u64(a1)) && x != 0 {
+                                        let p = u128::from(x) * u128::from(y);
+                                        if p > u128::from(u64::MAX) { self.f.tick()?; }
+                                        let res = rt.make_nat_u128(p)?;
+                                        rt.stack.truncate(base);
+                                        rt.stack.push(res);
+                                        continue;
                                     }
                                 }
                                 Op::Word(family, word_op) => {
@@ -3777,31 +4019,21 @@ impl Checker<'_> {
                                                         rt.stack.truncate(base);
                                                         rt.stack.push(res);
                                                         continue;
-                                                    } else if w <= 64 {
-                                                        let a1 = rt.unwrap_done(rt.stack[base + 1]);
-                                                        let bits_opt = match a1.tag() {
-                                                            TAG_NAT_SMALL => Some(a1.payload()),
-                                                            TAG_ATOM if (a1.payload() >> 32) as u32 == Zero as u32 => Some(0),
-                                                            TAG_NAT_BIG => {
-                                                                let off = a1.payload() as usize;
-                                                                Some(if rt.heap[off] == 0 { 0 } else { rt.heap[off + 1] })
-                                                            }
-                                                            _ => None,
-                                                        };
-                                                        if let Some(bits) = bits_opt {
-                                                            if w >= 16 { self.f.charge(w as usize / 16)?; }
-                                                            let res = rt.make_word_u64(family, wt, w, bits)?;
-                                                            rt.stack.truncate(base);
-                                                            rt.stack.push(res);
-                                                            continue;
-                                                        }
+                                                    }
+                                                    let a1 = rt.unwrap_done(rt.stack[base + 1]);
+                                                    if let Some((n, None)) = rt.split_nat(a1) {
+                                                        self.f.charge(w as usize / 16)?;
+                                                        let res = rt.word_from_nat(family, wt, w, n)?;
+                                                        rt.stack.truncate(base);
+                                                        rt.stack.push(res);
+                                                        continue;
                                                     }
                                                 }
                                             }
                                             WordOp::ToNat => {
                                                 let wa = rt.unwrap_done(rt.stack[base + 1]);
-                                                if let Some((f, _, bits)) = rt.word_u64(wa) && f == family {
-                                                    let res = rt.make_nat_u64(bits)?;
+                                                if let Some((f, _)) = rt.word_meta(wa) && f == family {
+                                                    let res = rt.make_nat_digits(rt.word_digits(wa))?;
                                                     rt.stack.truncate(base);
                                                     rt.stack.push(res);
                                                     continue;
@@ -3912,7 +4144,7 @@ impl Checker<'_> {
                                             }
                                             WordOp::Zip => {
                                                 let wa = rt.unwrap_done(rt.stack[base + 2]);
-                                                if let Some((f, n, a)) = rt.word_u64(wa) && f == family {
+                                                if let Some((f, n)) = rt.word_meta(wa) && f == family {
                                                     if n == 0 {
                                                         let res = rt.make_word_u64(family, wt, 0, 0)?;
                                                         rt.stack.truncate(base);
@@ -3920,25 +4152,17 @@ impl Checker<'_> {
                                                         continue;
                                                     }
                                                     let wb = rt.unwrap_done(rt.stack[base + 3]);
-                                                    if let Some((fb, _, b)) = rt.word_u64(wb) && fb == family {
-                                                        let gate = rt.stack[base + 1];
-                                                        if let Some(gkey) = rt.gate_key(self.db, family, gate)
-                                                            && let Some(&(known_mask, out_bits)) = rt.gate_memo.get(&gkey)
-                                                        {
-                                                            let m = if n == 64 { !0u64 } else { (1u64 << n) - 1 };
-                                                            let mut mc = 0u8;
-                                                            if ((!a & !b) & m) != 0 { mc |= 1; }
-                                                            if ((a & !b) & m) != 0 { mc |= 2; }
-                                                            if ((!a & b) & m) != 0 { mc |= 4; }
-                                                            if ((a & b) & m) != 0 { mc |= 8; }
-                                                            if (known_mask & mc) == mc {
-                                                                if n >= 64 { self.f.charge(2)?; }
-                                                                let r = apply_gate_u64(out_bits, a, b);
-                                                                let res = rt.make_word_u64(family, wt, n, r)?;
-                                                                rt.stack.truncate(base);
-                                                                rt.stack.push(res);
-                                                                continue;
-                                                            }
+                                                    if rt.word_meta(wb) == Some((family, n))
+                                                        && let Some(gkey) = rt.gate_key(self.db, family, rt.stack[base + 1])
+                                                        && let Some(&(known_mask, out_bits)) = rt.gate_memo.get(&gkey)
+                                                    {
+                                                        let mc = if known_mask == 15 { 15 } else { rt.zip_cases(wa, wb, n) };
+                                                        if (known_mask & mc) == mc {
+                                                            self.f.charge(2 * (n as usize / 64))?;
+                                                            let res = rt.zip_word(family, wt, n, wa, wb, out_bits)?;
+                                                            rt.stack.truncate(base);
+                                                            rt.stack.push(res);
+                                                            continue;
                                                         }
                                                     }
                                                 }
@@ -3994,14 +4218,7 @@ impl Checker<'_> {
                         let base = rt.stack.len() - usize::from(argc);
                         let f = rt.unwrap_done(rt.stack[base - 1]);
                         if f.tag() == TAG_CLOSURE {
-                            let off = f.payload() as usize;
-                            let w0 = rt.heap[off];
-                            let w1 = rt.heap[off + 1];
-                            let unit = w0 as u32;
-                            let chunk = (w0 >> 32) as u16;
-                            let ls = w1 as u32;
-                            let applied = (w1 >> 32) as u16;
-                            let cap_and_applied = rt.heap[off + 2] as usize;
+                            let (unit, chunk, ls, applied, env) = f.closure(&rt.heap);
                             let ch = &rt.units[unit as usize].chunks[chunk as usize];
                             let arity = ch.arity;
                             if applied < arity && argc >= arity - applied {
@@ -4012,7 +4229,7 @@ impl Checker<'_> {
                                 }
                                 let code_start = ch.code_start;
                                 let shared_count = usize::from(ch.shared_count);
-                                let total_slots = cap_and_applied + take + shared_count;
+                                let total_slots = env.len() + take + shared_count;
                                 let new_slot_base = if tail {
                                     frame.slot_base as usize
                                 } else {
@@ -4030,9 +4247,7 @@ impl Checker<'_> {
                                 if tail {
                                     rt.slots.truncate(new_slot_base);
                                 }
-                                for i in 0..cap_and_applied {
-                                    rt.slots.push(VmVal(rt.heap[off + 3 + i]));
-                                }
+                                rt.slots.extend(rt.heap[env].iter().copied().map(VmVal));
                                 rt.slots.extend_from_slice(&rt.stack[base..base + take]);
                                 rt.stack.truncate(base - 1);
                                 for _ in 0..shared_count {
@@ -4181,7 +4396,13 @@ impl Checker<'_> {
                         let s = &rt.units[frame.unit as usize].branch_sites[site as usize];
                         let extra_argc = usize::from(s.extra_argc);
                         let extra_base = rt.stack.len() - extra_argc;
-                        let target = rt.unwrap_done(rt.stack[extra_base - 1]);
+                        let mut target = rt.unwrap_done(rt.stack[extra_base - 1]);
+                        // Packed words are recursive constructors too.
+                        if matches!(target.tag(), TAG_WORD_INLINE | TAG_WORD64 | TAG_WORD_BIG) {
+                            target = self.open_vm_word(target)?;
+                        }
+                        let rt = &mut self.vm.vm_rt;
+                        let s = &rt.units[frame.unit as usize].branch_sites[site as usize];
                         let (made, values_off, values_len) = match target.tag() {
                             TAG_NULLARY => (target.payload() as u32, 0usize, 0usize),
                             TAG_CTOR => {
@@ -4319,9 +4540,10 @@ impl Checker<'_> {
                         }
                         rt.stack.truncate(base);
                         if !target.is_lazy() {
-                            self.fire_switch_rec(id, ls, params, prefix, indices, args_off as u32, target, &mut cur_val, &mut force_target)?;
+                            self.fire_switch_rec(id, ls, params, prefix, indices, args_off as u32, None, target, &mut cur_val, &mut force_target)?;
                         } else {
                             rt.conts.push(VmCont::SwitchRec {
+                                rec_env: None,
                                 params, prefix, indices, args_off: args_off as u32,
                             });
                             force_target = Some(target);
@@ -4351,6 +4573,14 @@ impl Checker<'_> {
                             self.pop_frame_slots(frame);
                         } else {
                             self.vm.vm_rt.conts.push(VmCont::ReturnFrame(frame));
+                        }
+                        if argc == 1 && mode == NatMode::General && target.tag() == TAG_NAT_SMALL
+                            && let Some(v) = self.tail_nat(target.payload(), base_v, step, extra[0], (next_heap, next_thunk))?
+                        {
+                            self.vm.vm_rt.scratch_extra = extra;
+                            self.vm.vm_rt.scratch_caps = caps;
+                            force_target = Some(v);
+                            break;
                         }
                         for &a in extra.iter().rev() {
                             self.vm.vm_rt.conts.push(VmCont::ApplyArg(a));
@@ -4492,15 +4722,16 @@ impl Checker<'_> {
         Ok(VmFrame { unit, pc: code_start, ls, slot_base: slot_base as u32 })
     }
 
-    /// Evaluate a closed arena expression directly without compiling data terms.
+    /// Evaluate an arena expression directly without compiling data terms.
     fn enter_ast(
         &mut self,
         expr: E,
-        ls: Ls,
+        env: N,
         active_frame: &mut Option<VmFrame>,
         cur_val: &mut Option<VmVal>,
         force_target: &mut Option<VmVal>,
     ) -> VmResult<()> {
+        let ls = self.vm.env_ls(env);
         let mut cur = expr;
         let mut args = Vec::new();
         while self.db.node(cur).tag == App {
@@ -4524,7 +4755,7 @@ impl Checker<'_> {
                 let c_ls = if lvl_args.is_empty() { 0 } else { self.list_in(lvl_args.to_vec(), ls)? };
                 if has_body {
                     let mut vargs = Vec::with_capacity(args.len());
-                    for a in args { vargs.push(self.ast_lazy(a, ls)?); }
+                    for a in args { vargs.push(self.ast_lazy(a, env)?); }
                     return self.call_def(id, c_ls, &vargs, active_frame, cur_val, force_target);
                 }
                 let kind_tag = match self.db.kinds.get(&id) {
@@ -4538,7 +4769,7 @@ impl Checker<'_> {
                     1 => {
                         let Some(&Kind::StructProj { ctor, params, field }) = self.db.kinds.get(&id) else { unreachable!() };
                         let mut vargs = Vec::with_capacity(args.len());
-                        for a in args { vargs.push(self.ast_lazy(a, ls)?); }
+                        for a in args { vargs.push(self.ast_lazy(a, env)?); }
                         let saved_argc = params + 1;
                         let args_off = self.vm.vm_rt.cont_args.len();
                         if args_off + 2 + saved_argc > MAX_VM_CONTS * 4 { return Err(VmErr::Hard(Error::Depth)); }
@@ -4559,7 +4790,7 @@ impl Checker<'_> {
                         let saved_argc = target_pos + 1;
                         self.f.charge(args.len() + 6)?;
                         let mut vargs = Vec::with_capacity(args.len());
-                        for a in args { vargs.push(self.ast_lazy(a, ls)?); }
+                        for a in args { vargs.push(self.ast_lazy(a, env)?); }
                         let args_off = self.vm.vm_rt.cont_args.len();
                         if args_off + 2 + saved_argc > MAX_VM_CONTS * 4 { return Err(VmErr::Hard(Error::Depth)); }
                         self.vm.vm_rt.cont_args.push(u64::from(id) | ((saved_argc as u64) << 32));
@@ -4569,6 +4800,7 @@ impl Checker<'_> {
                             self.vm.vm_rt.conts.push(VmCont::ApplyArg(a));
                         }
                         self.vm.vm_rt.conts.push(VmCont::SwitchRec {
+                            rec_env: None,
                             params: params as u16, prefix: prefix as u16, indices: indices as u16,
                             args_off: args_off as u32,
                         });
@@ -4580,7 +4812,7 @@ impl Checker<'_> {
                             *cur_val = Some(VmVal::nullary(id));
                         } else {
                             let mut vargs = Vec::with_capacity(args.len());
-                            for a in args { vargs.push(self.ast_lazy(a, ls)?); }
+                            for a in args { vargs.push(self.ast_lazy(a, env)?); }
                             *cur_val = Some(self.vm.vm_rt.make_app_obj(TAG_CTOR, id, c_ls, &vargs)?);
                         }
                     }
@@ -4589,7 +4821,7 @@ impl Checker<'_> {
                             *cur_val = Some(VmVal::nullary(id));
                         } else {
                             let mut vargs = Vec::with_capacity(args.len());
-                            for a in args { vargs.push(self.ast_lazy(a, ls)?); }
+                            for a in args { vargs.push(self.ast_lazy(a, env)?); }
                             *cur_val = Some(self.vm.vm_rt.make_app_obj(TAG_PAP, id, c_ls, &vargs)?);
                         }
                     }
@@ -4605,7 +4837,7 @@ impl Checker<'_> {
                 *cur_val = Some(self.vm.vm_rt.make_nat_limbs(&limbs)?);
             }
             Succ if args.is_empty() => {
-                let x = self.ast_lazy(E(hn.operands[0]), ls)?;
+                let x = self.ast_lazy(E(hn.operands[0]), env)?;
                 *cur_val = Some(self.vm.vm_rt.make_plus(VmVal::nat_small(1), x)?);
             }
             Sort | Unit | Triv | Empty | SEmpty if args.is_empty() => {
@@ -4614,15 +4846,15 @@ impl Checker<'_> {
             }
             Nat if args.is_empty() => { *cur_val = Some(VmVal::atom(Nat, 0)); }
             Pair if args.is_empty() => {
-                let ty = self.ast_lazy(E(hn.operands[0]), ls)?;
-                let a = self.ast_lazy(E(hn.operands[1]), ls)?;
-                let b = self.ast_lazy(E(hn.operands[2]), ls)?;
+                let ty = self.ast_lazy(E(hn.operands[0]), env)?;
+                let a = self.ast_lazy(E(hn.operands[1]), env)?;
+                let b = self.ast_lazy(E(hn.operands[2]), env)?;
                 *cur_val = Some(self.vm.vm_rt.make_pair(ty, a, b)?);
             }
             Fst | Snd => {
-                let p = self.ast_lazy(E(hn.operands[0]), ls)?;
+                let p = self.ast_lazy(E(hn.operands[0]), env)?;
                 for a in args.into_iter().rev() {
-                    let av = self.ast_lazy(a, ls)?;
+                    let av = self.ast_lazy(a, env)?;
                     self.vm.vm_rt.conts.push(VmCont::ApplyArg(av));
                 }
                 self.vm.vm_rt.conts.push(VmCont::ProjPair(hn.tag == Snd));
@@ -4630,16 +4862,16 @@ impl Checker<'_> {
             }
             ElimNat => {
                 let [m, b, s, t] = hn.operands.map(E);
-                let mv = self.ast_lazy(m, ls)?;
-                let bv = self.ast_lazy(b, ls)?;
-                let sv = self.ast_lazy(s, ls)?;
-                let tv = self.ast_lazy(t, ls)?;
+                let mv = self.ast_lazy(m, env)?;
+                let bv = self.ast_lazy(b, env)?;
+                let sv = self.ast_lazy(s, env)?;
+                let tv = self.ast_lazy(t, env)?;
                 for a in args.into_iter().rev() {
-                    let av = self.ast_lazy(a, ls)?;
+                    let av = self.ast_lazy(a, env)?;
                     self.vm.vm_rt.conts.push(VmCont::ApplyArg(av));
                 }
                 if let Some(c) = self.db.add_step(s) && self.db.node(c).loose_bvars == 0 {
-                    let cv = self.ast_lazy(c, ls)?;
+                    let cv = self.ast_lazy(c, env)?;
                     self.vm.vm_rt.push_add_step_const(mv, bv, sv, tv)?;
                     self.vm.vm_rt.conts.push(VmCont::TotalNat { acc: VmVal::nat_small(0), orig: cv });
                     *force_target = Some(cv);
@@ -4668,9 +4900,9 @@ impl Checker<'_> {
             }
             J => {
                 let [m, b, eq, _] = hn.operands.map(E);
-                let (mv, bv, eqv) = (self.ast_lazy(m, ls)?, self.ast_lazy(b, ls)?, self.ast_lazy(eq, ls)?);
+                let (mv, bv, eqv) = (self.ast_lazy(m, env)?, self.ast_lazy(b, env)?, self.ast_lazy(eq, env)?);
                 for a in args.into_iter().rev() {
-                    let av = self.ast_lazy(a, ls)?;
+                    let av = self.ast_lazy(a, env)?;
                     self.vm.vm_rt.conts.push(VmCont::ApplyArg(av));
                 }
                 self.vm.vm_rt.push_elim_j(mv, bv, eqv)?;
@@ -4678,22 +4910,40 @@ impl Checker<'_> {
             }
             ElimSquash => {
                 let [m, f, sq, _] = hn.operands.map(E);
-                let (mv, fv, sqv) = (self.ast_lazy(m, ls)?, self.ast_lazy(f, ls)?, self.ast_lazy(sq, ls)?);
+                let (mv, fv, sqv) = (self.ast_lazy(m, env)?, self.ast_lazy(f, env)?, self.ast_lazy(sq, env)?);
                 for a in args.into_iter().rev() {
-                    let av = self.ast_lazy(a, ls)?;
+                    let av = self.ast_lazy(a, env)?;
                     self.vm.vm_rt.conts.push(VmCont::ApplyArg(av));
                 }
                 self.vm.vm_rt.push_elim_squash(mv, fv, sqv)?;
                 *force_target = Some(sqv);
             }
             UnsquashEmpty => {
-                let sqv = self.ast_lazy(E(hn.operands[0]), ls)?;
+                let sqv = self.ast_lazy(E(hn.operands[0]), env)?;
                 for a in args.into_iter().rev() {
-                    let av = self.ast_lazy(a, ls)?;
+                    let av = self.ast_lazy(a, env)?;
                     self.vm.vm_rt.conts.push(VmCont::ApplyArg(av));
                 }
                 self.vm.vm_rt.conts.push(VmCont::UnsquashEmpty(sqv));
                 *force_target = Some(sqv);
+            }
+            Var | Lam if hn.loose_bvars != 0 => {
+                // Beta-reduce the first argument in its original environment.
+                // Other arguments on the spine still belong to that environment.
+                let mut rest = args.into_iter();
+                let f = if hn.tag == Var {
+                    VmVal::nbe(self.delay(cur, env)?)
+                } else if let Some(arg) = rest.next() {
+                    let t = self.delay(arg, env)?;
+                    VmVal::nbe(self.close(E(hn.operands[1]), env, t)?)
+                } else {
+                    self.lift_open_term(cur, env, ls)?
+                };
+                for a in rest.rev() {
+                    let av = self.ast_lazy(a, env)?;
+                    self.vm.vm_rt.conts.push(VmCont::ApplyArg(av));
+                }
+                *force_target = Some(f);
             }
             Lam => {
                 let unit_idx = if let Some(&idx) = self.vm.vm_rt.anon_lam_ids.get(&cur) {
@@ -4707,7 +4957,7 @@ impl Checker<'_> {
                 let arity = usize::from(self.vm.vm_rt.units[unit_idx as usize].chunks[0].arity);
                 let mut vargs = std::mem::take(&mut self.vm.vm_rt.scratch_args);
                 vargs.clear();
-                for a in args { vargs.push(self.ast_lazy(a, ls)?); }
+                for a in args { vargs.push(self.ast_lazy(a, env)?); }
                 let res = if vargs.len() >= arity {
                     for &a in vargs[arity..].iter().rev() {
                         self.vm.vm_rt.conts.push(VmCont::ApplyArg(a));
@@ -4724,13 +4974,13 @@ impl Checker<'_> {
                 res?;
             }
             Pi | Sigma if args.is_empty() => {
-                let t = self.delay(cur, self.vm.root(ls))?;
+                let t = self.delay(cur, env)?;
                 *cur_val = Some(VmVal::nbe(t));
             }
             Id | Refl | SEq | SRefl | Squash | MkSquash | ElimEmpty | ElimSEmpty if args.is_empty() => {
                 let arity = hn.tag.arity();
                 let mut kids = [VmVal(0); 4];
-                for i in 0..arity { kids[i] = self.ast_lazy(E(hn.operands[i]), ls)?; }
+                for i in 0..arity { kids[i] = self.ast_lazy(E(hn.operands[i]), env)?; }
                 *cur_val = Some(self.vm.vm_rt.make_node(hn.tag, &kids[..arity])?);
             }
             _ => return Err(VmErr::Bail),
@@ -4739,8 +4989,13 @@ impl Checker<'_> {
     }
 
     #[inline]
-    fn ast_lazy(&mut self, e: E, ls: Ls) -> VmResult<VmVal> {
+    fn ast_lazy(&mut self, e: E, env: N) -> VmResult<VmVal> {
         let n = self.db.node(e);
+        if n.loose_bvars != 0 {
+            // Reuse NbE's table for open calls. Unforced children can go
+            // straight back to NbE with their original thunk identity.
+            return Ok(VmVal::nbe(self.delay(e, env)?));
+        }
         match n.tag {
             Zero => Ok(VmVal::atom(Zero, 0)),
             NatLit => self.vm.vm_rt.make_nat_u64(wide(n.operands[0], n.operands[1])),
@@ -4750,7 +5005,7 @@ impl Checker<'_> {
             {
                 Ok(VmVal::nullary(n.operands[0]))
             }
-            _ => self.vm_ast_thunk(e, ls),
+            _ => self.vm_ast_thunk(e, self.vm.env_ls(env)),
         }
     }
 
@@ -4850,11 +5105,46 @@ impl Checker<'_> {
                 self.vm.vm_rt.conts.push(VmCont::ApplyArg(a));
             }
             *active_frame = Some(self.push_chunk_frame_slice(unit_idx, 0, ls, &[], &args[..arity])?);
+        } else if let Some(frame) = self.partial_frame(unit_idx, ls, args)? {
+            *active_frame = Some(frame);
         } else {
             let cl = self.vm.vm_rt.make_closure(unit_idx, 0, ls, args.len() as u16, args)?;
             *cur_val = Some(cl);
         }
         Ok(())
+    }
+
+    /// A definition compiled as one multi-argument function may be called in
+    /// stages. Compile the remaining lambda in the environment of this call
+    /// so its invariant thunks are shared by all uses of the resulting closure.
+    /// They stay lazy, even if the closure is never applied.
+    fn partial_frame(&mut self, unit: u32, ls: Ls, args: &[VmVal]) -> VmResult<Option<VmFrame>> {
+        if args.is_empty() { return Ok(None) }
+        let mut e = self.vm.vm_rt.units[unit as usize].chunks[0].orig_expr;
+        for _ in args {
+            let n = self.db.node(e);
+            if n.tag != Lam { return Ok(None) }
+            e = E(n.operands[1]);
+        }
+        let n = self.db.node(e);
+        if n.tag != Lam || n.loose_bvars == 0 { return Ok(None) }
+        let open = match self.open_unit(e) {
+            Ok(idx) => idx,
+            Err(VmErr::Bail) => return Ok(None),
+            Err(err) => return Err(err),
+        };
+        let ch = &self.vm.vm_rt.units[open as usize].chunks[0];
+        if ch.shared_count == 0 { return Ok(None) }
+        // Index zero in the residual expression names the last argument
+        // supplied. Keep gaps in the variable indices, and the original levels.
+        let mut caps = std::mem::take(&mut self.vm.vm_rt.scratch_caps);
+        caps.clear();
+        for &i in &ch.cap_db {
+            caps.push(*args.iter().rev().nth(usize::from(i)).ok_or(VmErr::Bail)?);
+        }
+        let frame = self.push_chunk_frame_slice(open, 0, ls, &caps, &[]);
+        self.vm.vm_rt.scratch_caps = caps;
+        frame.map(Some)
     }
 
     /// Apply a WHNF value `f` to one lazy argument `arg`.
@@ -4869,14 +5159,7 @@ impl Checker<'_> {
         match f.tag() {
             TAG_CLOSURE => {
                 let rt = &mut self.vm.vm_rt;
-                let off = f.payload() as usize;
-                let w0 = rt.heap[off];
-                let w1 = rt.heap[off + 1];
-                let unit = w0 as u32;
-                let chunk = (w0 >> 32) as u16;
-                let ls = w1 as u32;
-                let applied = (w1 >> 32) as u16;
-                let cap_and_applied = rt.heap[off + 2] as usize;
+                let (unit, chunk, ls, applied, env) = f.closure(&rt.heap);
                 let ch = &rt.units[unit as usize].chunks[chunk as usize];
                 let (arity, code_start, total_slots, shared_count) =
                     (ch.arity, ch.code_start, ch.cap_count + ch.arity + ch.shared_count, ch.shared_count);
@@ -4898,9 +5181,7 @@ impl Checker<'_> {
                     if slot_base + usize::from(total_slots) > MAX_VM_FRAMES * 4 {
                         return Err(VmErr::Hard(Error::Depth));
                     }
-                    for i in 0..cap_and_applied {
-                        rt.slots.push(VmVal(rt.heap[off + 3 + i]));
-                    }
+                    rt.slots.extend(rt.heap[env].iter().copied().map(VmVal));
                     rt.slots.push(arg);
                     for _ in 0..extra_apply {
                         let Some(VmCont::ApplyArg(a)) = rt.conts.pop() else { unreachable!() };
@@ -4911,24 +5192,15 @@ impl Checker<'_> {
                     }
                     *active_frame = Some(VmFrame { unit, pc: code_start, ls, slot_base: slot_base as u32 });
                 } else {
-                    let total_new = cap_and_applied + 1 + usize::from(extra_apply);
-                    let new_off = rt.heap.len();
-                    if new_off + 3 + total_new > MAX_VM_HEAP {
-                        return Err(VmErr::Hard(Error::Overflow));
-                    }
-                    rt.heap.push(u64::from(unit) | (u64::from(chunk) << 32));
-                    rt.heap.push(u64::from(ls) | (u64::from(new_applied) << 32));
-                    rt.heap.push(total_new as u64);
-                    for i in 0..cap_and_applied {
-                        let v = rt.heap[off + 3 + i];
-                        rt.heap.push(v);
-                    }
+                    let total_new = env.len() + 1 + usize::from(extra_apply);
+                    let closure = VmVal::begin_closure(&mut rt.heap, unit, chunk, ls, new_applied, total_new)?;
+                    rt.heap.extend_from_within(env);
                     rt.heap.push(arg.0);
                     for _ in 0..extra_apply {
                         let Some(VmCont::ApplyArg(a)) = rt.conts.pop() else { unreachable!() };
                         rt.heap.push(a.0);
                     }
-                    *cur_val = Some(VmVal::new(TAG_CLOSURE, new_off as u64));
+                    *cur_val = Some(closure);
                 }
             }
             TAG_NULLARY => {
@@ -4971,9 +5243,8 @@ impl Checker<'_> {
                 if let Src::Term(e, env) = self.vm.thunk_src(nbe_t)
                     && self.db.node(e).loose_bvars == 0 && self.db.node(e).tag == Lam
                 {
-                    let ls = self.vm.env_ls(env);
                     self.vm.vm_rt.conts.push(VmCont::ApplyArg(arg));
-                    return self.enter_ast(e, ls, active_frame, cur_val, force_target);
+                    return self.enter_ast(e, env, active_frame, cur_val, force_target);
                 }
                 return Err(VmErr::Bail);
             }
@@ -5040,6 +5311,7 @@ impl Checker<'_> {
                     self.vm.vm_rt.conts.push(VmCont::ApplyArg(a));
                 }
                 self.vm.vm_rt.conts.push(VmCont::SwitchRec {
+                    rec_env: None,
                     params: params as u16, prefix: prefix as u16, indices: indices as u16,
                     args_off: args_off as u32,
                 });
@@ -5116,6 +5388,7 @@ impl Checker<'_> {
         prefix: u16,
         indices: u16,
         args_off: u32,
+        rec_env: Option<u32>,
         mut v: VmVal,
         cur_val: &mut Option<VmVal>,
         force_target: &mut Option<VmVal>,
@@ -5164,8 +5437,41 @@ impl Checker<'_> {
                     rec_fields.push((fi as u16, *member, has_tele));
                 }
             }
+            // Two hypotheses for the same child can turn a shared term
+            // into a tree of calls. Even sharing the hypotheses would
+            // still repeat the applications when they return functions.
+            // Below a binder let NbE keep the original sharing instead.
+            if rec_fields.len() > 1 && indices == 0 && !self.vm.ctx.is_empty() {
+                // Different children can share a subtree as well. For
+                // instance, folding the two predecessors of a number
+                // revisits the smaller one after entering the larger.
+                if let Some(prefix) = rec_env {
+                    let rt = &mut self.vm.vm_rt;
+                    let branch = Some((prefix, v));
+                    if rt.branches.contains(&branch) {
+                        rt.scratch_rec_fields = rec_fields;
+                        return Err(VmErr::Bail);
+                    }
+                    rt.branches = [branch, rt.branches[0]];
+                }
+                let mut last = None;
+                for &(fi, member, has_tele) in &rec_fields {
+                    if has_tele || first + u32::from(member) != id { continue; }
+                    let child = VmVal(self.vm.vm_rt.heap[values_off + p + usize::from(fi)]);
+                    if last == Some(child) && matches!(child.tag(), TAG_THUNK | TAG_CTOR) {
+                        self.vm.vm_rt.scratch_rec_fields = rec_fields;
+                        return Err(VmErr::Bail);
+                    }
+                    last = Some(child);
+                }
+            }
             let pref = usize::from(prefix);
-            let rec_env = if need_rec_env {
+            // Forcing a recursive hypothesis uses exactly the prefix and
+            // universe levels of its parent. Siblings and descendants can
+            // share them, including across members of a mutual block.
+            let rec_env = if let Some(env) = rec_env {
+                env
+            } else if need_rec_env {
                 let env_off = self.vm.vm_rt.heap.len();
                 if env_off + 2 + pref > MAX_VM_HEAP {
                     self.vm.vm_rt.scratch_rec_fields = rec_fields;
@@ -5181,7 +5487,6 @@ impl Checker<'_> {
             } else {
                 0
             };
-            let fields_off = (values_off + p) as u32;
             let env_n = pref + field_count;
             let mut err = None;
             for &(fi, member, has_tele) in rec_fields.iter().rev() {
@@ -5204,14 +5509,10 @@ impl Checker<'_> {
                         Ok(u_idx) => {
                             let rt = &mut self.vm.vm_rt;
                             let cap_db = &rt.units[u_idx as usize].chunks[0].cap_db;
-                            let off = rt.heap.len();
-                            if off + 3 + cap_db.len() > MAX_VM_HEAP {
-                                err = Some(VmErr::Hard(Error::Overflow));
-                                break;
-                            }
-                            rt.heap.push(u64::from(u_idx));
-                            rt.heap.push(u64::from(ls));
-                            rt.heap.push(cap_db.len() as u64);
+                            let closure = match VmVal::begin_closure(&mut rt.heap, u_idx, 0, ls, 0, cap_db.len()) {
+                                Ok(v) => v,
+                                Err(e) => { err = Some(e); break; }
+                            };
                             for &db_i in cap_db.iter() {
                                 let Some(pos) = env_n.checked_sub(1 + usize::from(db_i)) else {
                                     err = Some(VmErr::Hard(Error::InvalidBlock));
@@ -5225,13 +5526,14 @@ impl Checker<'_> {
                                 rt.heap.push(v);
                             }
                             if err.is_some() { break; }
-                            rt.conts.push(VmCont::ApplyArg(VmVal::new(TAG_CLOSURE, off as u64)));
+                            rt.conts.push(VmCont::ApplyArg(closure));
                         }
                         Err(e) => { err = Some(e); break; }
                     }
                 } else {
-                    let child = VmVal(self.vm.vm_rt.heap[values_off + p + usize::from(fi)]);
-                    match self.vm.vm_rt.alloc_rec_ih(rec_env, made, fi, member, fields_off, field_count as u16, child) {
+                    debug_assert_eq!(v.tag(), TAG_CTOR);
+                    let ih = VmThunk::RecIh { rec_env, ctor: v, params, field_idx: fi, member };
+                    match self.vm.vm_rt.alloc_thunk(ih) {
                         Ok(ih) => self.vm.vm_rt.conts.push(VmCont::ApplyArg(ih)),
                         Err(e) => { err = Some(e); break; }
                     }
@@ -5305,6 +5607,67 @@ impl Checker<'_> {
             }
         }
         Ok(())
+    }
+
+    /// For base = λ a. a and step = λ k ih a. ih (body k a), only
+    /// the delayed argument of each tail call survives. For `n = 2`
+    /// this builds `body 0 (body 1 acc)`, with both applications lazy.
+    /// The argument may also capture the step's environment, never ih.
+    fn tail_nat(&mut self, n: u64, base: VmVal, step: VmVal, mut acc: VmVal, limits: (usize, usize)) -> VmResult<Option<VmVal>> {
+        let rt = &mut self.vm.vm_rt;
+        if !(8..=MAX_VM_FRAMES as u64).contains(&n) || base.tag() != TAG_CLOSURE || step.tag() != TAG_CLOSURE {
+            return Ok(None)
+        }
+        let (b, ix, _, applied, _) = base.closure(&rt.heap);
+        let unit = &rt.units[b as usize];
+        let c = &unit.chunks[ix as usize];
+        if applied != 0 || c.arity != 1 || !matches!(
+            &unit.code[c.code_start as usize..][..c.code_len as usize],
+            [VmOp::LoadSlot(s), VmOp::Force, VmOp::Return] if *s == c.cap_count
+        ) { return Ok(None) }
+
+        let (unit, ix, ls, applied, env) = step.closure(&rt.heap);
+        let code = rt.units[unit as usize].clone();
+        let c = &code.chunks[ix as usize];
+        if applied != 0 || c.arity != 3 { return Ok(None) }
+        let [VmOp::LoadSlot(ih), VmOp::Force, VmOp::MakeThunk(chunk), VmOp::Apply { argc: 1, tail: true }, VmOp::Return] =
+            &code.code[c.code_start as usize..][..c.code_len as usize] else { return Ok(None) };
+        let k = usize::from(c.cap_count);
+        if usize::from(*ih) != k + 1 { return Ok(None) }
+        let chunk = *chunk;
+        let body = &code.chunks[chunk as usize];
+        let caps = &body.cap_from_parent;
+        if caps.iter().any(|&s| usize::from(s) == k + 1 || usize::from(s) > k + 2) { return Ok(None) }
+
+        // Three unit charges per iteration: apply the step, force its ih,
+        // apply the result. Use the ordinary path if any can fail, or if
+        // the new thunks might cross a collection point.
+        let count = n as usize;
+        if self.f.remaining() < n * 3
+            || count > limits.1.min(MAX_VM_THUNKS).saturating_sub(rt.thunks.len())
+            || count.saturating_mul(caps.len()) > limits.0.min(MAX_VM_HEAP).saturating_sub(rt.heap.len())
+        { return Ok(None) }
+        self.f.charge(count * 3)?;
+        let cap_len = body.cap_count;
+        for i in (0..n).rev() {
+            let cap_off = rt.heap.len() as u32;
+            for &s in caps {
+                let word = match usize::from(s) {
+                    slot if slot < k => rt.heap[env.start + slot],
+                    slot if slot == k => VmVal::nat_small(i).0,
+                    _ => acc.0,
+                };
+                rt.heap.push(word);
+            }
+            acc = rt.alloc_thunk(VmThunk::Chunk { unit, chunk, cap_len, ls, cap_off })?;
+        }
+        if n >= 64 {
+            self.db.unary_nat_steps += n - 63;
+            self.db.unary_nat_max_lit = self.db.unary_nat_max_lit.max(n);
+        }
+        #[cfg(test)]
+        { rt.tail_steps += count; }
+        Ok(Some(acc))
     }
 
     fn fire_switch_nat(
@@ -5461,6 +5824,8 @@ impl Checker<'_> {
                 let off = v.payload() as usize;
                 self.vm.vm_rt.heap[off] = acc.0;
                 self.vm.vm_rt.heap[off + 1] = rest.map_or(PLUS_EXACT, |r| r.0);
+                self.vm.vm_rt.val_rb_v.remove(&v.0);
+                self.vm.vm_rt.val_rb_t.remove(&v.0);
             }
         }
         Ok(Some((acc, rest)))
@@ -5741,19 +6106,19 @@ impl Checker<'_> {
                     Parts::Tagged(tags) if op == Op::Digit => {
                         let tag_v = tags[usize::from(!self.vm.vm_rt.nat_is_zero(r))];
                         let tag_t = self.vm.settled(tag_v)?;
-                        let tag_vm = self.lift_nbe_val(tag_v, tag_t, 0)?;
+                        let tag_vm = self.lift_nbe_val(tag_v, tag_t)?;
                         self.vm.vm_rt.conts.push(VmCont::ApplyArg(q));
                         *cur_val = Some(tag_vm);
                     }
                     Parts::Pair(pack, bits) => {
                         let r_val = if op == Op::Digit {
                             let bt = bits[usize::from(!self.vm.vm_rt.nat_is_zero(r))];
-                            self.lift_nbe_thunk_lazy(bt, 0)?
+                            VmVal::nbe(bt)
                         } else {
                             r
                         };
                         let pack_t = self.vm.settled(pack)?;
-                        let pack_vm = self.lift_nbe_val(pack, pack_t, 0)?;
+                        let pack_vm = self.lift_nbe_val(pack, pack_t)?;
                         self.vm.vm_rt.conts.push(VmCont::ApplyArg(r_val));
                         self.vm.vm_rt.conts.push(VmCont::ApplyArg(q));
                         *cur_val = Some(pack_vm);
@@ -5894,23 +6259,11 @@ impl Checker<'_> {
                 return Ok(());
             }
             let a1 = arg(&self.vm.vm_rt, 1);
-            if n <= 64 {
-                let bits = match a1.tag() {
-                    TAG_NAT_SMALL => a1.payload(),
-                    TAG_ATOM if (a1.payload() >> 32) as u32 == Zero as u32 => 0,
-                    TAG_NAT_BIG => {
-                        let off = a1.payload() as usize;
-                        if self.vm.vm_rt.heap[off] == 0 { 0 } else { self.vm.vm_rt.heap[off + 1] }
-                    }
-                    _ => return self.unfold_fast_op(id, 2, args_off, active_frame, cur_val),
-                };
-                self.vm.vm_rt.cont_args.truncate(args_off as usize);
-                *cur_val = Some(self.vm.vm_rt.make_word_u64(family, wt, n, bits)?);
-            } else {
-                let limbs = self.vm.vm_rt.nat_limbs(a1);
-                self.vm.vm_rt.cont_args.truncate(args_off as usize);
-                *cur_val = Some(self.vm.vm_rt.make_word_limbs(family, wt, n, &limbs)?);
-            }
+            let Some((x, None)) = self.vm.vm_rt.split_nat(a1) else {
+                return self.unfold_fast_op(id, 2, args_off, active_frame, cur_val);
+            };
+            self.vm.vm_rt.cont_args.truncate(args_off as usize);
+            *cur_val = Some(self.vm.vm_rt.word_from_nat(family, wt, n, x)?);
             return Ok(());
         }
         let first_idx = word_op.wants()[0].0;
@@ -5922,12 +6275,8 @@ impl Checker<'_> {
             WordOp::OfNat => unreachable!(),
             WordOp::ToNat => {
                 self.vm.vm_rt.cont_args.truncate(args_off as usize);
-                if let Some((_, _, bits)) = self.vm.vm_rt.word_u64(wa) {
-                    *cur_val = Some(self.vm.vm_rt.make_nat_u64(bits)?);
-                } else {
-                    let limbs = self.vm.vm_rt.word_limbs(wa);
-                    *cur_val = Some(self.vm.vm_rt.make_nat_limbs(&limbs)?);
-                }
+                let rt = &mut self.vm.vm_rt;
+                *cur_val = Some(rt.make_nat_digits(rt.word_digits(wa))?);
             }
             WordOp::Get => {
                 let b = if n == 0 {
@@ -6016,40 +6365,13 @@ impl Checker<'_> {
             WordOp::Zip => {
                 let wb = arg(&self.vm.vm_rt, 3);
                 self.f.charge(n as usize / 64)?;
-                // Compute which of the 4 input bit pairs `(a, b)` actually occur!
-                let mask_cases = if let (Some((_, _, a)), Some((_, _, b))) = (self.vm.vm_rt.word_u64(wa), self.vm.vm_rt.word_u64(wb)) {
-                    let m = if n == 64 { !0u64 } else { (1u64 << n) - 1 };
-                    let mut mc = 0u8;
-                    if ((!a & !b) & m) != 0 { mc |= 1; }
-                    if ((a & !b) & m) != 0 { mc |= 2; }
-                    if ((!a & b) & m) != 0 { mc |= 4; }
-                    if ((a & b) & m) != 0 { mc |= 8; }
-                    mc
-                } else {
-                    let la = self.vm.vm_rt.word_limbs(wa);
-                    let lb = self.vm.vm_rt.word_limbs(wb);
-                    let want = n.div_ceil(64) as usize;
-                    let mut mc = 0u8;
-                    for i in 0..want {
-                        let a = la.get(i).copied().unwrap_or(0);
-                        let b = lb.get(i).copied().unwrap_or(0);
-                        let m = if (i + 1) * 64 <= n as usize { !0u64 } else { (1u64 << (n as usize - i * 64)) - 1 };
-                        if ((!a & !b) & m) != 0 { mc |= 1; }
-                        if ((a & !b) & m) != 0 { mc |= 2; }
-                        if ((!a & b) & m) != 0 { mc |= 4; }
-                        if ((a & b) & m) != 0 { mc |= 8; }
-                        if mc == 0xf { break; }
-                    }
-                    mc
-                };
-                let (missing_cases, init_out) = if self.count.is_none()
-                    && let Some(gkey) = self.vm.vm_rt.gate_key(self.db, family, arg(&self.vm.vm_rt, 1))
-                    && let Some(&(known_mask, cached_out)) = self.vm.vm_rt.gate_memo.get(&gkey)
+                let rt = &self.vm.vm_rt;
+                let (known, init_out) = if self.count.is_none()
+                    && let Some(key) = rt.gate_key(self.db, family, arg(rt, 1))
                 {
-                    (mask_cases & !known_mask, cached_out & mask_cases)
-                } else {
-                    (mask_cases, 0)
-                };
+                    rt.gate_memo.get(&key).copied().unwrap_or_default()
+                } else { (0, 0) };
+                let missing_cases = if known == 15 { 0 } else { rt.zip_cases(wa, wb, n) & !known };
                 self.launch_next_zip_case(id, family, args_off, 0, missing_cases, init_out, cur_val, force_target)?;
             }
             WordOp::Scan { .. } if n == 0 => {
@@ -6157,21 +6479,7 @@ impl Checker<'_> {
         self.vm.vm_rt.cont_args.truncate(args_off as usize);
         let (_, n) = self.vm.vm_rt.word_meta(wa).ok_or(VmErr::Hard(Error::InvalidBlock))?;
         self.f.charge(n as usize / 64)?;
-        if let (Some((_, _, a)), Some((_, _, b))) = (self.vm.vm_rt.word_u64(wa), self.vm.vm_rt.word_u64(wb)) {
-            let r = apply_gate_u64(out_bits, a, b);
-            *cur_val = Some(self.vm.vm_rt.make_word_u64(family, wt, n, r)?);
-        } else {
-            let la = self.vm.vm_rt.word_limbs(wa);
-            let lb = self.vm.vm_rt.word_limbs(wb);
-            let want = n.div_ceil(64) as usize;
-            let mut res = vec![0u64; want];
-            for (i, dst) in res.iter_mut().enumerate() {
-                let a = la.get(i).copied().unwrap_or(0);
-                let b = lb.get(i).copied().unwrap_or(0);
-                *dst = apply_gate_u64(out_bits, a, b);
-            }
-            *cur_val = Some(self.vm.vm_rt.make_word_limbs(family, wt, n, &res)?);
-        }
+        *cur_val = Some(self.vm.vm_rt.zip_word(family, wt, n, wa, wb, out_bits)?);
         Ok(())
     }
 
@@ -6218,21 +6526,25 @@ impl Checker<'_> {
         if let (Some(x), Some(y)) = (self.vm.vm_rt.nat_as_u64(a), self.vm.vm_rt.nat_as_u64(b)) {
             return Ok(x.cmp(&y));
         }
-        let (la, lb) = (self.vm.vm_rt.nat_limbs(a), self.vm.vm_rt.nat_limbs(b));
+        let rt = &self.vm.vm_rt;
+        let (x, y) = (rt.nat_digits(a), rt.nat_digits(b));
+        let (la, lb) = (x.get(&rt.heap), y.get(&rt.heap));
         self.f.charge(la.len() + lb.len())?;
-        Ok(crate::nat::cmp(&la, &lb))
+        Ok(crate::nat::cmp(la, lb))
     }
 
     fn vm_nat_add(&mut self, a: VmVal, b: VmVal) -> VmResult<VmVal> {
-        if let (Some(x), Some(y)) = (self.vm.vm_rt.nat_as_u64(a), self.vm.vm_rt.nat_as_u64(b))
-            && let Some(s) = x.checked_add(y)
-        {
-            return self.vm.vm_rt.make_nat_u64(s);
+        if let (Some(x), Some(y)) = (self.vm.vm_rt.nat_as_u64(a), self.vm.vm_rt.nat_as_u64(b)) {
+            let s = u128::from(x) + u128::from(y);
+            if s > u128::from(u64::MAX) { self.f.charge(2)?; }
+            return self.vm.vm_rt.make_nat_u128(s);
         }
-        let (la, lb) = (self.vm.vm_rt.nat_limbs(a), self.vm.vm_rt.nat_limbs(b));
+        let rt = &self.vm.vm_rt;
+        let (x, y) = (rt.nat_digits(a), rt.nat_digits(b));
+        let (la, lb) = (x.get(&rt.heap), y.get(&rt.heap));
         if la.len() + lb.len() > (1 << 14) + 1 { return Err(VmErr::Hard(Error::Overflow)); }
         self.f.charge(la.len() + lb.len())?;
-        self.vm.vm_rt.make_nat_limbs(&crate::nat::add(&la, &lb))
+        self.vm.vm_rt.make_nat_limbs(&crate::nat::add(la, lb))
     }
 
     fn vm_nat_sub_one(&mut self, a: VmVal) -> VmResult<VmVal> {
@@ -6246,22 +6558,26 @@ impl Checker<'_> {
         if let (Some(x), Some(y)) = (self.vm.vm_rt.nat_as_u64(a), self.vm.vm_rt.nat_as_u64(b)) {
             return x.checked_sub(y).ok_or(VmErr::Hard(Error::InvalidBlock)).and_then(|v| self.vm.vm_rt.make_nat_u64(v));
         }
-        let (la, lb) = (self.vm.vm_rt.nat_limbs(a), self.vm.vm_rt.nat_limbs(b));
+        let rt = &self.vm.vm_rt;
+        let (x, y) = (rt.nat_digits(a), rt.nat_digits(b));
+        let (la, lb) = (x.get(&rt.heap), y.get(&rt.heap));
         self.f.charge(la.len() + lb.len())?;
-        let d = crate::nat::sub(&la, &lb).ok_or(VmErr::Hard(Error::InvalidBlock))?;
+        let d = crate::nat::sub(la, lb).ok_or(VmErr::Hard(Error::InvalidBlock))?;
         self.vm.vm_rt.make_nat_limbs(&d)
     }
 
     fn vm_nat_mul(&mut self, a: VmVal, b: VmVal) -> VmResult<VmVal> {
-        if let (Some(x), Some(y)) = (self.vm.vm_rt.nat_as_u64(a), self.vm.vm_rt.nat_as_u64(b))
-            && let Some(p) = x.checked_mul(y)
-        {
-            return self.vm.vm_rt.make_nat_u64(p);
+        if let (Some(x), Some(y)) = (self.vm.vm_rt.nat_as_u64(a), self.vm.vm_rt.nat_as_u64(b)) {
+            let p = u128::from(x) * u128::from(y);
+            if p > u128::from(u64::MAX) { self.f.tick()?; }
+            return self.vm.vm_rt.make_nat_u128(p);
         }
-        let (la, lb) = (self.vm.vm_rt.nat_limbs(a), self.vm.vm_rt.nat_limbs(b));
+        let rt = &self.vm.vm_rt;
+        let (x, y) = (rt.nat_digits(a), rt.nat_digits(b));
+        let (la, lb) = (x.get(&rt.heap), y.get(&rt.heap));
         if la.len() + lb.len() > (1 << 14) + 1 { return Err(VmErr::Hard(Error::Overflow)); }
         self.f.charge(la.len() * lb.len())?;
-        self.vm.vm_rt.make_nat_limbs(&crate::nat::mul(&la, &lb))
+        self.vm.vm_rt.make_nat_limbs(&crate::nat::mul(la, lb))
     }
 
     fn vm_nat_divmod(&mut self, a: VmVal, b: VmVal) -> VmResult<(VmVal, VmVal)> {
@@ -6271,10 +6587,12 @@ impl Checker<'_> {
         if let Some(&res) = self.vm.vm_rt.divmod_memo.get(&(a.0, b.0)) {
             return Ok(res);
         }
-        let (la, lb) = (self.vm.vm_rt.nat_limbs(a), self.vm.vm_rt.nat_limbs(b));
+        let rt = &self.vm.vm_rt;
+        let (x, y) = (rt.nat_digits(a), rt.nat_digits(b));
+        let (la, lb) = (x.get(&rt.heap), y.get(&rt.heap));
         self.f.charge(la.len() * lb.len())?;
         if lb.len() > 1 { self.f.charge(3 * la.len() * lb.len())?; }
-        let (q, r) = crate::nat::divide(&la, &lb).ok_or(VmErr::Hard(Error::InvalidBlock))?;
+        let (q, r) = crate::nat::divide(la, lb).ok_or(VmErr::Hard(Error::InvalidBlock))?;
         let res = (self.vm.vm_rt.make_nat_limbs(&q)?, self.vm.vm_rt.make_nat_limbs(&r)?);
         if self.vm.vm_rt.divmod_memo.len() < MAX_DIVMOD_MEMO {
             self.vm.vm_rt.divmod_memo.insert((a.0, b.0), res);
@@ -6289,6 +6607,10 @@ impl Checker<'_> {
         };
         if self.vm.vm_rt.nat_as_u64(a) == Some(2) {
             if exp < 64 { return self.vm.vm_rt.make_nat_u64(1u64 << exp); }
+            if exp < 128 {
+                self.f.charge(2)?;
+                return self.vm.vm_rt.make_nat_u128(1u128 << exp);
+            }
             let Some(words) = (exp / 64).checked_add(1).and_then(|w| usize::try_from(w).ok()).filter(|&w| w <= (1 << 14)) else {
                 return Err(VmErr::Hard(Error::Overflow));
             };
@@ -6490,14 +6812,7 @@ impl Checker<'_> {
                             }
                         }
                         TAG_CLOSURE => {
-                            let off = v.payload() as usize;
-                            let w0 = self.vm.vm_rt.heap[off];
-                            let w1 = self.vm.vm_rt.heap[off + 1];
-                            let unit = w0 as u32;
-                            let chunk = (w0 >> 32) as u16;
-                            let ls = w1 as u32;
-                            let applied = (w1 >> 32) as u16;
-                            let total = self.vm.vm_rt.heap[off + 2] as usize;
+                            let (unit, chunk, ls, applied, env) = v.closure(&self.vm.vm_rt.heap);
                             let (is_lam_body, cap_count, real_cap_count) = {
                                 let ch = &self.vm.vm_rt.units[unit as usize].chunks[chunk as usize];
                                 (ch.is_lam_body, ch.cap_count, ch.cap_db.len() as u16)
@@ -6513,11 +6828,12 @@ impl Checker<'_> {
                                 cap_count: real_cap_count,
                                 applied,
                             }));
-                            for i in (usize::from(cap_count)..total).rev() {
-                                tasks.push(RbTask::Thunk(VmVal(self.vm.vm_rt.heap[off + 3 + i])));
+                            let values = &self.vm.vm_rt.heap[env];
+                            for &a in values[usize::from(cap_count)..].iter().rev() {
+                                tasks.push(RbTask::Thunk(VmVal(a)));
                             }
-                            for i in (0..usize::from(real_cap_count)).rev() {
-                                tasks.push(RbTask::Thunk(VmVal(self.vm.vm_rt.heap[off + 3 + i])));
+                            for &c in values[..usize::from(real_cap_count)].iter().rev() {
+                                tasks.push(RbTask::Thunk(VmVal(c)));
                             }
                         }
                         TAG_BIND => {
@@ -6583,6 +6899,11 @@ impl Checker<'_> {
                                     self.vm.vm_rt.t_to_vm.entry(t).or_insert(VmVal::thunk(idx));
                                     t_stack.push(t);
                                 }
+                                VmThunk::OpenAst { expr, env } => {
+                                    let t = self.delay(expr, env)?;
+                                    memo.insert(idx, t);
+                                    t_stack.push(t);
+                                }
                                 VmThunk::Chunk { unit, chunk, ls, cap_off, .. } => {
                                     let real_cap_len = self.vm.vm_rt.units[unit as usize].chunks[chunk as usize].cap_db.len() as u16;
                                     tasks.push(RbTask::Finish(RbFinish::ThunkChunk {
@@ -6621,15 +6942,12 @@ impl Checker<'_> {
                                     tasks.push(RbTask::Thunk(base));
                                     tasks.push(RbTask::Thunk(motive));
                                 }
-                                VmThunk::RecIh(ih_off) => {
-                                    let h = ih_off as usize;
-                                    let w0 = self.vm.vm_rt.heap[h];
-                                    let w1_ih = self.vm.vm_rt.heap[h + 1];
-                                    let rec_env = w0 as u32;
-                                    let ctor_id = (w0 >> 32) as u32;
-                                    let field_idx = w1_ih as u16;
-                                    let fields_len = (w1_ih >> 32) as u16;
-                                    let fields_off = self.vm.vm_rt.heap[h + 2] as u32;
+                                VmThunk::RecIh { rec_env, ctor, params, field_idx, .. } => {
+                                    let off = ctor.payload() as usize;
+                                    let header = self.vm.vm_rt.heap[off];
+                                    let ctor_id = header as u32;
+                                    let fields_len = ((header >> 32) as usize - usize::from(params)) as u16;
+                                    let fields_off = off + 2 + usize::from(params);
                                     let env_off = rec_env as usize;
                                     let w1 = self.vm.vm_rt.heap[env_off + 1];
                                     let rec_ls = w1 as u32;
@@ -6638,7 +6956,7 @@ impl Checker<'_> {
                                         idx, ctor_id, field_idx, rec_ls, pref_len, fields_len,
                                     }));
                                     for k in (0..usize::from(fields_len)).rev() {
-                                        tasks.push(RbTask::Thunk(VmVal(self.vm.vm_rt.heap[fields_off as usize + k])));
+                                        tasks.push(RbTask::Thunk(VmVal(self.vm.vm_rt.heap[fields_off + k])));
                                     }
                                     for k in (0..usize::from(pref_len)).rev() {
                                         tasks.push(RbTask::Thunk(VmVal(self.vm.vm_rt.heap[env_off + 2 + k])));
@@ -6898,5 +7216,198 @@ impl Checker<'_> {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Run the compiled code directly. Falling back to the ordinary
+    // evaluator could hide a bad capture by still giving the right answer.
+    fn run_nat(call: &k1::Expr, limits: (usize, usize), gas: u64) -> (Option<u64>, u64, usize) {
+        let mut db = Arena::new(true);
+        db.doubts = Some(Default::default());
+        let e = db.import(call).unwrap();
+        let code = Compiler::compile_root(&db, e).ok().unwrap();
+        assert_eq!((code.chunks[0].cap_count, code.chunks[0].arity), (0, 0));
+        let mut c = db.checker(0, Fuel::new(gas));
+        let t = c.delay(e, c.vm.env()).unwrap();
+        let unit = c.vm.vm_rt.push_anon_unit(Arc::new(code)).ok().unwrap();
+        let root = c.vm.vm_rt.alloc_thunk(VmThunk::Chunk {
+            unit, chunk: 0, ls: 0, cap_off: 0, cap_len: 0,
+        }).ok().unwrap();
+        let result = match c.vm_eval_root(root, true, limits) {
+            Ok(v) => v,
+            Err(VmErr::Hard(Error::Fuel)) => return (None, c.f.remaining(), 0),
+            _ => panic!("unexpected VM exit"),
+        };
+        let fuel = c.f.remaining();
+        let steps = c.vm.vm_rt.tail_steps;
+        let v = c.readback_val(result, &mut Default::default()).ok().unwrap();
+        let Val::Lit(Num::Small(n)) = c.vm.val(v) else { panic!("expected a small number") };
+        c.vm_recheck(t, c.vm.thunk_src(t), true, v);
+        assert_eq!(c.db.doubts.as_ref().unwrap().vm_checks, 1);
+        (Some(n), fuel, steps)
+    }
+
+    #[test]
+    fn the_argument_of_a_tail_call_can_use_the_hypothesis_again() {
+        use k1::Node::*;
+        let n = Nat.expr();
+        let delay = |b| Lam(n.clone(), b).expr();
+        let state = Pi(n.clone(), n.clone()).expr();
+        // F(k+1, a) = F(k, F(k, a+1)). The inner call needs the real F(k).
+        let arg = App(Var(1).expr(), Succ(Var(0).expr()).expr()).expr();
+        let step = delay(Lam(state.clone(), delay(App(Var(1).expr(), arg).expr())).expr());
+        let fold = ElimNat(delay(state), delay(Var(0).expr()), step, NatLit(8).expr()).expr();
+        let call = App(fold, NatLit(1).expr()).expr();
+        let limits = (PERSIST_HEAP_WATERMARK, PERSIST_THUNK_WATERMARK);
+        let (answer, _, steps) = run_nat(&call, limits, 1_000_000);
+        assert_eq!(steps, 0);
+        assert_eq!(answer, Some(256));
+        assert_eq!(k1::Env::default().def_eq(0, &call, &NatLit(256).expr(), 1_000_000), Ok(true));
+    }
+
+    #[test]
+    fn tail_calls_spend_the_same_fuel_with_tiny_collection_thresholds() {
+        use k1::Node::*;
+        let n = Nat.expr();
+        let delay = |b| Lam(n.clone(), b).expr();
+        let plus = |a, b| ElimNat(delay(n.clone()), b, delay(delay(Succ(Var(0).expr()).expr())), a).expr();
+        let state = Pi(n.clone(), n.clone()).expr();
+        let arg = plus(Var(2).expr(), Var(0).expr());
+        let step = delay(Lam(state.clone(), delay(App(Var(1).expr(), arg).expr())).expr());
+        let fold = ElimNat(delay(state), delay(Var(0).expr()), step, NatLit(8).expr()).expr();
+        let call = App(fold, NatLit(3).expr()).expr();
+        let run = |limits, gas| run_nat(&call, limits, gas);
+        let usual = (PERSIST_HEAP_WATERMARK, PERSIST_THUNK_WATERMARK);
+        let tiny = (32, 4);
+        let (answer, left, steps) = run(usual, 1_000_000);
+        assert_eq!(answer, Some(31));
+        assert_eq!(steps, 8);
+        assert_eq!(run(tiny, 1_000_000).2, 0);
+        let need = 1_000_000 - left;
+        for gas in [10, 20, need - 1, need, need + 1, 1_000_000] {
+            let (answer, rest, _) = run(usual, gas);
+            let (other, rest_of_other, _) = run(tiny, gas);
+            assert_eq!((answer, rest), (other, rest_of_other));
+            assert_eq!(answer.is_some(), gas >= need);
+        }
+    }
+
+    #[test]
+    fn queried_spines_built_by_nbe_keep_their_environment() {
+        use k1::Node::*;
+        for n in [3, 4] {
+            let ctx = [Nat.expr(), Nat.expr()];
+            let f = (0..n).fold(Var(n + 1).expr(), |body, _| Lam(Nat.expr(), body).expr());
+            let arg = NatLit(7).expr();
+            let call = f.clone().apps((0..n).map(|_| arg.clone()));
+            let expected = k1::Env::default().whnf_in(0, &ctx, &call, 100_000).unwrap();
+            assert_eq!(expected, Var(1).expr());
+            let mut db = Arena::new(true);
+            db.doubts = Some(Default::default());
+            let (f, arg) = (db.import(&f).unwrap(), db.import(&arg).unwrap());
+            let mut c = db.checker(0, Fuel::new(100_000));
+            c.enter(&ctx).unwrap();
+            let mut t = c.delay(f, c.vm.env()).unwrap();
+            let a = c.delay(arg, c.vm.env()).unwrap();
+            for _ in 0..n { t = c.vm.apply(t, a).unwrap(); }
+            assert_eq!(c.open_redex(t), n == 3);
+            let head = c.force(t).unwrap();
+            let quoted = c.quote(head).unwrap();
+            assert_eq!(c.db.export(quoted).unwrap(), expected);
+            assert_eq!(c.db.doubts.unwrap().unfinished, 0);
+        }
+    }
+
+    #[test]
+    fn a_branch_has_slots_for_fields_and_captures_only() {
+        let scope = ChunkScope {
+            skipped_ihs: 2,
+            arity: 3,
+            cap_count: 2,
+            cap_map: [(8, 0), (3, 1)].into_iter().collect(),
+            shared_slots: HashMap::default(),
+            hoisted_slots: HashMap::default(),
+            hoisted_list: vec![],
+            next_shared: 0,
+            uses: HashMap::default(),
+        };
+        assert_eq!([0, 1].map(|i| scope.resolve_var(i)), [None, None]);
+        assert_eq!([2, 3, 4].map(|i| scope.resolve_var(i)), [Some(4), Some(3), Some(2)]);
+        assert_eq!([5, 8, 13].map(|i| scope.resolve_var(i)), [None, Some(1), Some(0)]);
+    }
+
+    #[test]
+    fn only_gate_inputs_present_inside_the_width_are_needed() {
+        let mut rt = VmRuntime::default();
+        let wt = WordType { nil: 0, cons: 1, bit: 2, of_nat: None };
+        for width in [1, 48, 49, 63, 64, 65, 127, 128, 129, 257] {
+            for (x, y) in [
+                (&[0][..], &[0][..]),
+                (&[u64::MAX, u64::MAX, u64::MAX, u64::MAX, 1], &[0]),
+                (&[0b0011, 0, 9], &[0b0101, 3]),
+                (&[3, 0], &[0, 1, 1, 0, 1]),
+                (&[0, 1], &[0, 3, 0, 0, 1]),
+                (&[1, 2, 4], &[1, 2, 4]),
+                (&[1, 0, 4], &[1, 0, 2, 1]),
+            ] {
+                let a = rt.make_word_limbs(3, wt, width, x).ok().unwrap();
+                let b = rt.make_word_limbs(3, wt, width, y).ok().unwrap();
+                let mut cases = 0;
+                for table in 0..16 {
+                    let z = rt.zip_word(3, wt, width, a, b, table).ok().unwrap();
+                    let mut expected = vec![0u64; width.div_ceil(64) as usize];
+                    for i in 0..width as usize {
+                        let bit = |xs: &[u64]| (xs.get(i / 64).copied().unwrap_or(0) >> (i % 64)) & 1;
+                        let pair = bit(x) + 2 * bit(y);
+                        cases |= 1 << pair;
+                        if table & (1 << pair) != 0 { expected[i / 64] |= 1 << (i % 64); }
+                    }
+                    while expected.last() == Some(&0) { expected.pop(); }
+                    assert_eq!(rt.word_meta(z), Some((3, width)));
+                    assert_eq!(rt.word_limbs(z), expected, "{width} bits, table {table}");
+                }
+                assert_eq!(rt.zip_cases(a, b, width), cases, "{width} bits");
+            }
+        }
+    }
+
+    #[test]
+    fn captures_across_the_mask_boundary() {
+        let mut db = Arena::new(true);
+        for index in [3, 62, 63, 64, 67] {
+            // The body mentions both its argument and a distant variable.
+            // Repeated shifts can move a bit out of the high bucket while
+            // the shifted mask still overestimates the set of free indices.
+            let mut term = k1::Node::Var(index).expr().app(k1::Node::Var(0).expr());
+            for depth in 0..=index {
+                let x = db.import(&term).unwrap();
+                let mut found = vec![];
+                Compiler::new(&db).collect_free(x, 1, &mut found).ok().unwrap();
+                assert_eq!(found, index.checked_sub(depth + 1).into_iter().collect::<Vec<_>>());
+                term = k1::Node::Lam(k1::Node::Nat.expr(), term).expr();
+            }
+        }
+    }
+
+    #[test]
+    fn empty_closures_keep_the_full_level_index() {
+        let mut heap = vec![17];
+        for ls in [0, 2047, 2048, u32::MAX] {
+            let off = heap.len();
+            let v = VmVal::begin_closure(&mut heap, u32::MAX, u16::MAX, ls, 0, 0).ok().unwrap();
+            let (unit, chunk, levels, applied, env) = v.closure(&heap);
+            assert_eq!((unit, chunk, levels, applied), (u32::MAX, u16::MAX, ls, 0));
+            assert!(env.is_empty());
+            assert_eq!(heap.len(), if ls < 2048 { off } else { off + 2 });
+        }
+        let v = VmVal::begin_closure(&mut heap, 11, 22, 33, 1, 2).ok().unwrap();
+        heap.extend([44, 55]);
+        let (unit, chunk, levels, applied, env) = v.closure(&heap);
+        assert_eq!((unit, chunk, levels, applied), (11, 22, 33, 1));
+        assert_eq!(&heap[env], &[44, 55]);
     }
 }

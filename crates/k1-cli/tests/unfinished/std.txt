@@ -312,7 +312,6 @@ std::tactic::bv::tests::BvTests::bit_by_word
 std::tactic::bv::tests::BvTests::carry_64
 std::tactic::bv::tests::BvTests::carry_8
 std::tactic::bv::tests::BvTests::choose_by_mask
-std::tactic::bv::tests::BvTests::far_signed_shift
 std::tactic::bv::tests::BvTests::given
 std::tactic::bv::tests::BvTests::high_half
 std::tactic::bv::tests::BvTests::impossible
@@ -320,7 +319,6 @@ std::tactic::bv::tests::BvTests::less_is_different
 std::tactic::bv::tests::BvTests::low_half
 std::tactic::bv::tests::BvTests::mask_is_remainder
 std::tactic::bv::tests::BvTests::mixed_sum
-std::tactic::bv::tests::BvTests::mul_comm
 std::tactic::bv::tests::BvTests::neg_by_complement
 std::tactic::bv::tests::BvTests::negative_is_sign_bit
 std::tactic::bv::tests::BvTests::no_wrap
@@ -340,10 +338,8 @@ std::tactic::bv::tests::BvTests::signed_less_one_way
 std::tactic::bv::tests::BvTests::signed_shift_keeps_sign
 std::tactic::bv::tests::BvTests::sub_is_add_neg
 std::tactic::bv::tests::BvTests::sub_self
-std::tactic::bv::tests::BvTests::times_five
 std::tactic::bv::tests::BvTests::umin_comm
 std::tactic::bv::tests::BvTests::widen_then_narrow
-std::tactic::bv::tests::BvTests::wrapped_sum
 std::tactic::ext::ext_defer
 std::tactic::ground::tests::large_constants
 std::tactic::ground::tests::numbers_multiply

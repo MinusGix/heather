@@ -1,11 +1,11 @@
 ---
 title: "`ground` computes a call away before it uses the fact about it"
-status: open
+status: closed
 labels: [tactics,ground]
 area: tactics
 milestone: [none]
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2027-01-01
 ---
 
 This checks:
@@ -33,3 +33,7 @@ Related: [[ground-functions-as-arms]].
 ## Done when
 
 `u` checks.
+
+## Checked 2027-01-01
+
+The original `u` already checks at `1ab363b1e600165c73351bb27f336e1a42542938` on master (35,876 elaborator steps and 2,313 kernel steps). It also checks on the Wave A branch (34,975 and 2,289). Both checks used the imports above and `scripts/capped target/release/heather check --root lib --profile <file> <source>`. No change to the graph library was needed.

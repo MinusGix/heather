@@ -309,34 +309,23 @@ impl Questions {
     pub(super) fn new(roots: &files::Roots, exports: &[Export<'_>], extern_specs: &[ExternSpec<'_>], keep_proof: bool, more: &[&[&str]], without: Option<&str>, choice: &Choice, allow_extern_c: bool) -> Result<Self, String> {
         let mut more_list: Vec<&[&str]> = more.to_vec();
         let locate_mod = |module: &[&str]| roots.locate(module).ok_or_else(|| format!("there is no module `{}`{}", module.join("::"), roots.no_module(module)));
-        let mut modules: Vec<PathBuf> = LIBRARY.iter().chain(&more_list).map(|m| locate_mod(m)).collect::<Result<_, _>>()?;
+        let modules: Vec<PathBuf> = LIBRARY.iter().chain(&more_list).map(|m| locate_mod(m)).collect::<Result<_, _>>()?;
         let mut entries: Vec<&Path> = exports.iter().map(|e| e.entry.as_path()).collect();
         entries.sort();
         entries.dedup();
         let own = entries.len();
-        let mut all_entries: Vec<PathBuf> = entries.iter().map(|p| p.to_path_buf()).collect();
-        all_entries.extend(modules.iter().cloned());
-        let mut files = {
-            let refs: Vec<&Path> = all_entries.iter().map(PathBuf::as_path).collect();
-            files::discover_all(&refs, roots.clone())?
-        };
-        if allow_extern_c && !more_list.contains(&COMPOSE) && !discover_extern_cs(&files).is_empty() {
-            let compose_path = locate_mod(COMPOSE)?;
+        entries.extend(modules.iter().map(PathBuf::as_path));
+        let mut search = files::Search::start(&entries, roots.clone())?;
+        if allow_extern_c && !more_list.contains(&COMPOSE) && !discover_extern_cs(search.files()).is_empty() {
+            search = search.with_entry(&locate_mod(COMPOSE)?)?;
             more_list.push(COMPOSE);
-            modules.push(compose_path.clone());
-            all_entries.push(compose_path);
-            let refs: Vec<&Path> = all_entries.iter().map(PathBuf::as_path).collect();
-            files = files::discover_all(&refs, roots.clone())?;
         }
-        let has_resources = resources::has_resources_hint(&files);
+        let has_resources = resources::has_resources_hint(search.files());
         if has_resources && !more_list.contains(&RESOURCE) {
-            let resource_path = locate_mod(RESOURCE)?;
+            search = search.with_entry(&locate_mod(RESOURCE)?)?;
             more_list.push(RESOURCE);
-            modules.push(resource_path.clone());
-            all_entries.push(resource_path);
-            let refs: Vec<&Path> = all_entries.iter().map(PathBuf::as_path).collect();
-            files = files::discover_all(&refs, roots.clone())?;
         }
+        let mut files = search.into_files();
         // The proof imports these, so each needs a name that can be written. A file
         // outside the import root has none, and nothing else imports it.
         let (mut own_names, mut unnamed) = (Vec::new(), Vec::new());

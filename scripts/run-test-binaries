@@ -120,17 +120,27 @@ def commands(scratch, part=None):
     return jobs
 
 
-def processes():
-    """Each process's children, and its resident bytes."""
+def process_ids():
+    """A PID can be reused. Keep the inode of its /proc entry with it."""
+    with os.scandir("/proc") as entries:
+        for entry in entries:
+            if entry.name.isdigit():
+                yield int(entry.name), entry.inode()
+
+
+def processes(before):
+    """Children and resident bytes, excluding processes older than the run."""
     children, resident = {}, {}
-    for pid in filter(str.isdigit, os.listdir("/proc")):
+    for pid, inode in process_ids():
+        if inode and before.get(pid) == inode:
+            continue
         try:
-            stat = Path("/proc", pid, "stat").read_text()
+            stat = Path("/proc", str(pid), "stat").read_text()
         except OSError:
             continue
         fields = stat[stat.rindex(")") + 2:].split()
-        children.setdefault(int(fields[1]), []).append(int(pid))
-        resident[int(pid)] = int(fields[21]) * PAGE
+        children.setdefault(int(fields[1]), []).append(pid)
+        resident[pid] = int(fields[21]) * PAGE
     return children, resident
 
 
@@ -152,8 +162,11 @@ def fits(job, running):
     return available() - growth - job["need"] >= RESERVE
 
 
-def stop(running):
-    children, _ = processes()
+def stop(running, before):
+    if not running:
+        return
+    # A command may have started children since the last sample.
+    children, _ = processes(before)
     for job in running:
         for pid in tree(job["process"].pid, children):
             try:
@@ -193,6 +206,9 @@ def run(waiting, width, times):
     waiting.sort(key=lambda job: -job["seconds"])
     total = len(waiting)
     running, done = [], []
+    # No descendant of a test command exists yet. On long-lived hosts
+    # reading every other process's stat file can dominate each sample.
+    before = dict(process_ids())
     try:
         while waiting or running:
             while waiting and len(running) < width:
@@ -208,7 +224,7 @@ def run(waiting, width, times):
                     stdout=job["output"], stderr=subprocess.STDOUT)
                 running.append(job)
             time.sleep(0.1)
-            children, resident = processes()
+            children, resident = processes(before)
             for job in list(running):
                 job["now"] = sum(resident.get(pid, 0) for pid in tree(job["process"].pid, children))
                 job["peak"] = max(job["peak"], job["now"])
@@ -220,7 +236,7 @@ def run(waiting, width, times):
                     finish(job, job["process"].returncode, usage, f"{len(done):{len(str(total))}}/{total}")
     finally:
         # Only an interrupted run still has any.
-        stop(running)
+        stop(running, before)
         for job in running:
             print(f'unfinished: {job["name"]}', flush=True)
         times.update({job["name"]: (round(job["wall"], 1), job["peak"]) for job in done})

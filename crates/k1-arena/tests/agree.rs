@@ -321,6 +321,78 @@ fn damage(e: &Expr, rng: &mut Rng) -> Expr {
     }
 }
 
+#[test]
+fn a_known_constructor_needs_only_one_arm() {
+    let mut both = Both::new();
+    assert_eq!(both.add(&bits()), Some(0..4));
+    // Returning x after n steps is cheap to state and slow to compute.
+    let tail = def(
+        pi(nat(), pi(nat(), nat())),
+        lam(nat(), lam(nat(), ElimNat(
+            lam(nat(), pi(nat(), nat())), lam(nat(), v(0)),
+            lam(nat(), lam(pi(nat(), nat()), lam(nat(), v(1).app(v(0))))), v(1),
+        ).expr().app(v(0)))),
+    );
+    assert_eq!(both.add(&tail), Some(4..5));
+    let burn = |x| con(4).apps([lit(65536), x]);
+    let case = |b, l, r| Const(3, vec![L::zero()]).expr().apps([lam(con(0), nat()), l, r, con(b)]);
+    for b in [1, 2] {
+        let pick = |x, y| if b == 1 { case(b, x, y) } else { case(b, y, x) };
+        // Ignore both an expensive comparison in the other arm and
+        // a shared computation that is the selected result.
+        for (x, y) in [
+            (pick(lit(7), burn(v(1))), pick(lit(7), burn(v(0)))),
+            (pick(burn(v(1)), v(0)), pick(burn(v(1)), lit(1))),
+        ] {
+            let claim = pi(nat(), pi(nat(), Id(nat(), x.clone(), y).expr()));
+            let proof = lam(nat(), lam(nat(), Refl(nat(), x).expr()));
+            let before = both.fast.steps;
+            assert!(both.add(&theorem(claim, proof)).is_some());
+            let steps = both.fast.steps - before;
+            assert!(steps < 2000, "constructor {b} took {steps} steps");
+        }
+        assert_eq!(both.same(&pick(lit(1), lit(2)), &lit(1)), Some(true));
+        assert_eq!(both.same(&pick(lit(1), lit(2)), &pick(lit(3), lit(2))), Some(false));
+    }
+    assert_eq!(both.same(&case(1, lit(3), lit(4)), &case(2, lit(3), lit(4))), Some(false));
+}
+
+#[test]
+fn fields_precede_arguments_after_the_match() {
+    let mut both = Both::new();
+    // Slot(A, n) with empty : Slot(A, 0) and two(x : A, y : Nat) : Slot(A, y).
+    let slot = IndBlock {
+        eta: false, univ_params: 0, params: vec![Sort(L::zero()).expr()],
+        members: vec![IndDecl {
+            indices: vec![nat()], sort: L::zero(),
+            ctors: vec![
+                CtorDecl { fields: vec![], result_indices: vec![lit(0)] },
+                CtorDecl {
+                    fields: vec![FieldDecl::Plain(v(0)), FieldDecl::Plain(nat())],
+                    result_indices: vec![v(0)],
+                },
+            ],
+        }],
+    };
+    assert_eq!(both.add(&Decl::IndBlock(slot)), Some(0..4));
+    // The second arm receives x, y from the constructor and z from
+    // applying the result. Ask for each, then vary the selected input.
+    for i in 0..3 {
+        let pick = |[x, y, z]: [u64; 3]| Const(3, vec![L::zero()]).expr().apps([
+            nat(), lam(nat(), lam(con(0).apps([nat(), v(0)]), pi(nat(), nat()))),
+            lam(nat(), lit(0)),
+            lam(nat(), lam(nat(), lam(nat(), v(i)))),
+            lit(y), con(2).apps([nat(), lit(x), lit(y)]), lit(z),
+        ]);
+        let mut args = [5, 11, 23];
+        let x = pick(args);
+        let at = (2 - i) as usize;
+        assert_eq!(both.same(&x, &lit(args[at])), Some(true));
+        args[at] += 1;
+        assert_eq!(both.same(&x, &pick(args)), Some(false));
+    }
+}
+
 /// Terms that have a type by construction, ones that are equal by
 /// construction, and the same with damage.
 #[test]

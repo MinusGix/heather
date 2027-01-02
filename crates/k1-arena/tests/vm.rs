@@ -82,6 +82,14 @@ fn vm_nat_arithmetic_and_paired_countdown_parity() {
     let big_rhs = con(2).apps([lit(2), lit(70)]);
     assert_eq!(same(&mut db, &big_lhs, &big_rhs), Ok(true));
     assert_eq!(same(&mut db, &big_lhs, &con(2).apps([lit(2), lit(69)])), Ok(false));
+
+    // Two single-limb inputs can produce a carry or a full second limb.
+    let square = con(1).apps([lit(u64::MAX), lit(u64::MAX)]);
+    assert_eq!(same(&mut db, &square, &NatBig(vec![1, u64::MAX - 1]).expr()), Ok(true));
+    assert_eq!(same(&mut db, &square, &lit(1)), Ok(false));
+    let sum = con(0).apps([lit(u64::MAX), lit(1)]);
+    assert_eq!(same(&mut db, &sum, &NatBig(vec![0, 1]).expr()), Ok(true));
+    assert_eq!(same(&mut db, &sum, &lit(0)), Ok(false));
 }
 
 /// Regression for `fire_paired_second` when `n2 == 0 && m2 == 0 && rest_y.is_none()`
@@ -322,6 +330,84 @@ fn vm_laziness_opaque_and_sharing() {
     assert_eq!(same(&mut db, &make_chain(20), &lit(1 << 20)), Ok(true));
     assert_eq!(same(&mut db, &con(3), &lit(7)), Ok(false));
     assert_eq!(same(&mut db, &con(0).apps([con(3), lit(1)]), &lit(7)), Ok(false));
+}
+
+/// A partial application keeps the part of a calculation that depends
+/// only on the arguments already supplied. Like the rows in `lets.hthr`,
+/// these two entries must be computed once per round.
+#[test]
+fn a_partial_application_shares_its_table() {
+    let fun = pi(nat(), nat());
+    let add = def(pi(nat(), fun.clone()), lam(nat(), lam(nat(), add_expr(v(1), v(0)))));
+    // row(0)(i) = i, row(n + 1) = keep(row(n)).
+    let step = lam(nat(), lam(fun.clone(), con(1).app(v(0))));
+    let row = def(pi(nat(), fun.clone()), lam(nat(), elim_nat(lam(nat(), fun.clone()), lam(nat(), v(0)), step, v(0))));
+    let at = |n, i| con(2).apps([lit(n), lit(i)]);
+    let small = theorem(id_eq(nat(), at(4, 2), lit(17)), refl(nat(), lit(17)));
+    // keep(f)(i) = i + (f(0) + f(1)), then the same sum with the
+    // table in the first argument of a call inside a returned lambda.
+    let table = con(0).apps([v(1).app(lit(0)), v(1).app(lit(1))]);
+    let partial = lam(nat(), con(0).apps([v(0), table.clone()]));
+    let returned = lam(fun.clone(), v(0)).app(lam(nat(), con(0).apps([table, v(0)])));
+    for body in [partial, returned] {
+        let keep = def(pi(fun.clone(), fun.clone()), lam(fun.clone(), body));
+        let mut db = check_parity_with_doubts(&[add.clone(), keep, row.clone(), small.clone()], true);
+        let checks = db.doubts.as_ref().unwrap().vm_checks;
+        assert_eq!(same(&mut db, &at(24, 0), &lit((1 << 24) - 1)), Ok(true));
+        assert_eq!(same(&mut db, &at(24, 1), &lit((1 << 24) - 1)), Ok(false));
+        let doubts = db.doubts.unwrap();
+        assert!(doubts.vm_checks > checks);
+        assert_eq!(doubts.unfinished, 0);
+    }
+}
+
+/// A branch can return the very call inspected by its condition. Making
+/// another thunk for the arm doubles the work at every recursive step.
+#[test]
+fn an_arm_can_be_the_shared_call_itself() {
+    let bit = block(false, vec![], vec![(vec![], vec![]), (vec![], vec![])]);
+    let fun = pi(nat(), nat());
+    let rest = v(1).app(v(0));
+    let test = elim_nat(lam(nat(), con(0)), con(1), lam(nat(), lam(con(0), con(2))), rest.clone());
+    // On zero return 7. On a successor return the value already tested.
+    let choose = Const(3, vec![L::zero()]).expr().apps([lam(con(0), nat()), lit(7), rest, test]);
+    let step = lam(nat(), lam(fun.clone(), lam(nat(), choose)));
+    let run = def(pi(nat(), fun.clone()), lam(nat(), elim_nat(lam(nat(), fun), lam(nat(), v(0)), step, v(0))));
+    let at = |n, i| con(4).apps([lit(n), lit(i)]);
+    let small = theorem(id_eq(nat(), at(4, 2), lit(2)), refl(nat(), lit(2)));
+    let mut db = check_parity_with_doubts(&[bit, run, small], true);
+    let before = db.doubts.unwrap().vm_checks;
+    assert_eq!(same(&mut db, &at(24, 5), &lit(5)), Ok(true));
+    assert_eq!(same(&mut db, &at(24, 0), &lit(7)), Ok(true));
+    assert_eq!(same(&mut db, &at(24, 5), &lit(7)), Ok(false));
+    let doubts = db.doubts.unwrap();
+    assert!(doubts.vm_checks > before);
+    assert_eq!(doubts.unfinished, 0);
+}
+
+/// The residual function uses its first and third captures in different
+/// positions. The gap must neither renumber them nor force its argument.
+#[test]
+fn partial_captures_keep_their_indices() {
+    let fun = pi(nat(), nat());
+    let add = def(pi(nat(), fun.clone()), lam(nat(), lam(nat(), add_expr(v(1), v(0)))));
+    // keep(a, _, b)(i) = (a + a) + (b + i).
+    let body = con(0).apps([con(0).apps([v(3), v(3)]), con(0).apps([v(1), v(0)])]);
+    let keep = def(
+        pi(nat(), pi(nat(), pi(nat(), fun.clone()))),
+        lam(nat(), lam(nat(), lam(nat(), lam(nat(), body)))),
+    );
+    let use_at = def(pi(fun.clone(), nat()), lam(fun, v(0).app(lit(3))));
+    let skipped = elim_nat(lam(nat(), nat()), lit(1), lam(nat(), lam(nat(), add_expr(v(0), v(0)))), lit(1000));
+    let at = |a, b| con(2).app(con(1).apps([lit(a), skipped.clone(), lit(b)]));
+    let check = theorem(id_eq(nat(), at(5, 7), lit(20)), refl(nat(), lit(20)));
+    let mut db = check_parity_with_doubts(&[add, keep, use_at, check], true);
+    let checks = db.doubts.as_ref().unwrap().vm_checks;
+    assert_eq!(same(&mut db, &at(7, 5), &lit(20)), Ok(false));
+    assert_eq!(same(&mut db, &at(7, 5), &lit(22)), Ok(true));
+    let doubts = db.doubts.unwrap();
+    assert!(doubts.vm_checks > checks);
+    assert_eq!(doubts.unfinished, 0);
 }
 
 /// Machine words (`BitVec`): inline (<=48), 64-bit (`TAG_WORD64`), >64-bit (`TAG_WORD_BIG`),
@@ -633,6 +719,40 @@ fn vm_words_widths_and_gate_memo() {
     let expect70 = add_expr(con(big_pow).app(lit(69)), add_expr(con(big_pow).app(lit(68)), lit(7)));
     assert_eq!(same(&mut db, &con(mix).apps([lit(70), a70, b70]), &expect70), Ok(true));
 
+    // Mask high bits before zipping. A missing limb of a shorter input
+    // is zero even when the other operand has two more limbs.
+    let checks = db.doubts.as_ref().unwrap().vm_checks;
+    let x = NatBig(vec![2, 3, u64::MAX]).expr();
+    for (width, expected) in [
+        (65, NatBig(vec![7, 1]).expr()),
+        (128, NatBig(vec![7, 3]).expr()),
+        (129, NatBig(vec![7, 3, 1]).expr()),
+    ] {
+        let z = con(mix).apps([lit(width), x.clone(), lit(5)]);
+        assert_eq!(same(&mut db, &z, &expected), Ok(true));
+        assert_eq!(same(&mut db, &z, &lit(7)), Ok(false));
+    }
+    let z = con(mix).apps([lit(65), NatBig(vec![0, 2]).expr(), lit(0)]);
+    assert_eq!(same(&mut db, &z, &lit(0)), Ok(true));
+    assert!(db.doubts.as_ref().unwrap().vm_checks > checks);
+
+    // The gate used to check that a clause is covered. A shared high
+    // limb cancels, but an unmatched one must survive the same gate.
+    let checks = db.doubts.as_ref().unwrap().vm_checks;
+    let difference = lam(con(bit), lam(con(bit), bit_rec.apps([lam(con(bit), con(bit)), b0.clone(), bit_not(v(0)), v(1)])));
+    let uncovered = |a, b| {
+        let word = |x| con(of_nat).apps([lit(129), x]);
+        con(to_nat).apps([lit(129), con(zip).apps([lit(129), difference.clone(), word(a), word(b)])])
+    };
+    let a = NatBig(vec![5, 1]).expr();
+    let b = NatBig(vec![1, 3]).expr();
+    assert_eq!(same(&mut db, &uncovered(a.clone(), a.clone()), &lit(0)), Ok(true));
+    assert_eq!(same(&mut db, &uncovered(a.clone(), b), &lit(4)), Ok(true));
+    let rem = uncovered(a, lit(1));
+    assert_eq!(same(&mut db, &rem, &NatBig(vec![4, 1]).expr()), Ok(true));
+    assert_eq!(same(&mut db, &rem, &lit(4)), Ok(false));
+    assert!(db.doubts.as_ref().unwrap().vm_checks > checks);
+
     // Unpacked `cons`-chain word packing (`WholeWord`): `to_nat 2 (cons 1 1 (cons 0 1 nil)) = 3`.
     let manual_w = cons.apps([lit(1), b1.clone(), cons.apps([lit(0), b1.clone(), nil.clone()])]);
     assert_eq!(same(&mut db, &con(to_nat).apps([lit(2), manual_w]), &lit(3)), Ok(true));
@@ -724,6 +844,223 @@ fn vm_deep_list_readback_no_depth_error() {
     assert_eq!(same(&mut db, &big_list, &con(4).apps([lit(1500), lit(7)])), Ok(true));
     assert_eq!(same(&mut db, &con(5).app(big_list), &lit(1500)), Ok(true));
     assert!(db.doubts.as_ref().unwrap().vm_checks > 0);
+}
+
+/// The two recursive arguments are separated by an ordinary field. Their
+/// hypotheses share a prefix but must still read different children. Both
+/// hypotheses escape unevaluated in the constructor returned by mirror.
+#[test]
+fn recursive_fields_share_only_the_recursor_prefix() {
+    let child = FieldDecl::Rec { member: 0, tele: vec![], indices: vec![] };
+    let tree = block(false, vec![], vec![
+        (vec![FieldDecl::Plain(nat())], vec![]),
+        (vec![child.clone(), FieldDecl::Plain(nat()), child], vec![]),
+    ]);
+    let leaf = |n| con(1).app(lit(n));
+    let fork = |a, n, b| con(2).apps([a, lit(n), b]);
+    // mirror(k, leaf(n)) = leaf(k + n)
+    // mirror(k, fork(l, n, r)) = fork(mirror(k, r), n, mirror(k, l))
+    let branch = con(2).apps([v(0), v(3), v(1)]);
+    let step = lam(con(0), lam(nat(), lam(con(0), lam(con(0), lam(con(0), branch)))));
+    let mirror = def(
+        pi(nat(), pi(con(0), con(0))),
+        lam(nat(), lam(con(0), Const(3, vec![L::zero()]).expr().apps([
+            lam(con(0), con(0)), lam(nat(), con(1).app(add_expr(v(2), v(0)))), step, v(0),
+        ]))),
+    );
+    let input = fork(leaf(1), 9, fork(leaf(2), 8, leaf(3)));
+    let answer = fork(fork(leaf(7), 8, leaf(6)), 9, leaf(5));
+    let at = |n| con(4).apps([lit(n), input.clone()]);
+    let check = theorem(id_eq(con(0), at(4), answer.clone()), refl(con(0), answer.clone()));
+    let mut db = check_parity_with_doubts(&[tree, mirror, check], true);
+    let checks = db.doubts.as_ref().unwrap().vm_checks;
+    assert_eq!(same(&mut db, &at(4), &answer), Ok(true));
+    assert_eq!(same(&mut db, &at(5), &answer), Ok(false));
+    assert_eq!(same(&mut db, &at(4), &fork(leaf(5), 9, leaf(5))), Ok(false));
+    let doubts = db.doubts.unwrap();
+    assert!(doubts.vm_checks > checks);
+    assert_eq!(doubts.unfinished, 0);
+}
+
+/// A plain match can discard its induction hypotheses. The minor here
+/// still captures a field and a variable from outside the match, even
+/// under a further lambda. A stuck match must retain the entire prefix.
+#[test]
+fn a_match_on_a_tree_keeps_the_right_binders() {
+    let child = FieldDecl::Rec { member: 0, tele: vec![], indices: vec![] };
+    let tree = block(false, vec![], vec![
+        (vec![FieldDecl::Plain(nat())], vec![]),
+        (vec![child.clone(), FieldDecl::Plain(nat()), child], vec![]),
+    ]);
+    let leaf = |n| con(1).app(lit(n));
+    let branch = lam(nat(), add_expr(v(7), add_expr(v(4), v(0))));
+    let arrow = pi(nat(), nat());
+    let right = lam(con(0), lam(nat(), lam(con(0), lam(arrow.clone(), lam(arrow.clone(), branch)))));
+    let select = def(
+        pi(nat(), pi(con(0), arrow.clone())),
+        lam(nat(), lam(con(0), Const(3, vec![L::zero()]).expr().apps([
+            lam(con(0), arrow), lam(nat(), lam(nat(), add_expr(v(1), v(0)))), right, v(0),
+        ]))),
+    );
+    let input = con(2).apps([leaf(5), lit(9), leaf(13)]);
+    let at = |k, t| con(4).apps([lit(k), t, lit(2)]);
+    let claim = theorem(id_eq(nat(), at(10, input.clone()), lit(21)), refl(nat(), lit(21)));
+    let mut db = check_parity_with_doubts(&[tree, select, claim], true);
+    assert_eq!(same(&mut db, &at(9, input), &lit(21)), Ok(false));
+    assert_eq!(same(&mut db, &at(9, leaf(5)), &lit(7)), Ok(true));
+    let stuck = |n| lam(con(0), at(n, v(0)));
+    assert_eq!(same(&mut db, &stuck(3), &stuck(4)), Ok(false));
+    assert_eq!(db.doubts.unwrap().unfinished, 0);
+}
+
+#[test]
+fn a_shared_branch_can_return_a_function() {
+    // As for the coefficients of a word sum, each subtree returns a
+    // function of a position. The two positions can differ.
+    let child = FieldDecl::Rec { member: 0, tele: vec![], indices: vec![] };
+    let tree = block(false, vec![], vec![
+        (vec![FieldDecl::Plain(nat())], vec![]),
+        (vec![child.clone(), child], vec![]),
+    ]);
+    let leaf = |n| con(1).app(lit(n));
+    let both = |x, y| con(2).apps([x, y]);
+    let copies = |height| (0..height).fold(leaf(1), |t, _| both(t.clone(), t));
+    let fun = pi(nat(), nat());
+    let fold = |at| {
+        let base = lam(nat(), lam(nat(), add_expr(v(1), v(0))));
+        let add = add_expr(v(2).app(v(0)), v(1).app(at));
+        let step = lam(con(0), lam(con(0), lam(fun.clone(), lam(fun.clone(), lam(nat(), add)))));
+        let read = Const(3, vec![L::zero()]).expr().apps([lam(con(0), fun.clone()), base, step, v(0), lit(0)]);
+        def(pi(nat(), pi(con(0), nat())), lam(nat(), lam(con(0), read)))
+    };
+    let claim = |i, t, n| theorem(
+        pi(nat(), id_eq(nat(), con(i).apps([v(0), t]), lit(n))),
+        lam(nat(), refl(nat(), lit(n))),
+    );
+    // Each node contains its two predecessors. No node has identical
+    // children, but its two branches share the smaller predecessor.
+    let overlap = |height| {
+        let (mut x, mut y) = (leaf(1), leaf(2));
+        for _ in 1..height {
+            let next = both(x, y.clone());
+            (x, y) = (y, next);
+        }
+        y
+    };
+    let decls = [
+        tree, fold(v(0)), fold(succ(v(0))),
+        claim(4, copies(4), 16),
+        claim(4, overlap(4), 8),
+        claim(5, overlap(4), 15),
+        claim(4, both(leaf(3), leaf(7)), 10),
+        claim(5, both(leaf(3), leaf(3)), 7),
+    ];
+    let mut db = check_parity_with_doubts(&decls, true);
+    let mut small = Env::default();
+    for d in &decls[..3] { small.add(d, GAS).unwrap(); }
+    for bad in [
+        claim(4, overlap(4), 7),
+        claim(5, overlap(4), 8),
+        claim(4, both(leaf(3), leaf(7)), 6),
+        claim(5, both(leaf(3), leaf(3)), 6),
+    ] {
+        assert_eq!(small.add(&bad, GAS).err(), Some(k1::Error::Mismatch));
+        assert_eq!(insert(&mut db, &bad, GAS).err(), Some(k1::Error::Mismatch));
+    }
+    let before = db.steps;
+    insert(&mut db, &claim(4, copies(12), 4096), GAS).unwrap();
+    let spent = db.steps - before;
+    assert!(spent < 3000, "shared tree took {spent} steps");
+    let before = db.steps;
+    insert(&mut db, &claim(4, overlap(16), 2584), GAS).unwrap();
+    let spent = db.steps - before;
+    assert!(spent < 5000, "overlapping branches took {spent} steps");
+    assert_eq!(db.doubts.unwrap().unfinished, 0);
+}
+
+/// Under two binders the same syntax can capture different variables. A
+/// constructor stores the open call lazily and returns it to NbE untouched.
+#[test]
+fn open_calls_keep_their_environment() {
+    let wrap = block(false, vec![], vec![(vec![FieldDecl::Plain(nat())], vec![])]);
+    let arrow = pi(nat(), nat());
+    let apply = def(
+        pi(arrow.clone(), pi(nat(), con(0))),
+        lam(arrow.clone(), lam(nat(), con(1).app(v(1).app(v(0))))),
+    );
+    let body = |arg| {
+        let open = lam(nat(), v(3).app(v(0))).app(arg);
+        con(3).apps([lam(nat(), succ(v(0))), open])
+    };
+    let claim = |arg| {
+        pi(arrow.clone(), pi(nat(), pi(nat(), id_eq(con(0), body(arg), con(1).app(succ(v(2).app(v(1))))))))
+    };
+    let proof = lam(arrow.clone(), lam(nat(), lam(nat(), refl(con(0), con(1).app(succ(v(2).app(v(1))))))));
+    let good = theorem(claim(v(1)), proof.clone());
+    let bad = theorem(claim(v(0)), proof);
+    let mut db = check_parity_with_doubts(&[wrap.clone(), apply.clone(), good], true);
+    let mut small = Env::default();
+    small.add(&wrap, GAS).unwrap();
+    small.add(&apply, GAS).unwrap();
+    assert_eq!(small.add(&bad, GAS).err(), Some(k1::Error::Mismatch));
+    assert_eq!(insert(&mut db, &bad, GAS).err(), Some(k1::Error::Mismatch));
+    let d = db.doubts.unwrap();
+    assert_eq!(d.unfinished, 0);
+}
+
+/// The uncompiled head of a long application can be local. Only one
+/// argument contributes to the answer. The other arguments stay lazy.
+#[test]
+fn long_spine_under_binders_preserves_argument_order() {
+    let n = 24;
+    let ty = (0..n).fold(nat(), |t, _| pi(nat(), t));
+    let body = (0..n).fold(v(3), |t, _| lam(nat(), t));
+    let select = def(ty, body);
+    let apply = |x: Expr| con(0).apps((0..n).map(|i| if i == n - 4 { x.clone() } else { v(0) }));
+    let equality = pi(nat(), pi(nat(), id_eq(nat(), apply(v(1)), v(1))));
+    let proof = lam(nat(), lam(nat(), refl(nat(), v(1))));
+    let mut db = check_parity_with_doubts(&[select, theorem(equality, proof)], true);
+    let wrap = |e| lam(nat(), lam(nat(), e));
+    assert_eq!(same(&mut db, &wrap(apply(v(1))), &wrap(v(0))), Ok(false));
+    assert_eq!(db.doubts.unwrap().unfinished, 0);
+}
+
+/// A query returns a head to the elaborator. Its local arguments should
+/// agree with the same call in a declaration, also when built as arena IDs.
+#[test]
+fn open_queries_preserve_the_selected_local() {
+    use k1::Fuel;
+    for n in [1, 3, 4, 7] {
+        let ty = (0..n).fold(nat(), |t, _| pi(nat(), t));
+        let body = (0..n).fold(v(n - 1), |t, _| lam(nat(), t));
+        let select = def(ty, body);
+        let mut small = Env::default();
+        small.add(&select, GAS).unwrap();
+        let mut db = check_parity_with_doubts(&[select], false);
+        let ctx = [nat(), nat()];
+        let wrap = |x| lam(nat(), lam(nat(), x));
+        for local in [1, 0] {
+            let call = con(0).apps((0..n).map(|i| if i == 0 { v(local) } else { lit(i as u64) }));
+            let head = small.whnf_in(0, &ctx, &call, GAS).unwrap();
+            assert_eq!(head, v(local));
+            assert_eq!(db.evaluate(0, &ctx, &call, &mut Fuel::new(GAS)), Ok(head.clone()));
+            let via_ids = db.evaluate_with(0, &mut Fuel::new(GAS), &mut (), |_, db| {
+                Ok((vec![db.import(&nat())?; 2], db.import(&call)?))
+            }, |_, db, h| db.export(h));
+            assert_eq!(via_ids, Ok(head));
+            let eq = small.def_eq(0, &wrap(call.clone()), &wrap(v(1)), GAS);
+            assert_eq!(eq, Ok(local == 1));
+            assert_eq!(db.agree(0, &ctx, &call, &v(1), &mut Fuel::new(GAS)), eq);
+            assert_eq!(db.agree_with(0, &mut Fuel::new(GAS), &mut (), |_, db| {
+                Ok((vec![db.import(&nat())?; 2], db.import(&call)?, db.import(&v(1))?))
+            }), eq);
+        }
+        let closed = con(0).apps((0..n).map(|i| lit(8 + i as u64)));
+        assert_eq!(db.evaluate(0, &ctx, &closed, &mut Fuel::new(GAS)), Ok(lit(8)));
+        let d = db.doubts.unwrap();
+        assert!(d.vm_checks > 0);
+        assert_eq!(d.unfinished, 0);
+    }
 }
 
 /// Under-applied `FastOp` (`pow 2`) must evaluate to a `Lam` in WHNF, never a stuck `App(Const(pow), 2)`.
@@ -1099,4 +1436,35 @@ fn vm_gather_collapses_bare_plus_chain_in_place() {
     assert!(db.doubts.as_ref().unwrap().vm_checks > 0);
 }
 
-
+/// A tail call can use the predecessor and the previous accumulator.
+/// Changing the base, or using the recursive function again in the
+/// argument, must keep the full recursor.
+#[test]
+fn a_tail_call_keeps_the_index_and_the_recursive_argument() {
+    let state = pi(nat(), nat());
+    let motive = lam(nat(), state.clone());
+    let make = |base, body, n| {
+        let step = lam(nat(), lam(state.clone(), lam(nat(), v(1).apps([body]))));
+        let fold = elim_nat(motive.clone(), lam(nat(), base), step, lit(n));
+        fold.apps([lit(1)])
+    };
+    let body = add_expr(v(2), add_expr(v(0), v(0)));
+    let plain = make(v(0), body.clone(), 8);
+    let extra = make(succ(v(0)), body, 8);
+    let repeated = make(v(0), v(1).apps([succ(v(0))]), 8);
+    let captured = make(v(0), add_expr(v(3), add_expr(v(2), v(0))), 64);
+    let captured = lam(nat(), captured).apps([lit(3)]);
+    let expected = (0..8).rev().fold(1, |a, i| 2 * a + i);
+    for (call, answer) in [(plain, expected), (extra, expected + 1), (repeated, 256), (captured, 2209)] {
+        let body = def(nat(), call);
+        let statement = |x| theorem(id_eq(nat(), con(0), lit(x)), refl(nat(), lit(x)));
+        let mut db = check_parity_with_doubts(&[body.clone(), statement(answer)], true);
+        let wrong = statement(answer + 1);
+        let mut small = Env::default();
+        small.add(&body, GAS).unwrap();
+        let refusal = small.add(&wrong, GAS).unwrap_err();
+        assert_eq!(refusal, k1::Error::Mismatch);
+        assert_eq!(insert(&mut db, &wrong, GAS).unwrap_err(), refusal);
+        assert_eq!(db.doubts.unwrap().unfinished, 0);
+    }
+}

@@ -189,10 +189,22 @@ impl crate::Module {
 }
 
 impl crate::Arena {
+    /// A matching subterm must have the same highest free variable as
+    /// `part`, shifted past the intervening binders. Bit 63 is shared by
+    /// all higher indices, so use only the bound if that bit is set.
+    pub(in super::super) fn can_contain(&self, x: Local, part: Local, depth: u32) -> bool {
+        let loose = self.bound(part);
+        if loose == 0 { return true }
+        let top = (loose - 1).saturating_add(depth);
+        let a = self.about[x.index()];
+        top < a.loose && (top >= 63 || a.free >> 63 != 0 || !a.lacks(top, 1))
+    }
+
     /// `x` with the first variable in the place of each `part`.
     pub(in super::super) fn abstracted(&mut self, x: Local, part: Local) -> Result<Local> { self.replaced(x, part, 0, &mut HashMap::default()) }
 
     fn replaced(&mut self, x: Local, part: Local, depth: u32, memo: &mut HashMap<(Local, u32), Local>) -> Result<Local> {
+        if !self.can_contain(x, part, depth) { return self.shift_at(x, 1, depth) }
         if let Some(&y) = memo.get(&(x, depth)) { return Ok(y) }
         self.tick(depth as usize)?;
         // Equal terms need not be one node.
@@ -214,6 +226,7 @@ impl crate::Arena {
     }
 
     fn has_part_at(&mut self, shifted: &mut Vec<Local>, x: Local, depth: u32, seen: &mut HashSet<(Local, u32)>) -> Result<bool> {
+        if !self.can_contain(x, shifted[0], depth) { return Ok(false) }
         if !seen.insert((x, depth)) { return Ok(false) }
         self.tick(depth as usize)?;
         while shifted.len() <= depth as usize {

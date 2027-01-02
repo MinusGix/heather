@@ -31,6 +31,119 @@ fn refused(name: &str, goals: &[(&str, &[&str])]) {
 }
 
 #[test]
+fn a_recursive_arm_uses_its_own_arguments() {
+    let prefix = "fn pick(n: ℕ) → ℕ → ℕ → ℕ {
+        match n { 0 => λ a _ => a, _ + 1 with (ih) => λ a b => ih(b, a) }
+    }";
+    let sources = ["y", "x"].map(|result| format!(
+        "{HEAD}{prefix}\ntheorem t(x, y: ℕ): pick(3, x, y) = {result} {{ by ground(pick) }}\n"
+    ));
+    let results = check("pick", &sources);
+    assert!(results[0].0, "{}", results[0].1);
+    assert!(!results[1].0 && results[1].1.contains("ground: can't prove"), "{}", results[1].1);
+
+    // The same arm is entered twice. Only the unused arguments may
+    // differ when taking the result of a previous substitution.
+    let sources = ["y, x", "x, y"].map(|args| format!(
+        "{HEAD}{prefix}\ntheorem t(x, y: ℕ, R: ℕ → ℕ → Type, h: R(x, y)): R(pick(2, x, y), pick(2, {args})) {{ by ground(pick) }}\n"
+    ));
+    let results = check("repeat", &sources);
+    assert!(results[0].0, "{}", results[0].1);
+    assert!(!results[1].0 && results[1].1.contains("ground: can't prove `R(x, x)`"), "{}", results[1].1);
+}
+
+#[test]
+fn a_conjunction_can_finish_a_rewrite_that_ran_out_of_fuel() {
+    // Computing up(4096) uses the allowance for trying the equations
+    // alone. The pair and e suffice, without computing up(1000000).
+    let sources = [("y = z", "1000000"), ("x = x", "0")].map(|(last, n)| format!(
+        "{HEAD}
+        fn up(n: ℕ) → ℕ {{ match n {{ 0 => 0, k + 1 => Succ(up(k)) }} }}
+        fn one_less(n: ℕ) → ℕ {{ match n {{ 0 => 0, Succ(k) => k }} }}
+        theorem t(x, y, z, w: ℕ, e: one_less(x) = up(4096),
+            pair: up(4096) = y ∧ {last}, around: up({n}) = w): one_less(x) = z {{
+            by ground(up, e, pair)
+        }}\n"
+    ));
+    let results = check("conjunction", &sources);
+    assert!(results[0].0, "{}", results[0].1);
+    assert!(!results[1].0 && results[1].1.contains("ground: can't prove"), "{}", results[1].1);
+}
+
+#[test]
+fn a_path_through_nested_conjunctions_leaves_its_endpoints_alone() {
+    let source = format!("{HEAD}
+        fn up(n: ℕ) → ℕ {{ match n {{ 0 => 0, k + 1 => up(k) + 1 }} }}
+        fn one_less(n: ℕ) → ℕ {{ match n {{ 0 => 0, Succ(k) => k }} }}
+        theorem t(x, y, z, w: ℕ, e: one_less(x) = up(1000000),
+            pair: up(1000000) = y ∧ (y = up(1000000) ∧ y = z), around: up(1000000) = w): one_less(x) = z {{
+            by ground(up, e, pair)
+        }}\n");
+    let results = check("nested_conjunction", &[source]);
+    assert!(results[0].0, "{}", results[0].1);
+}
+
+#[test]
+fn equality_paths_use_only_connected_endpoints() {
+    // A cycle, edges in both directions and two common applications.
+    // Dropping the bridge leaves the endpoints in different components.
+    let sources = [", cd: c = d", ""].map(|bridge| format!(
+        "{HEAD}theorem t<A>(f, g: A → A, a, b, c, d, e: A, ab: a = b, cb: c = b, ac: a = c, ed: e = d{bridge}):
+            g(f(a)) = g(f(e)) {{ by ground }}\n"
+    ));
+    let results = check("path", &sources);
+    assert!(results[0].0, "{}", results[0].1);
+    assert!(!results[1].0 && results[1].1.contains("ground: can't prove"), "{}", results[1].1);
+}
+
+#[test]
+fn a_late_equation_wakes_earlier_facts_across_blocks() {
+    // Learn all the calls first. Removing and requeuing one of them
+    // changes the positions of the rest, including the one we need.
+    let mut binders = String::new();
+    let mut names = Vec::new();
+    for i in 0..80 {
+        binders.push_str(&format!(", h{i}: f(x({i})) = y({i})"));
+        names.push(format!("h{i}"));
+    }
+    for i in [3, 70, 0, 65, 79, 15, 20, 40, 51, 8, 9, 63, 64] {
+        binders.push_str(&format!(", e{i}: x({i}) = {i}"));
+        names.push(format!("e{i}"));
+    }
+    let names = names.join(", ");
+    let sources = [79, 70].map(|n| format!(
+        "{HEAD}theorem t(f, x, y: Nat → Nat{binders}): f(79) = y({n}) {{ by ground({names}) }}\n"
+    ));
+    let results = check("wake", &sources);
+    assert!(results[0].0, "{}", results[0].1);
+    assert!(!results[1].0 && results[1].1.contains("ground:"), "{}", results[1].1);
+}
+
+#[test]
+fn a_derived_negation_needs_its_guard() {
+    let sources = ["true", "false"].map(|guard| format!(
+        "{HEAD}theorem t(a, b, c: Bool, h: c = true → ((if b {{ a }} else {{ false }}) = true → Empty),
+            p: c = {guard}, q: a = true): b = false {{ by ground(h, p, q) }}\n"
+    ));
+    let results = check("negation", &sources);
+    assert!(results[0].0, "{}", results[0].1);
+    assert!(!results[1].0 && results[1].1.contains("ground:"), "{}", results[1].1);
+}
+
+#[test]
+fn postponed_proofs_keep_the_final_goal_and_context() {
+    let prelude = "fn twice(n: Nat) → Nat { n + n }
+theorem use_it(n, r: Nat, p: twice(n) = r): r = twice(n) { by ground(p) }";
+    let sources = ["by ground", "by ground()", "by { ground }"].map(|tactic| format!(
+        "{HEAD}{prelude}\ntheorem t(n: Nat, h: n < 3): Unit {{ let e := use_it(n, _, {tactic}); () }}\n"
+    ));
+    for (ok, text) in check("postponed", &sources) {
+        assert!(!ok && text.contains("ground: the goal isn't known in full: twice(n) == ?")
+            && text.contains("h: n < 3"), "{text}");
+    }
+}
+
+#[test]
 fn what_is_left_is_shown() {
     refused("left", &[
         // The case that fails, with what is known in it.
@@ -110,6 +223,38 @@ fn then_and_at_respect_dependent_types_and_bars() {
     refused("dep_fixed", &[
         ("struct Boxed(n: Nat) { x: Nat }\ntheorem a(n, m: Nat, b: Boxed(n), P: Nat → Sort, f: ∀ k: Nat, Boxed(k) → Nat, e: n == m, p: P(f(n, b))): P(f(n, b)) { by ground(e, then = p) }", &["ground: no rule fits a part of `P(f(n, b))`"]),
     ]);
+}
+
+#[test]
+fn a_shared_sum_still_counts_both_addends() {
+    let sum = |x, n| format!("{}{x}{}", "twice(".repeat(n), ")".repeat(n));
+    let src = |a, b| format!(
+        "{HEAD}fn twice(x: ℕ) → ℕ {{ x + x }}\n\
+         theorem t(x: ℕ): {a} ≤ {b} {{ by ground(twice) }}\n"
+    );
+    let results = check("sums", &[src(sum("x", 8), sum("x + 1", 8)), src(sum("x", 5), sum("x", 4))]);
+    assert!(results[0].0, "{}", results[0].1);
+    assert!(!results[1].0 && results[1].1.contains("ground: can't prove"), "{}", results[1].1);
+}
+
+#[test]
+fn the_step_for_repeated_calls_must_hold_for_arbitrary_inputs() {
+    let prefix = "fn twice(x: ℕ) → ℕ { x + x }
+        fn stop(x: ℕ) → ℕ { 0 }";
+    let src = |goal| format!("{HEAD}{prefix}\ntheorem t(x, y: ℕ): {goal} {{ by ground(twice, stop) }}\n");
+    let results = check("repeated", &[
+        src("twice(twice(x)) < twice(twice(x + 1))"),
+        src("x ≤ twice(twice(x))"),
+        src("(twice(twice(twice(x))) + twice(twice(twice(y))) + 3) % 4 = 3"),
+        // The base comparison is false. Opening the calls can still prove the goal.
+        src("stop(stop(x + 1)) ≤ stop(stop(x))"),
+        format!("{HEAD}{prefix}\ntheorem t(x, y: ℕ, h: x < y): twice(twice(x)) < twice(twice(y)) {{ by ground(h, twice) }}\n"),
+        src("stop(stop(x)) < stop(stop(x + 1))"),
+        src("x ≤ stop(stop(x))"),
+        src("(twice(twice(twice(x))) + 1) % 4 = 2"),
+    ]);
+    for (ok, text) in &results[..5] { assert!(*ok, "{text}") }
+    for (ok, text) in &results[5..] { assert!(!ok && text.contains("ground: can't prove"), "{text}") }
 }
 
 /// Failing `linear(..., more = false)` must not poison `linear(..., more = true)` in `ground`.
